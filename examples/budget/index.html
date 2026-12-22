@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Frame budget · Afterframe.js</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/demo.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <strong><svg width="26" height="22" viewBox="0 0 26 22" aria-hidden="true"><path fill="currentColor" d="M0 20 8 2h4L4 20zm7 0 8-18h4l-8 18zm7 0 8-18h4l-8 18z"/></svg>Afterframe.js</strong>
+      <a href="/signal.scene" target="_blank" rel="noopener">View scene source ↗</a>
+    </header>
+    <h1>Frame budget</h1>
+    <p id="intro">Choose a frame interval and watch the drawing buffer adapt. Pause to restore full detail.</p>
+    <section aria-label="Signal preview">
+      <div id="stage">
+        <canvas aria-label="A twisting ribbon of spectral lines" role="img"></canvas>
+        <span class="caption">01 &nbsp; / &nbsp; Signal</span>
+        <span class="caption" id="policy"></span>
+      </div>
+      <div class="transport">
+        <button id="play" type="button" disabled>Play</button>
+        <input id="time" aria-label="Timeline position" type="range" min="0" value="0" step="100" disabled>
+        <span id="position"></span>
+      </div>
+    </section>
+    <aside>
+      <fieldset disabled>
+        <legend>Frame input</legend>
+        <div class="choices">
+          <label><input type="radio" name="mode" value="live" checked><span>Live</span></label>
+          <label><input type="radio" name="mode" value="slow"><span>Slow</span></label>
+          <label><input type="radio" name="mode" value="fast"><span>Fast</span></label>
+        </div>
+      </fieldset>
+      <dl>
+        <div><dt>Interval</dt><dd id="interval">—</dd></div>
+        <div><dt>Scale</dt><dd id="scale">100%</dd></div>
+        <div><dt>Drawing buffer</dt><dd id="buffer">—</dd></div>
+      </dl>
+    </aside>
+    <p id="hint" role="status">Loading the timeline…</p>
+    <noscript>Enable JavaScript to run this interactive example.</noscript>
+  </main>
+</body>
+</html>

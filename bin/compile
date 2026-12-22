@@ -1,0 +1,26 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require_relative "../lib/render_policy"
+
+unless ARGV.length == 2
+  warn "Run ruby bin/compile CONTRACTS.json SOURCE.scene"
+  exit 2
+end
+
+contracts_path, source_path = ARGV
+begin
+  contracts = JSON.parse(File.read(contracts_path, encoding: "UTF-8"))
+  source = File.read(source_path, encoding: "UTF-8")
+  puts JSON.generate(RenderPolicy.compile(source, contracts: contracts, filename: source_path))
+rescue JSON::ParserError
+  warn "#{contracts_path}: invalid JSON"
+  exit 1
+rescue ArgumentError => error
+  warn "#{contracts_path}: #{error.message}"
+  exit 1
+rescue RenderPolicy::CompileError, SystemCallError => error
+  warn error.message
+  exit 1
+end

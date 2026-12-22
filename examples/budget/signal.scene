@@ -1,0 +1,14 @@
+# One complete cycle. The first and last poses coincide.
+scene signal version 2
+duration 12000
+budget frame 22 min-scale 0.7
+
+key phase 0 0 linear
+key phase 12000 1 linear
+key twist 0 0.24 smooth
+key twist 3900 0.93 smooth
+key twist 8700 0.48 smooth
+key twist 12000 0.24 smooth
+key spread 0 0.86 smooth
+key spread 6000 1 smooth
+key spread 12000 0.86 smooth

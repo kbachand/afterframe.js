@@ -1,0 +1,19 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require_relative "../lib/afterframe"
+
+unless ARGV.length == 1
+  warn "Run ruby bin/compile-timeline SOURCE.scene"
+  exit 2
+end
+
+path = ARGV.fetch(0)
+begin
+  source = File.read(path, encoding: "UTF-8")
+  puts JSON.generate(Afterframe.compile(source, filename: path))
+rescue Afterframe::CompileError, SystemCallError => error
+  warn error.message
+  exit 1
+end
