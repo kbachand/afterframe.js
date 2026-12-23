@@ -1,0 +1,226 @@
+import {Matrix4, Sphere} from './math.js';
+
+// Versions belong to the attribute, even if several writers share a mesh.
+// After upload the vertex store clears its ranges without changing its version.
+const queued = new WeakMap();
+const limit = 16;
+
+function valid(a, width, capacity) {
+  return a?.isInstancedBufferAttribute && a.meshPerAttribute === 1 && !a.normalized &&
+    a.itemSize === width && a.count === capacity && a.array instanceof Float32Array &&
+    a.array.length === capacity * width && Array.isArray(a.updateRanges);
+}
+
+function channel(attribute, mergeGap) {
+  return {
+    attribute, array: attribute.array, width: attribute.itemSize, mergeGap,
+    // One small lookup per instance. Allocate and reuse snapshots only for
+    // the high-water mark of rows touched between two flushes.
+    indices: new Uint32Array(attribute.count), rows: [], size: 0,
+    spans: new Float64Array(2 * (limit + 1)), used: 0
+  };
+}
+
+function component(value) {
+  if (typeof value !== 'number') throw new TypeError('Expected a numeric instance component');
+  const rounded = Math.fround(value);
+  if (!Number.isFinite(rounded)) throw new RangeError('Instance component must fit in a finite float32');
+  return rounded;
+}
+
+function write(c, index, column, value) {
+  const offset = index * c.width + column, previous = c.array[offset];
+  if (Object.is(previous, value)) return false;
+  let id = c.indices[index];
+  if (!id) {
+    id = c.indices[index] = ++c.size;
+    const row = c.rows[id - 1] ??= {before: new Float32Array(c.width)};
+    row.index = index;
+    row.version = c.attribute.version;
+    row.mask = 0;
+  }
+  const row = c.rows[id - 1], bit = 1 << column;
+  if (!(row.mask & bit)) {
+    row.before[column] = previous;
+    row.mask |= bit;
+  }
+  c.array[offset] = value;
+  return true;
+}
+
+// Insert a half-open scalar span into a sorted union. If there are too many
+// separate regions, fill the cheapest gap to bound the number of GPU calls.
+function include(c, start, end) {
+  const spans = c.spans;
+  let i = 0;
+  while (i < c.used && spans[i + 1] + c.mergeGap < start) i += 2;
+  let j = i;
+  while (j < c.used && spans[j] <= end + c.mergeGap) {
+    start = Math.min(start, spans[j]);
+    end = Math.max(end, spans[j + 1]);
+    j += 2;
+  }
+  if (j !== i + 2 && j < c.used) spans.copyWithin(i + 2, j, c.used);
+  spans[i] = start;
+  spans[i + 1] = end;
+  c.used += 2 - (j - i);
+  if (c.used > 2 * limit) {
+    let gap = 1;
+    for (let k = 3; k < c.used - 1; k += 2) {
+      if (spans[k + 1] - spans[k] < spans[gap + 1] - spans[gap]) gap = k;
+    }
+    spans.copyWithin(gap, gap + 2, c.used);
+    c.used -= 2;
+  }
+}
+
+function flushChannel(c) {
+  if (!c?.size) return 0;
+  c.used = 0;
+  let count = 0;
+  for (let i = 0; i < c.size; i++) {
+    const {index, before, mask, version} = c.rows[i], offset = index * c.width;
+    // Another writer may have flushed an intermediate value. In that case
+    // undoing our own edit still needs to reach the GPU.
+    const intervening = version !== c.attribute.version;
+    c.indices[index] = 0;
+    let start = -1;
+    for (let j = 0; j < c.width; j++) {
+      if ((mask & (1 << j)) && (intervening || !Object.is(before[j], c.array[offset + j]))) {
+        if (start < 0) start = offset + j;
+        count++;
+      } else if (start >= 0) {
+        include(c, start, offset + j);
+        start = -1;
+      }
+    }
+    if (start >= 0) include(c, start, offset + c.width);
+  }
+  c.size = 0;
+  if (!count) return 0;
+  const a = c.attribute, ranges = a.updateRanges;
+  let state = queued.get(a);
+  if (!state) queued.set(a, state = {version: 0, pool: []});
+  // A version bump without explicit ranges can mean a pending full upload.
+  // Preserve it, even on first connection to an externally edited attribute.
+  if (!ranges.length && state.version !== a.version) include(c, 0, c.array.length);
+  for (const {start, count} of ranges) if (count > 0) include(c, start, start + count);
+  for (let i = 0; i < c.used; i += 2) {
+    const range = state.pool[i / 2] ??= {};
+    range.start = c.spans[i];
+    range.count = c.spans[i + 1] - range.start;
+    ranges[i / 2] = range;
+  }
+  ranges.length = c.used / 2;
+  a.needsUpdate = true;
+  state.version = a.version;
+  return count;
+}
+
+// Writes are immediately readable on the mesh. Flush before rendering.
+// Indices address allocated capacity, including the temporarily hidden suffix.
+export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0} = {}) {
+  if (!Number.isSafeInteger(mergeGap) || mergeGap < 0 || typeof expandBounds !== 'boolean') {
+    throw new TypeError('Expected a nonnegative component gap and boolean expandBounds');
+  }
+  const capacity = mesh?.instanceMatrix?.count;
+  if (!mesh?.isInstancedMesh || mesh.isInstanceCell || !Number.isSafeInteger(capacity) || capacity < 0 ||
+      !valid(mesh.instanceMatrix, 16, capacity) || (mesh.instanceColor && !valid(mesh.instanceColor, 3, capacity))) {
+    throw new TypeError('Expected a writable InstancedMesh with float32 matrices and optional RGB colors');
+  }
+  let matrices = channel(mesh.instanceMatrix, mergeGap);
+  let colors = mesh.instanceColor ? channel(mesh.instanceColor, mergeGap) : null;
+  if (colors && colors.array.buffer === matrices.array.buffer &&
+      colors.array.byteOffset < matrices.array.byteOffset + matrices.array.byteLength &&
+      matrices.array.byteOffset < colors.array.byteOffset + colors.array.byteLength) {
+    throw new TypeError('Instance colors and matrices must not overlap');
+  }
+  const scratch = new Float32Array(16);
+  const transform = expandBounds ? new Matrix4() : null;
+  const extent = expandBounds ? new Sphere() : null;
+  let previousCount = mesh.count;
+
+  function invalidate(index) {
+    mesh.boundingBox = null;
+    const base = mesh.geometry?.boundingSphere;
+    if (!expandBounds || !base || !mesh.boundingSphere || mesh.count !== previousCount) {
+      mesh.boundingSphere = null;
+      return;
+    }
+    if (index >= mesh.count) return;
+    // Keep a conservative bound as the envelope grows. This takes one
+    // transform even when the edited row belongs to a very large mesh.
+    transform.fromArray(matrices.array, index * 16);
+    mesh.boundingSphere.union(extent.copy(base).applyMatrix4(transform));
+  }
+
+  function current(c, a) {
+    return c ? a === c.attribute && a.array === c.array && valid(a, c.width, capacity) : a == null;
+  }
+  function validate() {
+    if (!mesh) throw new Error('Instance updates are disposed');
+    if (!Number.isSafeInteger(mesh.count) || mesh.count < 0 || mesh.count > capacity ||
+        !current(matrices, mesh.instanceMatrix) || !current(colors, mesh.instanceColor)) {
+      throw new Error('Instance storage changed. Reconnect the updater');
+    }
+    return api;
+  }
+  function check(index) {
+    validate();
+    if (!Number.isSafeInteger(index) || index < 0 || index >= capacity) throw new RangeError('Index outside instance capacity');
+  }
+  function flush() {
+    validate();
+    if (mesh.count !== previousCount) {
+      mesh.boundingBox = mesh.boundingSphere = null;
+      previousCount = mesh.count;
+    }
+    return flushChannel(matrices) + flushChannel(colors);
+  }
+  function dispose() {
+    if (!mesh) return;
+    mesh.removeEventListener('dispose', dispose);
+    try {
+      // A detached buffer must not dirty its replacement or prevent other
+      // resource owners from receiving the mesh disposal event.
+      if (matrices.size && current(matrices, mesh.instanceMatrix)) flushChannel(matrices);
+      if (colors?.size && current(colors, mesh.instanceColor)) flushChannel(colors);
+    } finally {
+      mesh = matrices = colors = null;
+    }
+  }
+  const api = {
+    validate, flush, dispose,
+    setPosition(index, x, y, z) {
+      check(index);
+      x = component(x); y = component(y); z = component(z);
+      let moved = write(matrices, index, 12, x);
+      moved = write(matrices, index, 13, y) || moved;
+      moved = write(matrices, index, 14, z) || moved;
+      if (moved) invalidate(index);
+      return api;
+    },
+    setColor(index, r, g, b) {
+      check(index);
+      if (!colors) throw new TypeError('Initialize instanceColor before connecting');
+      r = component(r); g = component(g); b = component(b);
+      write(colors, index, 0, r);
+      write(colors, index, 1, g);
+      write(colors, index, 2, b);
+      return api;
+    },
+    setMatrixAt(index, matrix) {
+      check(index);
+      const values = matrix?.elements ?? matrix;
+      if (values?.length !== 16) throw new TypeError('Expected 16 column-major matrix components');
+      for (let i = 0; i < 16; i++) scratch[i] = component(values[i]);
+      let changed = false;
+      for (let i = 0; i < 16; i++) changed = write(matrices, index, i, scratch[i]) || changed;
+      if (changed) invalidate(index);
+      return api;
+    }
+  };
+  validate();
+  mesh.addEventListener('dispose', dispose);
+  return api;
+}

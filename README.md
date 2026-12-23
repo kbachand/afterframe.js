@@ -33,6 +33,12 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 
 [Run the interactive city](docs/instance-cells.md) and move between the harbor, downtown and a view of all 2,856 buildings. Compare the two rendering paths pixel by pixel. The live counters show when skipping distant geometry justifies more draw calls.
 
+## Play Phase Field
+
+[![Phase Field, a moving array of opal lamps in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md)
+
+[Animate 49 lamps](docs/node-fibers.md) with one timeline. Scrub through the light patterns and see how a single sample controls the moving meshes, surface finish and reflected color.
+
 ## Rendering APIs
 
 | Task | Entry point | What Afterframe handles |

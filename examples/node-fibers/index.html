@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phase field · Afterframe.js</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: dark; background: #080d16; color: #fff8e9; font-family: system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; display: grid; width: min(100%, 1500px); min-height: 100svh; grid-template-rows: auto 1fr auto;
+      padding: clamp(20px, 4vmin, 50px) clamp(20px, 6vw, 90px); }
+    header, footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    h1, p { margin: 0; }
+    h1 { font: 400 clamp(40px, 6vw, 80px)/1 Georgia, serif; letter-spacing: -.05em; }
+    p { color: #b3becf; font-size: 14px; line-height: 1.6; }
+    .label, time { font: 500 12px/1.5 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .label { margin-bottom: 8px; color: #e8bd85; letter-spacing: .14em; text-transform: uppercase; }
+    .note { max-width: 34ch; text-wrap: balance; }
+    main { position: relative; min-height: 45svh; }
+    main::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse closest-side,
+      #1c334b 0%, #122237 60%, transparent 100%); }
+    canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+    #notice { position: absolute; top: 50%; width: 100%; text-align: center; }
+    footer { border-top: 1px solid #2a3547; padding-top: 20px; gap: clamp(12px, 3vw, 36px); }
+    button { border: 0; border-radius: 24px; min-width: 98px; min-height: 44px; background: #f5deb9;
+      color: #161f2c; font-size: 15px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #fff5df; }
+    :focus-visible { outline: 2px solid #8adaff; outline-offset: 4px; }
+    input { flex: 1; min-width: 48px; margin: 0; height: 44px; accent-color: #efd2a1; cursor: pointer; }
+    time { font-size: 14px; white-space: nowrap; }
+    time span { color: #a7b5c7; }
+    @media(max-width: 620px) {
+      header { align-items: start; flex-direction: column; gap: 12px; }
+      .note { max-width: 38ch; }
+      main { margin-inline: -16px; }
+      footer { padding-top: 12px; }
+      button { min-width: 76px; }
+      time span { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <p class="label">Afterframe.js / Node fibers</p>
+      <h1>Phase field</h1>
+    </div>
+    <p class="note">Drag the slider to move all 49 lamps and their brass cradles in sync.</p>
+  </header>
+  <main>
+    <canvas aria-label="A wave of opal lamps floats above a rotating slate and brass table"></canvas>
+    <p id="notice" role="status">Preparing the lights…</p>
+  </main>
+  <footer>
+    <button type="button" id="toggle" disabled>Play</button>
+    <input id="seek" aria-label="Timeline in milliseconds" type="range" min="0" max="12000" step="1" value="0" disabled>
+    <time><b id="clock">0.00</b><span> / 12.00</span> s</time>
+  </footer>
+  <script type="module" src="./main.mjs"></script>
+</body>
+</html>

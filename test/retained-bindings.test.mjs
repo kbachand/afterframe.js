@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-  AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh,
+  AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh, createNodeFiber,
   OrthographicCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial
 } from '../src/engine/index.js';
 import {collectLighting} from '../src/engine/lighting.js';
@@ -85,6 +85,47 @@ test('a changing instance stream keeps its bindings while every pose is submitte
   assert.equal(stats.arrays, initial + 2);
   assert.deepEqual(stats.uploads.at(-1), [48, 1]);
   assert.deepEqual(stats.draws.at(-1), [4, -.75, 42]);
+});
+
+test('one node fiber sends only eight moving translations from a 4096-instance mesh', t => {
+  const {mesh, stats, scene, draw} = setup(t);
+  const field = new InstancedMesh(mesh.geometry, mesh.material, 4096);
+  scene.remove(mesh);
+  scene.add(field);
+  const fiber = createNodeFiber({
+    trackNames: ['x', 'y', 'z'], fibers: [{tracks: ['x', 'y', 'z'], slot: 'lift'}],
+    sample(t, out) {out.x = t; out.y = 2 * t; out.z = -t; return out;}
+  }, {lift: Array.from({length: 8}, (_, i) => ({mesh: field, instance: i * 512, property: 'position'}))});
+  t.after(() => fiber.dispose());
+  draw();
+  fiber.sample(1);
+  draw();
+  assert.equal(stats.draws.at(-1)[0], 4096);
+  assert.equal(stats.uploads.length, 8);
+  assert.equal(stats.uploads.reduce((total, [, n]) => total + 4 * n, 0), 96);
+  for (let i = 0; i < 8; i++) assert.deepEqual(stats.uploads[i], [64 * i * 512 + 48, 3]);
+  for (let i = 0; i < 10; i++) { fiber.sample(1); draw(); }
+  assert.equal(stats.uploads.length, 8);
+  assert.equal(stats.draws.length, 12);
+});
+
+test('a renderer that missed an intermediate upload gets the complete current pose', t => {
+  const a = setup(t), b = setup(t);
+  b.mesh.instanceMatrix = a.mesh.instanceMatrix;
+  const buffer = a.mesh.instanceMatrix;
+  a.draw();
+  b.draw();
+  buffer.array[12] = 7;
+  buffer.addUpdateRange(12, 1);
+  buffer.needsUpdate = true;
+  a.draw();
+  buffer.array[28] = 11;
+  buffer.addUpdateRange(28, 1);
+  buffer.needsUpdate = true;
+  b.draw();
+  assert.equal(b.stats.draws.at(-1)[2], 7);
+  assert.deepEqual(b.stats.uploads.at(-1), [0, buffer.array.length]);
+  assert.deepEqual(a.stats.uploads.at(-1), [48, 1]);
 });
 
 test('switching objects, release, foreign bindings and context restoration reacquire the correct state', t => {

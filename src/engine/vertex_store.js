@@ -108,7 +108,9 @@ export function createVertexStore(gl, info) {
     if (!changed) return;
     if (data.bytes !== array.byteLength || data.usage !== usage) {
       gl.bufferData(target, array, usage);
-    } else if (data.array === array && a.updateRanges?.length) {
+    // A different renderer may have consumed the ranges for an earlier
+    // revision. A partial patch is safe only against its immediate base.
+    } else if (data.array === array && data.version + 1 === a.version && a.updateRanges?.length) {
       for (const {start, count} of a.updateRanges) {
         if (count > 0) gl.bufferSubData(target, start * array.BYTES_PER_ELEMENT, array, start, count);
       }

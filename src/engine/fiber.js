@@ -8,7 +8,7 @@ const viewType = viewGetter(Symbol.toStringTag), viewLength = viewGetter('length
 const viewBuffer = viewGetter('buffer'), viewOffset = viewGetter('byteOffset');
 const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
 
-function bindVector(value, width, slot, ranges) {
+export function bindVector(value, width, slot, ranges) {
   if (viewType.call(value) !== 'Float32Array' || viewLength.call(value) !== width ||
       !typedArray.every.call(value, Number.isFinite)) {
     throw new TypeError('Expected a finite Float32Array of length ' + width + ' for ' + slot);
