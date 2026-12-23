@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
-import {AfterframeRenderer, DoubleSide, InstancedMesh, Mesh, MeshStandardMaterial, Matrix4,
+import {AfterframeRenderer, DoubleSide, DynamicDrawUsage, InstancedMesh, Mesh, MeshStandardMaterial, Matrix4,
   OrthographicCamera, PlaneGeometry, partitionInstances} from '../src/engine/index.js';
 import {prepareInstanceRun} from '../src/engine/instance_batch.js';
 import {opaqueGroupKey} from '../src/engine/transform_batch.js';
@@ -90,6 +90,38 @@ test('a large registration uses the sum of its largest sixteen inputs and splits
   meshes[1].count=100;
   assert.equal(run(),0);
   assert.equal(run(meshes.slice(1)),16);
+});
+
+test('dynamic staging uploads changed matrices and slots without changing source usage or ranges', () => {
+  const {renderer:r, meshes, run} = fixture([5, 3, 4, 2]);
+  const [a,b,c,d] = meshes;
+  const sourceUsage = b.instanceMatrix.usage;
+  b.instanceMatrix.addUpdateRange(0, 16);
+  r.batchInstances(meshes);
+  const {mesh} = r.instanceBatches.get(a);
+  const matrix = mesh.instanceMatrix, slots = mesh.afTransformSlot;
+  assert.equal(matrix.usage, DynamicDrawUsage);
+  assert.equal(slots.usage, DynamicDrawUsage);
+  run();
+  const retained = matrix.updateRanges[0];
+  matrix.clearUpdateRanges();
+  slots.clearUpdateRanges();
+  b.instanceMatrix.needsUpdate = true;
+  run();
+  assert.deepEqual(matrix.updateRanges, [{start:5*16, count:3*16}]);
+  assert.equal(matrix.updateRanges[0], retained);
+  assert.deepEqual(slots.updateRanges, []);
+  // A second change before the first upload must include both dirty spans.
+  d.instanceMatrix.needsUpdate = true;
+  run();
+  assert.deepEqual(matrix.updateRanges, [{start:5*16, count:9*16}]);
+  matrix.clearUpdateRanges();
+  b.count = 1;
+  run([a,b,c]);
+  assert.deepEqual(matrix.updateRanges, [{start:5*16, count:5*16}]);
+  assert.deepEqual(slots.updateRanges, [{start:5, count:5}]);
+  assert.equal(b.instanceMatrix.usage, sourceUsage);
+  assert.deepEqual(b.instanceMatrix.updateRanges, [{start:0, count:16}]);
 });
 
 test('spatial density preserves the source prefix, bounds displaced surfaces and avoids re-upload', () => {

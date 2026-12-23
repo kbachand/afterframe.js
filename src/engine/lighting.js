@@ -4,9 +4,22 @@ import {DepthTexture,WebGLRenderTarget} from './appearance.js';
 const world=(o,p)=>p.setFromMatrixPosition(o.matrixWorld);
 const at=new Vector3(),aim=new Vector3();
 function lightColor(out,light){return out.copy(light.color).multiplyScalar(light.intensity);}
+// A consistent layout for the common pass inputs. Keep each pass independent
+// for captures and nested renders. Shader names must not resolve through
+// Object.prototype (including "constructor" and "toString").
+function PassInputs(ground,sky,ambient,fog,output,renderer,camera){
+  this.afGround=ground;this.afSky=sky;this.afAmbient=ambient;
+  this.fogColor=output?fog?.color.clone().convertLinearToSRGB():fog?.color;
+  this.fogNear=fog?.near;this.fogFar=fog?.far;this.fogDensity=fog?.density;
+  this.toneMappingExposure=renderer.toneMappingExposure;
+  this.viewMatrix=camera.matrixWorldInverse;this.projectionMatrix=camera.projectionMatrix;
+  this.cameraPosition=world(camera,new Vector3());
+}
+PassInputs.prototype=Object.create(null);
+
 export function collectLighting(scene,camera,renderer){
-  const directional=[],local=[],ground=new Color(0),sky=new Color(0),ambient=new Color(0);
-  const u=Object.create(null),view=camera.matrixWorldInverse;
+  const directional=[],local=[],ground=new Color().setScalar(0),sky=new Color().setScalar(0),ambient=new Color().setScalar(0);
+  const view=camera.matrixWorldInverse;
   const probe=scene.environment?.userData?.irradiance;
   if(probe){
     const energy=2.30*(scene.environmentIntensity??1);
@@ -19,11 +32,15 @@ export function collectLighting(scene,camera,renderer){
     else if(o.isDirectionalLight)directional.push(o);
     else if(o.isSpotLight||o.isPointLight||o.isRectAreaLight)local.push(o);
   });
-  directional.sort((a,b)=>Number(b.castShadow)-Number(a.castShadow));
+  if(directional.length>1)directional.sort((a,b)=>Number(b.castShadow)-Number(a.castShadow));
   if(directional.length>6)directional.length=6;
   if(local.length>12){
     local.sort((a,b)=>b.intensity-a.intensity);local.length=12;
   }
+  const fog=scene.fog;
+  const output=!renderer.getRenderTarget(),tone=!!renderer.toneMapping&&output;
+  const shadow=renderer.shadowMap.enabled&&directional[0]?.castShadow?directional[0]:null;
+  const u=new PassInputs(ground,sky,ambient,fog,output,renderer,camera);
   for(let i=0;i<directional.length;i++){
     const l=directional[i],prefix='directionalLights['+i+'].';
     u[prefix+'direction']=world(l,new Vector3()).sub(l.target.getWorldPosition(aim)).transformDirection(view);
@@ -43,11 +60,6 @@ export function collectLighting(scene,camera,renderer){
       }
     });
   }
-  const fog=scene.fog;
-  const output=!renderer.getRenderTarget(),tone=!!renderer.toneMapping&&output;
-  const shadow=renderer.shadowMap.enabled&&directional[0]?.castShadow?directional[0]:null;
-  Object.assign(u,{afGround:ground,afSky:sky,afAmbient:ambient,fogColor:output?fog?.color.clone().convertLinearToSRGB():fog?.color,fogNear:fog?.near,fogFar:fog?.far,fogDensity:fog?.density,
-    toneMappingExposure:renderer.toneMappingExposure,viewMatrix:view,projectionMatrix:camera.projectionMatrix,cameraPosition:world(camera,new Vector3())});
   const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0));
   return {u,key,token:{},output,tone,shadow,directional,local,fog};
 }

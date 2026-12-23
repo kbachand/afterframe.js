@@ -21,11 +21,14 @@ function info(){
     reset(){const r=this.render;r.calls=r.triangles=r.points=r.lines=r.prepassCalls=r.prepassTriangles=0;}};
 }
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
+function orderOpaque(a,b){return a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
+function orderAlpha(a,b){return a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id;}
 function frameList(scene,camera,shadow=false,batches=null){
-  const planes=clipPlanes(camera),opaque=[],glass=[],alpha=[];
+  const opaque=[],glass=[],alpha=[];
+  let planes;
   scene.traverseVisible(o=>{
     if(!o.geometry||!o.material||!o.layers.test(camera.layers)||(shadow&&!o.castShadow))return;
-    if(culled(o,planes))return;
+    if(o.frustumCulled&&culled(o,planes??=clipPlanes(camera)))return;
     const z=-origin.setFromMatrixPosition(o.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
     const push=(m,group)=>{
       if(!m?.visible)return;
@@ -36,8 +39,8 @@ function frameList(scene,camera,shadow=false,batches=null){
     if(Array.isArray(o.material))for(const g of o.geometry.groups)push(o.material[g.materialIndex],g);
     else push(o.material,null);
   });
-  opaque.sort((a,b)=>a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id);
-  alpha.sort((a,b)=>a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id);
+  if(opaque.length>1)opaque.sort(orderOpaque);
+  if(alpha.length>1)alpha.sort(orderAlpha);
   return {opaque,alpha,glass};
 }
 function depthOf(o,m,cache){
@@ -170,6 +173,7 @@ export class AfterframeRenderer {
     if(!depth)o.onAfterRender?.(this,scene,camera,o.geometry,m,group);
   }
   emissive=new Color();
+  clearTint=new Color();
   // Clears respect the write masks. Reset them only if a previous draw
   // disabled them, including transparent passes and depth-only targets.
   enableWrites(){
@@ -180,10 +184,12 @@ export class AfterframeRenderer {
   clear(scene,frame){
     const gl=this.gl,b=scene.background;
     this.enableWrites();
-    if(b?.isColor){
-      const c=frame.output?b.clone().convertLinearToSRGB():b;
-      gl.clearColor(c.r,c.g,c.b,1);
-    }else gl.clearColor(0,0,0,this.alpha?0:1);
+    const c=b?.isColor?(frame.output?this.clearTint.copy(b).convertLinearToSRGB():b):null;
+    const red=c?.r??0,green=c?.g??0,blue=c?.b??0,alpha=c||!this.alpha?1:0,state=this.state;
+    if(state.red!==red||state.green!==green||state.blue!==blue||state.alpha!==alpha){
+      gl.clearColor(red,green,blue,alpha);
+      state.red=red;state.green=green;state.blue=blue;state.alpha=alpha;
+    }
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     if(b?.isTexture){
       if(!this.background){
@@ -244,7 +250,7 @@ export class AfterframeRenderer {
   }
   resetState(){
     const gl=this.gl;
-    this.state={};this.textures.invalidateBindings();
+    this.state={};this.textures.invalidateBindings();this.vertices.invalidateBindings();
     gl.bindVertexArray(null);gl.useProgram(null);gl.depthFunc(gl.LEQUAL);this.setRenderTarget(null);
   }
   forceContextLoss(){this.gl.getExtension('WEBGL_lose_context')?.loseContext();}

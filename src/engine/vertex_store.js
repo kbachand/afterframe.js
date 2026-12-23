@@ -73,6 +73,10 @@ function setDefault(gl, input) {
 
 export function createVertexStore(gl, info) {
   const layouts = new WeakMap(), buffers = new Map(), geometries = new Map(), instances = new Map();
+  // ARRAY_BUFFER is context state. The element binding belongs to each VAO
+  // and must still be attached independently, even for a shared index.
+  let boundArray = null, boundVao = null;
+  function invalidateBindings() { boundArray = boundVao = null; }
 
   function acquire(attribute) {
     let data = buffers.get(attribute);
@@ -89,6 +93,7 @@ export function createVertexStore(gl, info) {
   function release(data) {
     if (!data || --data.users) return;
     buffers.delete(data.attribute);
+    if (boundArray === data.handle) boundArray = null;
     gl.deleteBuffer(data.handle);
   }
 
@@ -96,7 +101,10 @@ export function createVertexStore(gl, info) {
     const a = data.attribute, array = a.array, usage = a.usage ?? gl.STATIC_DRAW;
     const changed = data.version !== a.version || data.array !== array || data.usage !== usage;
     if (!changed && !attach) return;
-    gl.bindBuffer(target, data.handle);
+    if (target !== gl.ARRAY_BUFFER || boundArray !== data.handle) {
+      gl.bindBuffer(target, data.handle);
+      if (target === gl.ARRAY_BUFFER) boundArray = data.handle;
+    }
     if (!changed) return;
     if (data.bytes !== array.byteLength || data.usage !== usage) {
       gl.bufferData(target, array, usage);
@@ -114,6 +122,7 @@ export function createVertexStore(gl, info) {
   }
 
   function close(entry) {
+    if (boundVao === entry.vao) boundVao = null;
     gl.deleteVertexArray(entry.vao);
     for (const field of entry.fields) release(field?.data);
     release(entry.index);
@@ -186,7 +195,10 @@ export function createVertexStore(gl, info) {
       entry = {vao, inputs:layouts.get(program), fields:[], index:null};
       cache.set(program, entry);
     }
-    gl.bindVertexArray(entry.vao);
+    if (boundVao !== entry.vao) {
+      gl.bindVertexArray(entry.vao);
+      boundVao = entry.vao;
+    }
     let limit = instanced ? Math.max(0, Math.floor(object.count)) : null;
     for (let i = 0; i < entry.inputs.length; i++) {
       const input = entry.inputs[i], attribute = resolve(object, input), old = entry.fields[i];
@@ -242,5 +254,5 @@ export function createVertexStore(gl, info) {
     for (const geometry of geometries.keys()) removeGeometry(geometry);
   }
 
-  return {bind, dispose};
+  return {bind, dispose, invalidateBindings};
 }

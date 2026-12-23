@@ -1,7 +1,7 @@
 import { BufferAttribute, InstancedBufferAttribute } from './geometry_buffers.js';
 import { MeshStandardMaterial } from './appearance.js';
 import { InstancedMesh, Mesh } from './graph.js';
-import { DoubleSide, NormalBlending } from './constants.js';
+import { DoubleSide, DynamicDrawUsage, NormalBlending } from './constants.js';
 import { TRANSFORM_SLOTS } from './transform_batch.js';
 
 // Preserve the sorted list, including intervening translucent surfaces. A slot
@@ -44,9 +44,13 @@ export function registerInstanceBatch(registry, objects, {shaderCompatible = fal
   const capacity = counts.sort((a,b) => b - a).slice(0, slots).reduce((sum,n) => sum + n, 0);
   const max = counts[0];
   const mesh = new InstancedMesh(geometry, material, capacity);
-  mesh.afTransformSlot = new InstancedBufferAttribute(new Uint8Array(capacity), 1);
+  // Even static sources can occupy different slots on every sorted run.
+  // Only the renderer's staging buffers need a streaming usage hint.
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  mesh.afTransformSlot = new InstancedBufferAttribute(new Uint8Array(capacity), 1).setUsage(DynamicDrawUsage);
   const batch = {
     geometry, material, mesh, max, hook, capacity, dispose, previous:0, entries:objects.slice(),
+    matrixRange:{start:0, count:0}, slotRange:{start:0, count:0},
     order:Array.from({length:slots}, () => ({})),
     item:{o:mesh, m:material, group:null},
     views:new Float32Array(16 * TRANSFORM_SLOTS),
@@ -75,6 +79,22 @@ export function registerInstanceBatch(registry, objects, {shaderCompatible = fal
   return {dispose};
 }
 
+// Coalesce changed copies into one upload, including any range still queued
+// by an unconsumed run. BufferAttribute ranges are in components, not bytes.
+function markRange(attribute, range, first, end) {
+  const start = first * attribute.itemSize, stop = end * attribute.itemSize;
+  if (attribute.updateRanges.length) {
+    const previousEnd = range.start + range.count;
+    range.start = Math.min(start, range.start);
+    range.count = Math.max(stop, previousEnd) - range.start;
+  } else {
+    range.start = start;
+    range.count = stop - start;
+    attribute.updateRanges.push(range);
+  }
+  attribute.needsUpdate = true;
+}
+
 export function prepareInstanceRun(registry, list, start, camera) {
   const first = list[start].o, batch = registry.get(first);
   if (!batch || !supported(batch.material) || batch.material.onBeforeCompile !== batch.hook || !compatible(batch.geometry)) return 0;
@@ -92,14 +112,15 @@ export function prepareInstanceRun(registry, list, start, camera) {
     end++;
   }
   if (end - start < 2) return 0;
-  let offset = 0, matricesChanged = false, slotsChanged = false;
+  let offset = 0, matrixStart = instances, matrixEnd = 0, slotStart = instances, slotEnd = 0;
   for (let i = start; i < end; i++) {
     const slot = i - start, last = order[slot], o = list[i].o, a = o.instanceMatrix;
     const moved = last.offset !== offset || last.count !== o.count;
     if (moved || last.a !== a || last.array !== a.array || last.version !== a.version) {
       const n = o.count * 16;
       mesh.instanceMatrix.array.set(n === a.array.length ? a.array : a.array.subarray(0, n), offset * 16);
-      matricesChanged = true;
+      matrixStart = Math.min(matrixStart, offset);
+      matrixEnd = offset + o.count;
       last.a = a;
       last.array = a.array;
       last.version = a.version;
@@ -108,7 +129,8 @@ export function prepareInstanceRun(registry, list, start, camera) {
       mesh.afTransformSlot.array.fill(slot, offset, offset + o.count);
       last.offset = offset;
       last.count = o.count;
-      slotsChanged = true;
+      slotStart = Math.min(slotStart, offset);
+      slotEnd = offset + o.count;
     }
     offset += o.count;
     o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, o.matrixWorld);
@@ -120,8 +142,8 @@ export function prepareInstanceRun(registry, list, start, camera) {
   // A shorter run can overwrite data for slots it no longer uses.
   for (let i = end - start; i < batch.previous; i++) order[i].offset = -1;
   batch.previous = end - start;
-  if (matricesChanged) mesh.instanceMatrix.needsUpdate = true;
-  if (slotsChanged) mesh.afTransformSlot.needsUpdate = true;
+  if (matrixEnd) markRange(mesh.instanceMatrix, batch.matrixRange, matrixStart, matrixEnd);
+  if (slotEnd) markRange(mesh.afTransformSlot, batch.slotRange, slotStart, slotEnd);
   mesh.matrixWorld.copy(first.matrixWorld);
   mesh.receiveShadow = first.receiveShadow;
   mesh.count = offset;

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {
+  AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh,
+  OrthographicCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial
+} from '../src/engine/index.js';
+import {collectLighting} from '../src/engine/lighting.js';
+
+// Track context-wide ARRAY_BUFFER separately from each VAO's element binding.
+// The store must upload to the right buffer even when the VAO does not change.
+function setup(t) {
+  const stats = {arrays: 0, vaos: 0, clears: 0, colors: [], uploads: [], draws: []};
+  let vao, array;
+  const gl = {
+    canvas: Object.assign(new EventTarget(), {width: 320, height: 240}),
+    MAX_VIEWPORT_DIMS: 1, ACTIVE_ATTRIBUTES: 2, ACTIVE_UNIFORMS: 3, TRIANGLES: 4,
+    ARRAY_BUFFER: 5, ELEMENT_ARRAY_BUFFER: 6, FLOAT_MAT4: 7, FLOAT_VEC3: 8, FLOAT: 9, UNSIGNED_SHORT: 10,
+    getParameter(key) {return key === 1 ? [4096, 4096] : 4096;},
+    getShaderPrecisionFormat: () => ({precision: 23}), getSupportedExtensions: () => [],
+    getExtension: () => null, isContextLost: () => false,
+    createProgram: () => ({}), createShader: () => ({}), createVertexArray: () => ({}), createBuffer: () => ({}),
+    getProgramParameter(_, key) {return key === this.ACTIVE_ATTRIBUTES ? 2 : key === this.ACTIVE_UNIFORMS ? 0 : true;},
+    getActiveAttrib(_, i) {return {name: i ? 'instanceMatrix' : 'position', type: i ? this.FLOAT_MAT4 : this.FLOAT_VEC3, size: 1};},
+    getAttribLocation(_, key) {return key === 'position' ? 0 : 1;},
+    bindVertexArray(next) {vao = next; stats.vaos++;},
+    bindBuffer(target, buffer) {
+      if (target === this.ARRAY_BUFFER) {array = buffer; stats.arrays++;}
+      else vao.index = buffer;
+    },
+    deleteBuffer(buffer) {if (array === buffer) array = null;},
+    deleteVertexArray(value) {if (vao === value) vao = null;},
+    vertexAttribPointer(slot) {vao[slot] = array;},
+    bufferData(target, data) {(target === this.ARRAY_BUFFER ? array : vao.index).data = data.slice();},
+    bufferSubData(target, offset, data, start = 0, count = data.length) {
+      const buffer = target === this.ARRAY_BUFFER ? array : vao.index;
+      stats.uploads.push([offset, count]);
+      buffer.data.set(data.subarray(start, start + count), offset / data.BYTES_PER_ELEMENT);
+    },
+    clearColor(...rgba) {stats.colors.push(rgba);}, clear() {stats.clears++;},
+    drawElementsInstanced(mode, count, type, offset, instances) {
+      assert.equal(count, vao.index.data.length);
+      stats.draws.push([instances, vao[0].data[0], vao[1].data[12]]);
+    },
+    shaderSource() {}, compileShader() {}, attachShader() {}, linkProgram() {}, bindAttribLocation() {},
+    deleteShader() {}, deleteProgram() {}, drawArraysInstanced() {}, useProgram() {}, enable() {}, disable() {},
+    colorMask() {}, depthMask() {}, depthFunc() {}, cullFace() {}, frontFace() {}, vertexAttribDivisor() {},
+    enableVertexAttribArray() {}, bindFramebuffer() {}, viewport() {}
+  };
+  const renderer = new AfterframeRenderer({context: gl, alpha: true});
+  const material = new ShaderMaterial({
+    vertexShader: 'void main(){gl_Position=instanceMatrix*vec4(position,1.0);}',
+    fragmentShader: 'void main(){gl_FragColor=vec4(1.0);}'
+  });
+  const camera = new OrthographicCamera(-2, 2, 2, -2, .1, 30), scene = new Scene();
+  camera.position.z = 5;
+  const mesh = new InstancedMesh(new PlaneGeometry(), material, 4);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  t.after(() => renderer.dispose());
+  return {gl, renderer, camera, mesh, scene, stats, draw: () => renderer.render(scene, camera)};
+}
+
+test('a changing instance stream keeps its bindings while every pose is submitted', t => {
+  const {mesh, stats, draw} = setup(t);
+  draw();
+  const initial = stats.arrays;
+  for (let i = 1; i <= 10; i++) {
+    mesh.instanceMatrix.array[12] = i;
+    mesh.instanceMatrix.needsUpdate = true;
+    draw();
+    assert.deepEqual(stats.draws.at(-1), [4, -.5, i]);
+  }
+  assert.equal(stats.draws.length, 11);
+  assert.equal(stats.clears, 11);
+  assert.equal(stats.uploads.length, 10);
+  assert.equal(stats.arrays, initial);
+  assert.equal(stats.vaos, 1);
+  assert.deepEqual(stats.colors, [[0, 0, 0, 0]]);
+  mesh.geometry.attributes.position.setX(0, -.75).needsUpdate = true;
+  draw();
+  mesh.instanceMatrix.array[12] = 42;
+  mesh.instanceMatrix.addUpdateRange(12, 1);
+  mesh.instanceMatrix.needsUpdate = true;
+  draw();
+  assert.equal(stats.arrays, initial + 2);
+  assert.deepEqual(stats.uploads.at(-1), [48, 1]);
+  assert.deepEqual(stats.draws.at(-1), [4, -.75, 42]);
+});
+
+test('switching objects, release, foreign bindings and context restoration reacquire the correct state', t => {
+  const {gl, renderer, mesh, scene, stats, draw} = setup(t);
+  draw();
+  const other = new InstancedMesh(mesh.geometry, mesh.material, 2);
+  other.instanceMatrix.array[12] = 9;
+  other.frustumCulled = false;
+  scene.add(other);
+  draw();
+  assert.deepEqual(stats.draws.slice(-2), [[4, -.5, 0], [2, -.5, 9]]);
+  scene.remove(other);
+  other.dispose();
+  draw();
+  gl.bindVertexArray({});
+  gl.bindBuffer(gl.ARRAY_BUFFER, {});
+  gl.clearColor(1, 1, 1, 1);
+  renderer.resetState();
+  mesh.instanceMatrix.array[12] = 6;
+  mesh.instanceMatrix.needsUpdate = true;
+  draw();
+  assert.deepEqual(stats.draws.at(-1), [4, -.5, 6]);
+  assert.deepEqual(stats.colors.at(-1), [0, 0, 0, 0]);
+  scene.background = new Color(.4, .7, .1);
+  draw();
+  scene.background.r = .9;
+  draw();
+  const expected = scene.background.clone().convertLinearToSRGB();
+  assert.deepEqual(stats.colors.at(-1), [expected.r, expected.g, expected.b, 1]);
+  const before = stats.colors.length;
+  gl.canvas.dispatchEvent(new Event('webglcontextlost', {cancelable: true}));
+  gl.canvas.dispatchEvent(new Event('webglcontextrestored'));
+  draw();
+  assert.equal(stats.colors.length, before + 1);
+  assert.deepEqual(stats.draws.at(-1), [4, -.5, 6]);
+});
+
+test('clip planes are computed only when a visible object requests frustum testing', t => {
+  const {camera, mesh, stats, draw} = setup(t);
+  let reads = 0;
+  const elements = camera.projectionMatrix.elements;
+  Object.defineProperty(camera.projectionMatrix, 'elements', {get() {reads++; return elements;}});
+  mesh.position.x = 30;
+  draw();
+  assert.equal(reads, 0);
+  mesh.frustumCulled = true;
+  draw();
+  assert.ok(reads > 0);
+  assert.equal(stats.draws.length, 1);
+  mesh.position.x = 0;
+  draw();
+  assert.equal(stats.draws.length, 2);
+});
+
+test('lighting inputs remain independent across passes, including custom names and fog conversion', () => {
+  const scene = new Scene(), camera = new OrthographicCamera();
+  const renderer = {shadowMap: {enabled: false}, toneMappingExposure: 1, getRenderTarget: () => null};
+  scene.fog = new Fog(0x806040, 2, 8);
+  scene.add(new AmbientLight(0xffffff, .3), new DirectionalLight(0xffffff, 2), new PointLight(0xffffff, 4));
+  const first = collectLighting(scene, camera, renderer).u;
+  assert.equal(first.constructor, undefined);
+  assert.equal(first.toString, undefined);
+  assert.equal(first.afAmbient.r, .3);
+  assert.equal(first['directionalLights[0].color'].r, 2);
+  assert.equal(first.afEmission[0], 4);
+  assert.deepEqual(first.fogColor, scene.fog.color.clone().convertLinearToSRGB());
+  renderer.getRenderTarget = () => ({});
+  scene.clear();
+  const second = collectLighting(scene, camera, renderer).u;
+  assert.equal(second.fogColor, scene.fog.color);
+  assert.equal(second.afAmbient.r, 0);
+  assert.equal(second.afEmission, undefined);
+  assert.equal(second['directionalLights[0].color'], undefined);
+  assert.equal(first.afAmbient.r, .3);
+});
