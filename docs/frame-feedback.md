@@ -2,6 +2,25 @@
 
 Use `createFrameFeedback(gl)` for a moving scene with a variable workload. Wrap the entire frame, including simulation, shadow passes and postprocessing. Read the previous completed window before the next draw. The controller never changes the scene on its own.
 
+## Commit the viewport and scale together
+
+Use `renderer.setDrawingBufferSize(width, height, ratio)` when a layout change also changes the pixel ratio. Pass the measured logical width and height and a positive ratio. This applies the existing device limits and optional pixel budget in one sizing pass. CSS sizing stays with the application. Skip zero-area notifications while the view is hidden.
+
+```js
+const {width, height} = canvas.getBoundingClientRect();
+if (width > 0 && height > 0) {
+  renderer.setDrawingBufferSize(width, height, Math.min(devicePixelRatio, 2));
+}
+```
+
+For an unchanged logical size, `setPixelRatio` remains sufficient. For shader-driven effects, adjust the effect target alone when the main surface should stay sharp.
+
+## Mesh and material costs
+
+Standard batches transfer the matrix slots up to the highest visible index. Two dense slots use 328 bytes with all three arrays active, compared with 2,624 bytes for sixteen slots. Sparse runs preserve gaps to keep the original vertex indices. Custom shader sources and custom uniform arrays retain full transfers. No new batch options are required.
+
+The physical lighting path skips zero-weight sheen and coat terms and rejects local lights outside their finite radii. See [the measured scene and variant warm-up advice](../benchmarks/light-volumes/README.md).
+
 ## Drive a selective effect
 
 This example connects the measured load to a blur target and an optional shader control. The main camera stays at full size. The same output can drive several fields through [node fibers](node-fibers.md), including per-instance values in a custom shader.

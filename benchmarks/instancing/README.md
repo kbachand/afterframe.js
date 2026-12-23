@@ -2,6 +2,22 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
+## Physical shading and render list reuse
+
+On [0089834](https://github.com/kbachand/afterframe.js/tree/00898348b876aa4946c82c8e65c985fc82eeb4ca), the single moving batch had the following medians. The test still uses the same custom shader workload. The [physical light comparison](../light-volumes/README.md) separately measures the effect of changes to the standard shader.
+
+| Engine | CPU submit | Pose and submit | GPU, session A | GPU, session B | GPU, combined | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Afterframe.js | 0.125 ms | 0.180 ms | 0.110080 ms | 0.107008 ms | 0.108032 ms | 16.735 ms |
+| Three.js 0.188.0 | 0.145 ms | 0.2025 ms | 0.114176 ms | 0.117248 ms | 0.115712 ms | 16.730 ms |
+| Babylon.js 9.40.0 | 0.2575 ms | 0.315 ms | 0.115712 ms | 0.118272 ms | 0.117760 ms | 16.735 ms |
+
+Afterframe had lower CPU submission and GPU medians in all 12 paired rounds against both engines. CPU submission time was 13.8% lower than Three.js and 51.5% lower than Babylon.js. The GPU differences were 6.6% and 8.3%, both under 0.010 ms. All three engines ran at about 60 FPS. This test cannot establish which engine is fastest on a different device or scene.
+
+[Session A](reference/edge-159-pass-a.json) and [session B](reference/edge-159-pass-b.json) used Edge 159.0.4402.78 on Windows with ANGLE D3D11 and a GTX 1080 Ti. Dynamic scaling was disabled. Each validation frame used one draw, 576 visible cubes, 6,912 triangles and a 36,864-byte matrix transfer. Both RGB hashes and sampled channels matched in all 36 runs. Six rounds per session rotated engine order at 960 × 540. Each run used 45 warm-up frames, 180 CPU samples and 60 separate GPU queries. Combined values are medians of the 12 run medians or p95 values. Clock state and background activity can affect the ranges in the raw results.
+
+Use the setup below with `--measure --runs 6 --warmup 45 --frames 180 --gpu 60` twice. Check each file with `node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-pass-a.json` and repeat with `edge-159-pass-b.json`.
+
 ## Frame feedback and shared vector updates
 
 Two new recordings use a fixed resolution. The optional [frame feedback controller](../../docs/frame-feedback.md) is inactive during this comparison. Every engine shades the same pixels, updates all 576 transforms and submits 6,912 triangles in a single draw. Both reference frames matched exactly in all 36 runs. Each run uploaded the full 36,864 bytes on both validation frames.
