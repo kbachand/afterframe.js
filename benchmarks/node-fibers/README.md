@@ -2,7 +2,25 @@
 
 This CPU benchmark measures one connected node fiber updating 1,024 instances. It uses 32 animated position groups, a common RGB tint and a custom scalar attribute. Each sample visits 3,072 destinations. The mesh starts with a bounding sphere so moving rows also exercise conservative bounds updates.
 
-## Recorded result
+## Packed position and color updates
+
+The [new paired recording](typed-rows.json) compares with `a801fec` on Node 24.22.3, Windows x64 and an Intel Core i7-8700K. The input, 1,024 instances, 3,072 destinations and reference checks are unchanged. Each value is the median of eight block means.
+
+| Workload | Before | After | CPU time saved |
+| --- | ---: | ---: | ---: |
+| Held pose | 34.934 µs | 17.551 µs | 49.8% |
+| One external position edit per sample | 36.451 µs | 17.627 µs | 51.6% |
+| All rows moving and changing color and weight | 145.529 µs | 77.033 µs | 47.1% |
+
+The moving path reads transform columns directly and avoids expanding a bounding sphere when the new instance fits safely inside it. Near a boundary it still performs the full union. Position and RGB channels use 32-bit views over the same floating-point storage to compare and copy triples, including signed zeros, while preserving separate upload spans. All 24 paired blocks took less CPU time in this test. GPU execution and frame rate are outside its scope.
+
+To reproduce this comparison, use a checkout that contains the reference revision and run the following command.
+
+```sh
+node benchmarks/node-fibers/bench.mjs --revision a801fec30e059df5941ee8cce49d91393bd81ec1
+```
+
+## Earlier grouping comparison
 
 The [paired measurements](result.json) used Node 24.22.3 on Windows x64 and an Intel Core i7-8700K. Times are median microseconds per sample across eight blocks. Lower values mean less CPU time.
 

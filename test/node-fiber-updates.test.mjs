@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-  BoxGeometry, Color, Float32BufferAttribute, InstancedMesh, Matrix4, compileVectorGraph,
+  BoxGeometry, Color, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, Matrix4, Sphere, Vector3, compileVectorGraph,
   createAttributeUpdates, createInstanceUpdates, createNodeFiber
 } from '../src/engine/index.js';
 
@@ -18,6 +18,75 @@ function source() {
     }
   };
 }
+
+test('each three-component change mask retains exact bit patterns, byte offsets and sparse ranges', () => {
+  const input = source(), slab = new Float32Array(19).fill(-17);
+  const attr = new InstancedBufferAttribute(slab.subarray(2, 17), 3);
+  const graph = compileVectorGraph(input, {copy: {op: 'multiply', args: ['p', 1]}});
+  const fiber = createNodeFiber(graph, {copy: [{attribute: attr, index: 3}, {attribute: attr, index: 1}]});
+  input.x = -0;
+  input.y = .1;
+  input.z = 2 ** -149;
+  const target = Float32Array.of(input.x, input.y, input.z);
+  fiber.sample(0);
+  for (let mask = 0; mask < 8; mask++) {
+    attr.clearUpdateRanges();
+    const version = attr.version, expected = [];
+    for (const index of [1, 3]) {
+      for (let j = 0; j < 3; j++) {
+        if (!(mask & (1 << j))) continue;
+        const at = 3 * index + j;
+        attr.array[at] = j === 0 ? 0 : j === 1 ? NaN : -1;
+        const last = expected.at(-1);
+        if (last && last.start + last.count === at) last.count++;
+        else expected.push({start: at, count: 1});
+      }
+    }
+    fiber.sample(0);
+    assert.deepEqual(attr.updateRanges, expected);
+    assert.equal(attr.version, version + Number(mask !== 0));
+    for (const start of [5, 11]) assert.deepEqual(slab.subarray(start, start + 3), target);
+    assert.ok(slab.every((v, i) => i >= 5 && i < 8 || i >= 11 && i < 14 || v === -17));
+  }
+  fiber.dispose();
+});
+
+test('packed instance bounds match the matrix path for off-center geometry and arbitrary basis columns', () => {
+  const mesh = new InstancedMesh(new BoxGeometry(), undefined, 12);
+  const base = mesh.geometry.boundingSphere = new Sphere(new Vector3(.75, -1.25, .125), 1.75);
+  mesh.computeBoundingSphere();
+  const reference = mesh.boundingSphere.clone();
+  const edits = createInstanceUpdates(mesh, {expandBounds: true});
+  for (let i = 0; i < mesh.count; i++) {
+    const matrix = new Matrix4().set(
+      -i / 7, .325, i, 11 * i, .625, 1.5, -.237, -13 * i, .125, .25, i / 3, .56,
+      i * .007, 0, -.04, 1
+    );
+    edits.setMatrixAt(i, matrix);
+    reference.union(base.clone().applyMatrix4(mesh.getMatrixAt(i, matrix)));
+    assert.deepEqual(mesh.boundingSphere, reference);
+  }
+  edits.dispose();
+});
+
+test('interior motion and near-tangent edits match a full sphere union at every step', () => {
+  for (const origin of [0, 1e10, -1e10]) {
+    const mesh = new InstancedMesh(new BoxGeometry(), undefined, 2);
+    const base = mesh.geometry.boundingSphere = new Sphere(new Vector3(origin, 0, 0), .375);
+    mesh.boundingSphere = new Sphere(new Vector3(origin, 0, 0), 4);
+    const reference = mesh.boundingSphere.clone(), matrix = new Matrix4();
+    const edits = createInstanceUpdates(mesh, {expandBounds: true});
+    for (let i = 0; i < 1024; i++) {
+      const radius = [1, 3.625, 3.625 - 1e-7, 3.625 + 1e-7, 4][i % 5];
+      const index = i % 2;
+      edits.setPosition(index, radius * Math.cos(i), radius * Math.sin(i), 0);
+      edits.flush();
+      reference.union(base.clone().applyMatrix4(mesh.getMatrixAt(index, matrix)));
+      assert.deepEqual(mesh.boundingSphere, reference);
+    }
+    edits.dispose();
+  }
+});
 
 test('reuse complete graph evaluations, still sampling live inputs and repairing held destinations', t => {
   const timeline = source(), attr = new Float32BufferAttribute([0, 0, 0], 3);

@@ -1,4 +1,4 @@
-import {Matrix4, Sphere} from './math.js';
+import {Sphere} from './math.js';
 import {floatStorage} from './fiber.js';
 
 // Versions belong to the attribute, even if several writers share a mesh.
@@ -133,6 +133,36 @@ function queueRanges(c) {
   state.version = a.version;
 }
 
+// The staged vectors and streams are finite float32s. Their bit patterns
+// preserve signed zero and let a single set of three loads serve every row.
+function words(array) {
+  const {buffer, start, end} = floatStorage(array);
+  return new Uint32Array(buffer, start, (end - start) / 4);
+}
+
+function linkTriples(c, values, indices, invalidate) {
+  const data = c.words ??= words(c.array), source = words(values);
+  const stride = c.width, column = invalidate ? 12 : 0;
+  return () => {
+    const x = source[0], y = source[1], z = source[2];
+    for (let i = 0; i < indices.length; i++) {
+      const index = indices[i], base = index * stride + column;
+      const dx = data[base] !== x, dy = data[base + 1] !== y, dz = data[base + 2] !== z;
+      if (!(dx || dy || dz)) continue;
+      if (dx) data[base] = x;
+      if (dy) data[base + 1] = y;
+      if (dz) data[base + 2] = z;
+      c.size += dx + dy + dz;
+      // Preserve a clean middle component on a sparse custom attribute.
+      if (dx && !dy && dz) {
+        include(c, base, base + 1);
+        include(c, base + 2, base + 3);
+      } else include(c, base + (dx ? 0 : dy ? 1 : 2), base + (dz ? 3 : dy ? 2 : 1));
+      if (invalidate) invalidate(index);
+    }
+  };
+}
+
 // A node fiber validates all owners and inputs before writing. It also
 // reserves each row exactly once. No row can be reverted later in a sample,
 // so record the final upload intervals directly instead of saving old rows.
@@ -149,6 +179,7 @@ function linkRows(c, input, indices, invalidate) {
     }
   };
   const values = input.value;
+  if (width === 3) return linkTriples(c, values, indices, invalidate);
   return () => {
     for (let i = 0; i < indices.length; i++) {
       const index = indices[i], base = index * stride + column;
@@ -236,6 +267,24 @@ export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0}
   return instanceEdits(mesh, expandBounds, mergeGap, false);
 }
 
+function axisLengthSquared(a, i) {
+  return a[i] * a[i] + a[i + 1] * a[i + 1] + a[i + 2] * a[i + 2];
+}
+
+// Same center projection and maximum column scale as Sphere.applyMatrix4,
+// operating directly on one packed instance without copying all 16 floats.
+function transformedSphere(out, base, a, i) {
+  const {x, y, z} = base.center;
+  const w = 1 / (x * a[i + 3] + y * a[i + 7] + z * a[i + 11] + a[i + 15]);
+  out.center.set(
+    (x * a[i] + y * a[i + 4] + z * a[i + 8] + a[i + 12]) * w,
+    (x * a[i + 1] + y * a[i + 5] + z * a[i + 9] + a[i + 13]) * w,
+    (x * a[i + 2] + y * a[i + 6] + z * a[i + 10] + a[i + 14]) * w
+  );
+  out.radius = base.radius * Math.sqrt(Math.max(axisLengthSquared(a, i),
+    axisLengthSquared(a, i + 4), axisLengthSquared(a, i + 8)));
+}
+
 function instanceEdits(mesh, expandBounds, mergeGap, linked) {
   if (!Number.isSafeInteger(mergeGap) || mergeGap < 0 || typeof expandBounds !== 'boolean') {
     throw new TypeError('Expected a nonnegative component gap and boolean expandBounds');
@@ -255,7 +304,6 @@ function instanceEdits(mesh, expandBounds, mergeGap, linked) {
     throw new TypeError('Instance colors and matrices must not overlap');
   }
   const scratch = linked ? null : new Float32Array(16);
-  const transform = expandBounds ? new Matrix4() : null;
   const extent = expandBounds ? new Sphere() : null;
   let previousCount = mesh.count;
 
@@ -267,10 +315,15 @@ function instanceEdits(mesh, expandBounds, mergeGap, linked) {
       return;
     }
     if (index >= mesh.count) return;
-    // Keep a conservative bound as the envelope grows. This takes one
-    // transform even when the edited row belongs to a very large mesh.
-    transform.fromArray(matrices.array, index * 16);
-    mesh.boundingSphere.union(extent.copy(base).applyMatrix4(transform));
+    transformedSphere(extent, base, matrices.array, index * 16);
+    // Avoid constructing both endpoints of a diameter for fully enclosed
+    // instances. Near a boundary, including at large world coordinates, let
+    // Sphere.union resolve the exact rounding and growth as usual.
+    const bound = mesh.boundingSphere, center = bound.center;
+    const margin = 32 * Number.EPSILON * (Math.abs(center.x) + Math.abs(center.y) + Math.abs(center.z) + bound.radius);
+    const room = bound.radius - extent.radius - margin;
+    if (room > 0 && center.distanceToSquared(extent.center) < room * room) return;
+    bound.union(extent);
   }
 
   function current(c, a) {

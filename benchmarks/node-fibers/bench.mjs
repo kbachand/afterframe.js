@@ -3,12 +3,17 @@ import {execFileSync} from 'node:child_process';
 import {registerHooks} from 'node:module';
 import {arch, cpus, platform} from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {parseArgs} from 'node:util';
 import * as current from '../../src/engine/index.js';
 import {loadTimeline} from '../../src/animation.mjs';
 
 // Read the reference implementation without a second working tree, dependency
-// install or generated copy of the source. The revision is intentionally fixed.
-const revision = '82f42709e4ebfea120a2767bc4bd047dc5baf812';
+// install or generated copy of the source. Keep the original comparison
+// reproducible and accept a pinned commit for incremental comparisons.
+const {values: {revision}} = parseArgs({options: {
+  revision: {type: 'string', default: '82f42709e4ebfea120a2767bc4bd047dc5baf812'}
+}});
+if (!/^[0-9a-f]{40}$/.test(revision)) throw new TypeError('Expected a full Git commit ID');
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const prefix = 'reference://local/src/';
 async function reference() {
