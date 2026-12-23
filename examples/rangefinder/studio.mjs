@@ -23,22 +23,11 @@ export function metal(color, metalness = .82, roughness = .32, finish = '') {
   return material;
 }
 
-// A little relief on the painted shell and directional grain in the alloy.
+// Fine grain on the barrel and small machined parts.
 export const grain = `
   vec2 p = vec2(afWorld.x + afWorld.z*.73, afWorld.y + afWorld.z*.29);
   float grain = fract(52.982*fract(dot(floor(p*vec2(104.,349.)),vec2(.06711,.005837))));
   outgoingLight *= .95+.10*grain;`;
-
-export const enamel = `
-  vec2 p = vec2(afWorld.x + afWorld.z*.77, afWorld.y + afWorld.z*.4);
-  float grit = fract(52.982*fract(dot(floor(p*121.),vec2(.06711,.005837))));
-  float rim = smoothstep(.12, .27, afWorld.y)*smoothstep(0.,.11,2.38-afWorld.y);
-  float mount = smoothstep(1.13,1.49,length(afWorld.xy-vec2(.35,1.51)));
-  float socket = smoothstep(.18,.36,length(afWorld.xy-vec2(-1.54,1.94)));
-  float release = smoothstep(.17,.42,length(afWorld.xy-vec2(2.02,1.90)));
-  float front = smoothstep(.4,.85,afWorld.z);
-  outgoingLight *= (.87+.26*grit)*(.56+.44*rim)*
-    mix(1.,(.29+.71*mount)*(.58+.42*socket*release),front);`;
 
 // A fixed instrument on a seamless sweep. Approximate the soft contact
 // footprint analytically, including the overhang under the lens barrel.

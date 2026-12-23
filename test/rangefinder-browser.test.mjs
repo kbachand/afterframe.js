@@ -37,22 +37,44 @@ if(root)test('the AF / 35 finish and aperture change the WebGL image independent
         gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
         let hash=2166136261;
         for(const byte of rgba)hash=Math.imul(hash^byte,16777619);
-        return {hash,error:gl.getError()};
+        // The fixed front view keeps these patches entirely inside the
+        // leather and the iris. Measure local contrast before averaging.
+        function patch(x,y){
+          let pixels=2166136261,contrast=0;
+          for(let j=y;j<y+38;j++)for(let i=x;i<x+48;i++){
+            const index=4*(j*w+i);
+            for(let c=0;c<3;c++){
+              const k=index+c;
+              pixels=Math.imul(pixels^rgba[k],16777619);
+              contrast+=Math.abs(rgba[k]-rgba[k+4]);
+            }
+          }
+          return {pixels,contrast:contrast/(48*38*3)};
+        }
+        return {hash,grip:patch(260,188),glass:patch(550,210),error:gl.getError()};
       });
       assert.deepEqual(errors,[]);
       assert.equal(image.error,0);
-      return image.hash;
+      return image;
     }
     const initial=await capture();
     await page.getByRole('button',{name:'Petrol'}).click();
     const finish=await capture();
-    assert.notEqual(finish,initial);
+    assert.ok(initial.grip.contrast>1,'the vermilion grip should have visible grain');
+    assert.notEqual(finish.grip.pixels,initial.grip.pixels);
+    assert.equal(finish.glass.pixels,initial.glass.pixels);
+    await page.getByRole('button',{name:'Graphite'}).click();
+    const graphite=await capture();
+    assert.notEqual(graphite.grip.pixels,finish.grip.pixels);
+    assert.equal(graphite.glass.pixels,initial.glass.pixels);
     await page.locator('input').press('Home');
     assert.equal(await page.textContent('output'),'ƒ/1.4');
-    assert.notEqual(await capture(),finish);
+    const open=await capture();
+    assert.notEqual(open.glass.pixels,graphite.glass.pixels);
+    assert.equal(open.grip.pixels,graphite.grip.pixels);
     await page.locator('input').press('ArrowRight');
     await page.locator('input').press('ArrowRight');
     await page.getByRole('button',{name:'Vermilion'}).click();
-    assert.equal(await capture(),initial);
+    assert.deepEqual(await capture(),initial);
   }finally{await browser.close();}
 });

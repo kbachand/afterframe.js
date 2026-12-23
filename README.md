@@ -4,7 +4,7 @@ Build interactive 3D scenes in the browser with a WebGL 2 renderer, physical mat
 
 [Get started](GETTING_STARTED.md) · [Scene graph](SCENE_GRAPH.md) · [Examples](#more-examples) · [Benchmarks](BENCHMARKING.md)
 
-[![AF / 35, a vermilion rangefinder camera with a machined metal body and a coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
+[![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
 
 ## Try the rangefinder
 
@@ -18,7 +18,11 @@ python -m http.server 8000 --bind 127.0.0.1
 
 Open [AF / 35](http://127.0.0.1:8000/examples/rangefinder/) in a WebGL 2 browser. Drag to orbit, scroll or pinch to zoom, and try the three finishes. Watch the iris close as you move the aperture from ƒ/1.4 to ƒ/16.
 
-The [model](examples/rangefinder/instrument.mjs) builds beveled panels, instanced dial ridges and engraved markings entirely in JavaScript. The [studio shaders](examples/rangefinder/studio.mjs) add moving reflections, a simulated iris and a soft contact shadow. The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the image above, open the [clean view](http://127.0.0.1:8000/examples/rangefinder/?still) at 1680 × 950 with a device pixel ratio of 1.
+Orbit toward the shutter dial to see light catch the leather grain and sweep across the brushed aluminium. Turn the camera around to see the film door and its ISO 400 reminder card.
+
+The [surface shaders](examples/rangefinder/surfaces.mjs) share one 256 × 256 texture generated at startup. Two channels tilt the surface normals, one varies the leather’s color and roughness, and the last supplies fine machining marks. Switching finishes reuses the same texture. The [model](examples/rangefinder/instrument.mjs) adds turned controls, instanced dial ridges and engraved markings. The [studio shaders](examples/rangefinder/studio.mjs) simulate the iris, reflections and soft contact shadow.
+
+The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the image above, open the [clean view](http://127.0.0.1:8000/examples/rangefinder/?still) at 1680 × 950 with a device pixel ratio of 1.
 
 ## Adaptive rendering
 
