@@ -73,16 +73,25 @@ function loadFibers(input, trackNames) {
   const fibers = [];
   for (let i = 0; i < input.length; i++) {
     const record = input[i];
-    if (!hasKeys(record, ["track", "slot"])) throw new TimelineError("Invalid fiber declaration");
-    const {track, slot} = record;
-    if (!trackNames.includes(track)) throw new TimelineError("Unknown fiber track");
+    const vector = hasKeys(record, ["tracks", "slot"]);
+    if (!vector && !hasKeys(record, ["track", "slot"])) throw new TimelineError("Invalid fiber declaration");
+    const {slot} = record;
+    const names = vector ? record.tracks : [record.track];
+    if (!Array.isArray(names) || names.length < (vector ? 2 : 1) || names.length > 4 ||
+        Object.keys(names).length !== names.length) throw new TimelineError("Invalid fiber tracks");
+    const tracks = [];
+    for (let j = 0; j < names.length; j++) {
+      const name = names[j];
+      if (!Object.hasOwn(names, j) || !trackNames.includes(name)) throw new TimelineError("Unknown fiber track");
+      tracks.push(name);
+    }
     if (typeof slot !== "string" || !slotIdentifier.test(slot) || slot.startsWith("gl_") ||
         slot.includes("__") || reservedNames.has(slot)) {
       throw new TimelineError("Invalid fiber slot");
     }
     if (slots.has(slot)) throw new TimelineError(`Duplicate fiber slot: ${slot}`);
     slots.add(slot);
-    fibers.push(Object.freeze({track, slot}));
+    fibers.push(Object.freeze(vector ? {tracks: Object.freeze(tracks), slot} : {track: tracks[0], slot}));
   }
   return Object.freeze(fibers);
 }

@@ -1,6 +1,8 @@
 # Connect a timeline to a material
 
-A fiber retains a connection from a timeline track to a named scalar input. The renderer also links reflected shader inputs to their owners for each material and program variant. Both layers run in the caller's draw loop. They create no threads or background frame requests.
+To control lights, local transforms, material properties and individual mesh instances from one sample, see [node fibers and Phase Field](docs/node-fibers.md). For mixing, vector arithmetic, reflection and custom attribute updates, see [vector graphs](docs/vector-graphs.md).
+
+A fiber connects one to four timeline tracks to a named material input. A single track drives a scalar. Several tracks drive the components of one vector in declaration order. The renderer also links reflected shader inputs to their owners for each material and program variant. Both layers run in the caller's draw loop. They create no threads or background frame requests.
 
 For example, give the hub in the [gyroscope](SCENE_GRAPH.md) an animated metallic finish. Save this as `alloy.scene` and run `ruby bin/compile-timeline alloy.scene > alloy.json` from the project root.
 
@@ -35,9 +37,55 @@ const finish = createFiber(alloy, {metalness});
 
 Call `finish.sample(timeMs)` before `renderer.render(scene, camera)`. With the supplied keys, `finish.sample(500)` produces a metalness of 0.5. Use elapsed time in milliseconds, or scrub it with a slider and call `invalidate()`. A repeated sample only writes to cells that differ. Sampling returns the current track values in a reused object. Pass a second output object if you need to retain a sample. Call `finish.dispose()` when disposing the scene.
 
+## Animate an RGB color
+
+Save the following as `beacon.scene`, then run `ruby bin/compile-timeline beacon.scene > beacon.json`. These three scalar tracks animate a material from amber to blue. The shader receives linear RGB values.
+
+```text
+scene beacon version 2
+duration 1000
+fiber red green blue -> diffuse
+key red 0 0.9 linear
+key red 1000 0.02 linear
+key green 0 0.08 smooth
+key green 1000 0.52 linear
+key blue 0 0.02 linear
+key blue 1000 0.85 linear
+```
+
+With the imports above, install the following binding before the first draw of a new material. Assign `lamp` to a mesh in your scene.
+
+```js
+import {MeshBasicMaterial} from './src/engine/index.js';
+
+const response = await fetch('./beacon.json');
+if (!response.ok) throw new Error('Cannot load beacon timeline');
+const beacon = loadTimeline(await response.json());
+const diffuse = {value: new Float32Array(3)};
+const lamp = new MeshBasicMaterial();
+lamp.onBeforeCompile = shader => { shader.uniforms.diffuse = diffuse; };
+const color = createFiber(beacon, {diffuse});
+color.sample(500); // diffuse.value is approximately [0.46, 0.30, 0.435]
+```
+
+Call `color.sample(timeMs)` before each draw. Call `color.dispose()` when the scene ends. The connection updates the same typed array in place. The renderer can skip a vector upload when every component matches the preceding draw.
+
+| Declaration | Supplied cell | Shader type |
+| --- | --- | --- |
+| `fiber strength -> gain` | `{value: 0}` | `float` |
+| `fiber u v -> offset` | `{value: new Float32Array(2)}` | `vec2` |
+| `fiber x y z -> direction` | `{value: new Float32Array(3)}` | `vec3` |
+| `fiber r g b a -> tint` | `{value: new Float32Array(4)}` | `vec4` |
+
+Allocate one cell per slot. Vectors need finite components in a `Float32Array` of the declared length. Two views may share an ordinary `ArrayBuffer` if their byte ranges are disjoint. Shared memory is rejected. Keep the views attached and the scalar cells writable. Reconnect after replacing a vector or cell. The optional output record passed to `sample` must be separate from the cells and the slot table.
+
+The binder stages and validates all component values before updating any cell. It allocates staging storage once when linking. Vector writes use float32 precision. Scalar cells and the returned track record keep JavaScript number precision. Each track retains its own easing and key times. For a unit direction, normalize the interpolated components in your application or shader. Arbitrary side effects or exceptions in application setters cannot be rolled back.
+
+Run `ruby test/vector_fibers_test.rb` and `node --test test/vector-fibers.test.mjs` to check the compiler and runtime. With the [optional Playwright environment](BENCHMARKING.md) and Ruby available, the Node test also compiles this example, draws its colors through WebGL 2 and verifies that seeking back restores the original pixel.
+
 ## How the connection works
 
-1. The [compiler](FORMAT.md) checks each track and slot. The timeline loader checks the compiled data again. The binding receives only the scalar cells the application explicitly supplies.
+1. The [compiler](FORMAT.md) checks each track and slot. The timeline loader checks the compiled data again. The binding receives only the cells the application explicitly supplies.
 2. After linking a shader, the renderer reflects its active inputs once. The first draw of each variant separates shared pass inputs, per-object transforms, material fields, custom cells and samplers. Texture units follow reflection order even if two materials share a program.
 3. Later draws visit those bindings directly. Per-pass inputs can be shared across objects. A custom override invalidates the corresponding shared value. Component snapshots catch in-place changes to vectors and matrices. Texture revisions drive image uploads.
 4. Replacing a custom cell with another cell of the same name is supported. Reconnect the timeline to that new cell. When adding a new input or changing a shader, set `material.needsUpdate = true` so its variant is linked again. Context restoration reconstructs GPU bindings from the current material data.

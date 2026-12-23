@@ -4,26 +4,50 @@ import {DepthTexture,WebGLRenderTarget} from './appearance.js';
 const world=(o,p)=>p.setFromMatrixPosition(o.matrixWorld);
 const at=new Vector3(),aim=new Vector3();
 function lightColor(out,light){return out.copy(light.color).multiplyScalar(light.intensity);}
-export function collectLighting(scene,camera,renderer){
-  const directional=[],local=[],ground=new Color(0),sky=new Color(0),ambient=new Color(0);
-  const u=Object.create(null),view=camera.matrixWorldInverse;
+// A consistent layout for the common pass inputs. Keep each pass independent
+// for captures and nested renders. Shader names must not resolve through
+// Object.prototype (including "constructor" and "toString").
+function PassInputs(ground,sky,ambient,fog,output,renderer,camera){
+  this.afGround=ground;this.afSky=sky;this.afAmbient=ambient;
+  this.fogColor=output?fog?.color.clone().convertLinearToSRGB():fog?.color;
+  this.fogNear=fog?.near;this.fogFar=fog?.far;this.fogDensity=fog?.density;
+  this.toneMappingExposure=renderer.toneMappingExposure;
+  this.viewMatrix=camera.matrixWorldInverse;this.projectionMatrix=camera.projectionMatrix;
+  this.cameraPosition=world(camera,new Vector3());
+}
+PassInputs.prototype=Object.create(null);
+
+export function collectLighting(scene,camera,renderer,visit,scratch={}){
+  // The renderer lends these numeric buffers to one active pass. Standalone
+  // calls and nested passes own independent storage. Keep light references
+  // on the short-lived pass, never in the persistent scratch space.
+  const directional=[],local=[];
+  const ground=(scratch.ground??=new Color()).setScalar(0);
+  const sky=(scratch.sky??=new Color()).setScalar(0);
+  const ambient=(scratch.ambient??=new Color()).setScalar(0);
+  const view=camera.matrixWorldInverse;
   const probe=scene.environment?.userData?.irradiance;
   if(probe){
     const energy=2.30*(scene.environmentIntensity??1);
     ground.copy(probe.base).multiplyScalar(energy);sky.copy(probe.top).multiplyScalar(energy);
   }
   scene.traverseVisible(o=>{
+    if(visit)visit(o);
     if(!o.isLight||!o.layers.test(camera.layers))return;
-    if(o.isAmbientLight)ambient.add(lightColor(new Color(),o));
-    else if(o.isHemisphereLight){ground.add(o.groundColor.clone().multiplyScalar(o.intensity));sky.add(lightColor(new Color(),o));}
+    if(o.isAmbientLight)ambient.add(lightColor(scratch.tint??=new Color(),o));
+    else if(o.isHemisphereLight){ground.add((scratch.tint??=new Color()).copy(o.groundColor).multiplyScalar(o.intensity));sky.add(lightColor(scratch.tint,o));}
     else if(o.isDirectionalLight)directional.push(o);
     else if(o.isSpotLight||o.isPointLight||o.isRectAreaLight)local.push(o);
   });
-  directional.sort((a,b)=>Number(b.castShadow)-Number(a.castShadow));
+  if(directional.length>1)directional.sort((a,b)=>Number(b.castShadow)-Number(a.castShadow));
   if(directional.length>6)directional.length=6;
   if(local.length>12){
     local.sort((a,b)=>b.intensity-a.intensity);local.length=12;
   }
+  const fog=scene.fog;
+  const output=!renderer.getRenderTarget(),tone=!!renderer.toneMapping&&output;
+  const shadow=renderer.shadowMap.enabled&&directional[0]?.castShadow?directional[0]:null;
+  const u=new PassInputs(ground,sky,ambient,fog,output,renderer,camera);
   for(let i=0;i<directional.length;i++){
     const l=directional[i],prefix='directionalLights['+i+'].';
     u[prefix+'direction']=world(l,new Vector3()).sub(l.target.getWorldPosition(aim)).transformDirection(view);
@@ -31,23 +55,23 @@ export function collectLighting(scene,camera,renderer){
   }
   if(local.length){
     const n=4*local.length;
-    const pos=u.afLamps=new Float32Array(n),color=u.afEmission=new Float32Array(n),cone=u.afCone=new Float32Array(n),spread=u.afSpread=new Float32Array(local.length);
+    const pool=scratch.byCount??=[];
+    const vectors=pool[local.length]??={pos:new Float32Array(n),color:new Float32Array(n),
+      cone:new Float32Array(n),spread:new Float32Array(local.length)};
+    const {pos,color,cone,spread}=vectors;
+    u.afLamps=pos;u.afEmission=color;u.afCone=cone;u.afSpread=spread;
     local.forEach((l,i)=>{
       const k=4*i;
       world(l,at).applyMatrix4(view).toArray(pos,k);pos[k+3]=l.distance??0;
-      lightColor(new Color(),l).multiplyScalar(l.isRectAreaLight?l.width*l.height*.35:1).toArray(color,k);
-      color[k+3]=l.decay??2;cone[k+3]=-1;
+      lightColor(scratch.tint??=new Color(),l).multiplyScalar(l.isRectAreaLight?l.width*l.height*.35:1).toArray(color,k);
+      color[k+3]=l.decay??2;
+      cone[k]=cone[k+1]=cone[k+2]=spread[i]=0;cone[k+3]=-1;
       if(l.isSpotLight){
         l.target.getWorldPosition(aim).applyMatrix4(view).sub(at).normalize().toArray(cone,k);
         cone[k+3]=Math.cos(l.angle);spread[i]=Math.max(cone[k+3]+.00001,Math.cos(l.angle*(1-l.penumbra)));
       }
     });
   }
-  const fog=scene.fog;
-  const output=!renderer.getRenderTarget(),tone=!!renderer.toneMapping&&output;
-  const shadow=renderer.shadowMap.enabled&&directional[0]?.castShadow?directional[0]:null;
-  Object.assign(u,{afGround:ground,afSky:sky,afAmbient:ambient,fogColor:output?fog?.color.clone().convertLinearToSRGB():fog?.color,fogNear:fog?.near,fogFar:fog?.far,fogDensity:fog?.density,
-    toneMappingExposure:renderer.toneMappingExposure,viewMatrix:view,projectionMatrix:camera.projectionMatrix,cameraPosition:world(camera,new Vector3())});
   const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0));
   return {u,key,token:{},output,tone,shadow,directional,local,fog};
 }
@@ -89,7 +113,22 @@ export function culled(object,planes){
   const bounds=object.isInstancedMesh?object:object.geometry;
   if(!bounds.boundingSphere)bounds.computeBoundingSphere();
   const {center,radius}=bounds.boundingSphere;
-  const p=at.copy(center).applyMatrix4(object.matrixWorld),r=radius*object.matrixWorld.getMaxScaleOnAxis();
+  const p=at.copy(center).applyMatrix4(object.matrixWorld);
+  if(object.isInstanceCell){
+    // Project each half-axis onto the plane normal. A flat or tall cluster
+    // can lie outside even while its enclosing sphere crosses the plane.
+    const e=object.matrixWorld.elements,h=object.halfSize;
+    for(const plane of planes){
+      const x=plane[0],y=plane[1],z=plane[2],distance=x*p.x+y*p.y+z*p.z+plane[3];
+      if(distance>=0)continue;
+      const span=Math.abs(x*e[0]+y*e[1]+z*e[2])*h.x+
+        Math.abs(x*e[4]+y*e[5]+z*e[6])*h.y+
+        Math.abs(x*e[8]+y*e[9]+z*e[10])*h.z;
+      if(distance < -span-1e-6*plane[4])return true;
+    }
+    return false;
+  }
+  const r=radius*object.matrixWorld.getMaxScaleOnAxis();
   for(const plane of planes)if(plane[0]*p.x+plane[1]*p.y+plane[2]*p.z+plane[3]<-r*plane[4])return true;
   return false;
 }

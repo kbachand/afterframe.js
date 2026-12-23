@@ -1,0 +1,323 @@
+{
+  "manifest": {
+    "date": "2026-12-23T04:38:21.703Z",
+    "node": "v22.0.0",
+    "platform": "win32 10.0.26300",
+    "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+    "edge": "159.0.4402.55",
+    "playwright": "1.66.1",
+    "three": "0.188.0",
+    "inputsSHA256": "4de110935673709843c4f982890ab10e1b77807beb5fe2c431f97a9d1bc8cde6",
+    "options": {
+      "width": 640,
+      "height": 360,
+      "layers": 96,
+      "copies": 32,
+      "warmup": 36,
+      "frames": 120,
+      "queries": 30
+    },
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti (0x00001B06) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  "reference": [
+    {
+      "step": 0,
+      "reverse": false,
+      "hash": "2745ca39f5a3a0696cf1cb25a6968120d388896fbe70bbd5a2764afbc3567fab",
+      "covered": 195885
+    },
+    {
+      "step": 37,
+      "reverse": false,
+      "hash": "407521406135b4175666d758147a40339c96ecb1f13a979f7d8eb486bcd1286a",
+      "covered": 196517
+    },
+    {
+      "step": 37,
+      "reverse": true,
+      "hash": "51506d835040f8fb11eb043801b0b408012e5643945bd4c0af206744ec053f11",
+      "covered": 196517
+    }
+  ],
+  "rows": [
+    {
+      "round": 1,
+      "slot": 1,
+      "name": "grouped",
+      "calls": 6,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.29,
+        "p95": 0.46
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.73,
+        "p95": 1
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.745
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.089088,
+        "p95": 0.111616
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 1,
+      "slot": 2,
+      "name": "ordinary",
+      "calls": 96,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.48,
+        "p95": 0.79
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.92,
+        "p95": 1.305
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.72
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.098304,
+        "p95": 0.982016
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 1,
+      "slot": 3,
+      "name": "three",
+      "calls": 96,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.435,
+        "p95": 0.725
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.87,
+        "p95": 1.3
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.73
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.191488,
+        "p95": 1.8944
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "slot": 1,
+      "name": "ordinary",
+      "calls": 96,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.465,
+        "p95": 0.795
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.89,
+        "p95": 1.28
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.725
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.275456,
+        "p95": 0.293888
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "slot": 2,
+      "name": "three",
+      "calls": 96,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.505,
+        "p95": 0.775
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.975,
+        "p95": 1.325
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.715
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.277504,
+        "p95": 0.292864
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "slot": 3,
+      "name": "grouped",
+      "calls": 6,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.29,
+        "p95": 0.49
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.79,
+        "p95": 1.085
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.715
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.448512,
+        "p95": 0.452608
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "slot": 1,
+      "name": "three",
+      "calls": 96,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.495,
+        "p95": 0.765
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.94,
+        "p95": 1.305
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.735
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.280576,
+        "p95": 1.906688
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "slot": 2,
+      "name": "grouped",
+      "calls": 6,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.295,
+        "p95": 0.515
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.755,
+        "p95": 1.025
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.735
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.452608,
+        "p95": 0.474112
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "slot": 3,
+      "name": "ordinary",
+      "calls": 96,
+      "triangles": 6144,
+      "bytes": 196608,
+      "submit": {
+        "n": 120,
+        "median": 0.445,
+        "p95": 0.69
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.895,
+        "p95": 1.23
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.73
+      },
+      "gpu": {
+        "n": 30,
+        "median": 0.27648,
+        "p95": 1.936416
+      },
+      "gpuSupported": true,
+      "dropped": 0,
+      "disjoint": 0
+    }
+  ]
+}

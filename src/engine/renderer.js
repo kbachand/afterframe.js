@@ -1,4 +1,5 @@
-import {registerTransformBatch,prepareTransformRun} from './transform_batch.js';
+import {registerInstanceBatch,prepareInstanceRun} from './instance_batch.js';
+import {registerTransformBatch,prepareTransformRun,opaqueGroupKey} from './transform_batch.js';
 import {linkDrawFiber} from './fiber.js';
 import { createDrawStream } from '../draw-stream.mjs';
 import { inspectCapabilities, fitDrawingBuffer } from '../capabilities.mjs';
@@ -6,37 +7,63 @@ import { createPrograms } from './program_store.js';
 import { createTextureStore } from './texture_store.js';
 import { createVertexStore } from './vertex_store.js';
 import { collectLighting,clipPlanes,culled,drawShadow } from './lighting.js';
-import { Matrix3,Vector2,Vector3,Color } from './math.js';
-import { Mesh,OrthographicCamera } from './graph.js';
+import { Matrix3,Matrix4,Vector2,Color } from './math.js';
+import { Mesh,InstancedMesh,OrthographicCamera } from './graph.js';
 import { PlaneGeometry } from './geometry.js';
+import { BufferGeometry } from './geometry_buffers.js';
 import { ShaderMaterial,MeshDepthMaterial,WebGLRenderTarget,UniformsUtils } from './appearance.js';
 import { ShaderLib } from './shaders.js';
 import { SRGBColorSpace,HalfFloatType } from './constants.js';
 
-const identity=new Matrix3(),origin=new Vector3();
+const identity=new Matrix3();
 const renderStats=()=>({frame:0,calls:0,triangles:0,points:0,lines:0,prepassCalls:0,prepassTriangles:0});
 function info(){
   return {programs:[],autoReset:true,memory:{textures:0,geometries:0},render:renderStats(),
     reset(){const r=this.render;r.calls=r.triangles=r.points=r.lines=r.prepassCalls=r.prepassTriangles=0;}};
 }
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
-function frameList(scene,camera,shadow=false){
-  const planes=clipPlanes(camera),opaque=[],glass=[],alpha=[];
-  scene.traverseVisible(o=>{
+function orderOpaque(a,b){return a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
+function orderAlpha(a,b){return a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id;}
+// Reuse render records across frames without retaining meshes or materials.
+// Nested renders borrow their own lists until the outer pass has finished.
+class RenderList {
+  opaque=[];glass=[];alpha=[];items=[];count=0;
+  push(o,m,group,z,shadow,batches){
+    if(!m?.visible)return;
+    const target=shadow?this.opaque:m.transmission>0?this.glass:m.transparent?this.alpha:this.opaque;
+    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0};
+    item.o=o;item.m=m;item.group=group;item.z=z;
+    item.cluster=batches?.size&&target===this.opaque&&!group?opaqueGroupKey(batches,o,m):0;
+    target.push(item);
+  }
+  clear(){
+    for(let i=0;i<this.count;i++){
+      const item=this.items[i];
+      item.o=item.m=item.group=null;
+    }
+    this.opaque.length=this.glass.length=this.alpha.length=this.count=0;
+    // Avoid keeping a large pool after a one-off scene.
+    if(this.items.length>4096)this.items.length=4096;
+  }
+}
+function frameList(list,scene,camera,shadow=false,batches=null,renderer=null,scratch=null){
+  let planes;
+  function visit(o){
     if(!o.geometry||!o.material||!o.layers.test(camera.layers)||(shadow&&!o.castShadow))return;
-    if(culled(o,planes))return;
-    const z=-origin.setFromMatrixPosition(o.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
-    const push=(m,group)=>{
-      if(!m?.visible)return;
-      const target=shadow?opaque:m.transmission>0?glass:m.transparent?alpha:opaque;
-      target.push({o,m,group,z});
-    };
-    if(Array.isArray(o.material))for(const g of o.geometry.groups)push(o.material[g.materialIndex],g);
-    else push(o.material,null);
-  });
-  opaque.sort((a,b)=>a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.z-b.z||a.o.id-b.o.id);
-  alpha.sort((a,b)=>a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id);
-  return {opaque,alpha,glass};
+    if(o.frustumCulled&&culled(o,planes??=clipPlanes(camera)))return;
+    // Only the projected depth participates in the stable draw order.
+    const e=camera.matrixWorldInverse.elements,v=o.matrixWorld.elements,x=v[12],y=v[13],z=v[14];
+    const w=1/(x*e[3]+y*e[7]+z*e[11]+e[15]);
+    const depth=-(x*e[2]+y*e[6]+z*e[10]+e[14])*w;
+    if(Array.isArray(o.material))for(const g of o.geometry.groups)list.push(o,o.material[g.materialIndex],g,depth,shadow,batches);
+    else list.push(o,o.material,null,depth,shadow,batches);
+  }
+  let frame;
+  if(renderer)frame=collectLighting(scene,camera,renderer,visit,scratch);
+  else scene.traverseVisible(visit);
+  if(list.opaque.length>1)list.opaque.sort(orderOpaque);
+  if(list.alpha.length>1)list.alpha.sort(orderAlpha);
+  return frame;
 }
 function depthOf(o,m,cache){
   if(o.customDepthMaterial)return o.customDepthMaterial;
@@ -45,6 +72,16 @@ function depthOf(o,m,cache){
   if(!d){d=new MeshDepthMaterial();cache.set(m,d);}
   d.map=m.alphaTest?m.map:null;d.alphaMap=m.alphaMap;d.alphaTest=m.alphaTest;d.side=m.shadowSide??m.side;
   return d;
+}
+// Round the camera inputs as uniformMatrix4fv would, then form the product
+// once per pass. Linked programs retain the last uploaded matrix independently.
+const projection = {elements:new Float32Array(16)}, view = {elements:new Float32Array(16)};
+function clipFromWorld(camera) {
+  projection.elements.set(camera.projectionMatrix.elements);
+  view.elements.set(camera.matrixWorldInverse.elements);
+  // The product belongs to this pass. A nested draw can reuse the same
+  // camera with a different pose before the outer draw resumes.
+  return new Matrix4().multiplyMatrices(projection, view);
 }
 export class AfterframeRenderer {
   constructor({canvas,context,alpha=false,limitPixels=false,...attributes}={}){
@@ -77,13 +114,23 @@ export class AfterframeRenderer {
     }});
     gl.depthFunc(gl.LEQUAL);this.activeTarget=null;this.state={};
   }
+  instanceBatches=new Map();
+  batchInstances(meshes,options){return this.disposed?null:registerInstanceBatch(this.instanceBatches,meshes,options);}
   batches=new Map();
-  batchMeshes(meshes){return this.disposed?null:registerTransformBatch(this.batches,meshes);}
+  batchMeshes(meshes,options){return this.disposed?null:registerTransformBatch(this.batches,meshes,options);}
   getContext(){return this.gl;}
   getDrawingBufferSize(out){return out.set(this.gl.drawingBufferWidth,this.gl.drawingBufferHeight);}
   getSize(out){return out.set(this.width,this.height);}
   getPixelRatio(){return this.ratio;}
   setPixelRatio(r){if(r>0&&r!==this.ratio){this.ratio=r;this.setSize(this.width,this.height,false);}}
+  // Commit CSS-space dimensions and scale in a single sizing pass. This
+  // leaves CSS layout alone and avoids allocating a scaled old viewport.
+  setDrawingBufferSize(width,height,ratio){
+    if(![width,height,ratio,width*height].every(v=>Number.isFinite(v)&&v>0))
+      throw new RangeError('Expected positive drawing dimensions and pixel ratio');
+    this.ratio=ratio;
+    this.setSize(width,height,false);
+  }
   setSize(w,h,style=true){
     this.width=w;this.height=h;
     const c=this.domElement,scale=Math.min(this.ratio,this.profile.maxWidth/w,this.profile.maxHeight/h);
@@ -124,7 +171,58 @@ export class AfterframeRenderer {
         }
       }
     }
+    if(this.instanceBatches.size){
+      const seen=new Set(this.instanceBatches.values());
+      for(const batch of seen)if(materials.has(batch.material))this.programs.prepare(batch.material,batch.mesh,frame);
+    }
     return materials;
+  }
+  // Call after program preparation. Each step warms at most one geometry
+  // and program pair without clearing or drawing. Only the normal vertex
+  // store owns the GPU handles, even if the caller stops halfway through.
+  *prepareVertexSteps(root,camera,scene=root){
+    const store=this.vertices;
+    const valid=()=>!this.disposed&&!this.lost&&this.vertices===store&&!this.gl.isContextLost();
+    if(!valid())return 0;
+    if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
+    if(!camera.parent)camera.updateMatrixWorld();
+    const frame=collectLighting(scene,camera,this), items=[];
+    let planes;
+    root.traverseVisible(o=>{
+      if(!o.geometry||!o.material)return;
+      // A custom render hook can replace the geometry or attribute layout.
+      if(o.onBeforeRender&&o.onBeforeRender!==Mesh.prototype.onBeforeRender)return;
+      for(const m of Array.isArray(o.material)?o.material:[o.material]){
+        if(!m?.visible)continue;
+        if(o.castShadow&&frame.shadow)items.push({o,m,shadow:true});
+        if(o.layers.test(camera.layers)&&!this.instanceBatches.has(o)&&!this.batches.has(o))
+          items.push({o,m,shadow:false});
+      }
+    });
+    let count=0;
+    for(const {o,m,shadow} of items){
+      if(!valid())break;
+      if(o.frustumCulled){
+        const owner=o.isInstancedMesh?o:o.geometry;
+        const standard=o.isInstancedMesh?InstancedMesh.prototype:BufferGeometry.prototype;
+        if(!owner.boundingSphere&&owner.computeBoundingSphere===standard.computeBoundingSphere&&
+           o.geometry.computeBoundingSphere===BufferGeometry.prototype.computeBoundingSphere){
+          for(const _ of owner.computeBoundingSphereSteps()){
+            yield;
+            if(!valid())return count;
+          }
+        }
+        // The light uses a different frustum during its shadow pass.
+        if(!shadow&&owner.boundingSphere&&culled(o,planes??=clipPlanes(camera)))continue;
+      }
+      const material=shadow?depthOf(o,m,this.depthMaterials):m;
+      const {program}=this.programs.prepare(material,o,shadow?{key:0}:frame,shadow);
+      if(!program.isReady())continue;
+      program.getUniforms();
+      if(store.bind(o,program.program,material.wireframe&&o.isMesh))count++;
+      yield;
+    }
+    return count;
   }
   async compileAsync(root,camera,scene=root){
     const result=this.compile(root,camera,scene),list=this.info.programs;
@@ -147,6 +245,7 @@ export class AfterframeRenderer {
     const end=Math.min(count,(range.start+range.count)*step,group?(group.start+group.count)*step:Infinity);
     if(end<=start||instances===0)return;
     const u=frame.u;
+    if(variant.composed && !u.afClipFromWorld)u.afClipFromWorld=clipFromWorld(camera);
     if(o.transformBatch){
       const batch=o.transformBatch;
       u.afViews=batch.views;u.afWorlds=batch.worlds;u.afNormals=batch.normals;
@@ -162,6 +261,7 @@ export class AfterframeRenderer {
     if(!depth)o.onAfterRender?.(this,scene,camera,o.geometry,m,group);
   }
   emissive=new Color();
+  clearTint=new Color();
   // Clears respect the write masks. Reset them only if a previous draw
   // disabled them, including transparent passes and depth-only targets.
   enableWrites(){
@@ -172,10 +272,12 @@ export class AfterframeRenderer {
   clear(scene,frame){
     const gl=this.gl,b=scene.background;
     this.enableWrites();
-    if(b?.isColor){
-      const c=frame.output?b.clone().convertLinearToSRGB():b;
-      gl.clearColor(c.r,c.g,c.b,1);
-    }else gl.clearColor(0,0,0,this.alpha?0:1);
+    const c=b?.isColor?(frame.output?this.clearTint.copy(b).convertLinearToSRGB():b):null;
+    const red=c?.r??0,green=c?.g??0,blue=c?.b??0,alpha=c||!this.alpha?1:0,state=this.state;
+    if(state.red!==red||state.green!==green||state.blue!==blue||state.alpha!==alpha){
+      gl.clearColor(red,green,blue,alpha);
+      state.red=red;state.green=green;state.blue=blue;state.alpha=alpha;
+    }
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     if(b?.isTexture){
       if(!this.background){
@@ -191,21 +293,47 @@ export class AfterframeRenderer {
     if(this.info.autoReset)this.info.reset();this.info.render.frame++;
     if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
     if(!camera.parent)camera.updateMatrixWorld();
-    const frame=collectLighting(scene,camera,this);
+    const scratch=this.renderScratch??{list:new RenderList(),lights:{}};
+    this.renderScratch=null;
+    try{this.renderPass(scene,camera,scratch);}
+    finally{
+      scratch.list.clear();
+      this.renderScratch=scratch;
+    }
+  }
+  renderPass(scene,camera,{list,lights}){
+    // With shadows disabled the light and visibility walks see the same
+    // world state. Shadow callbacks can edit that state, so keep a late
+    // visibility walk when shadow rendering is enabled.
+    const separate=this.shadowMap.enabled;
+    const frame=separate?collectLighting(scene,camera,this,null,lights)
+      :frameList(list,scene,camera,false,this.batches,this,lights);
     if(frame.shadow)drawShadow(this,frame,shadowCamera=>{
       const shadowFrame={key:0,local:[],directional:[],token:{},u:{viewMatrix:shadowCamera.matrixWorldInverse,
         projectionMatrix:shadowCamera.projectionMatrix,cameraPosition:shadowCamera.position}};
-      for(const item of frameList(scene,shadowCamera,true).opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
+      frameList(list,scene,shadowCamera,true);
+      for(const item of list.opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
+      list.clear();
     });
-    const {opaque,glass,alpha}=frameList(scene,camera);
-    const drawOpaque=f=>{
-      this.clear(scene,f);
-      for(let i=0;i<opaque.length;){
-        const count=this.batches.size&&prepareTransformRun(this.batches,opaque,i,camera);
-        const item=count?this.batches.get(opaque[i].o).batch.item:opaque[i];
+    if(separate)frameList(list,scene,camera,false,this.batches);
+    const {opaque,glass,alpha}=list;
+    const drawList=(list,f,transforms)=>{
+      for(let i=0;i<list.length;){
+        let item=list[i],count=0;
+        if(this.instanceBatches.size&&item.o.isInstancedMesh){
+          count=prepareInstanceRun(this.instanceBatches,list,i,camera);
+          if(count)item=this.instanceBatches.get(item.o).item;
+        }else if(transforms&&this.batches.size){
+          count=prepareTransformRun(this.batches,list,i,camera);
+          if(count)item=this.batches.get(item.o).batch.item;
+        }
         this.submit(item,scene,camera,f);
         i+=count||1;
       }
+    };
+    const drawOpaque=f=>{
+      this.clear(scene,f);
+      drawList(opaque,f,true);
     };
     if(glass.length){
       const target=this.activeTarget;
@@ -222,12 +350,12 @@ export class AfterframeRenderer {
     }
     drawOpaque(frame);
     for(const item of glass)this.submit(item,scene,camera,frame);
-    for(const item of alpha)this.submit(item,scene,camera,frame);
+    drawList(alpha,frame,false);
     this.enableWrites();
   }
   resetState(){
     const gl=this.gl;
-    this.state={};this.textures.invalidateBindings();
+    this.state={};this.textures.invalidateBindings();this.vertices.invalidateBindings();
     gl.bindVertexArray(null);gl.useProgram(null);gl.depthFunc(gl.LEQUAL);this.setRenderTarget(null);
   }
   forceContextLoss(){this.gl.getExtension('WEBGL_lose_context')?.loseContext();}
@@ -236,6 +364,7 @@ export class AfterframeRenderer {
     if(this.disposed)return;this.disposed=true;
     this.domElement.removeEventListener('webglcontextlost',this.onLoss);
     this.domElement.removeEventListener('webglcontextrestored',this.onRestore);
+    for(const batch of this.instanceBatches.values())batch.dispose();
     for(const entry of this.batches.values())entry.batch.dispose();
     this.capture?.dispose();this.background?.o.geometry.dispose();this.background?.m.dispose();if(!this.lost)this.release();
   }

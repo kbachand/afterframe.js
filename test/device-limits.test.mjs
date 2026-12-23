@@ -74,3 +74,22 @@ test('standalone texture stores still obtain their own limits without a renderer
   assert.deepEqual(queries.sort(), ['anisotropy', 'buffer', 'extension', 'samples', 'texture']);
   store.dispose();
 });
+
+test('one sizing pass applies the requested ratio to the new viewport and preserves CSS', () => {
+  const {gl, viewports} = context(), renderer = new AfterframeRenderer({context:gl,limitPixels:true});
+  gl.canvas.style={width:'100%',height:'auto'};
+  renderer.setDrawingBufferSize(250,100,2);
+  assert.deepEqual(viewports, [[500,200]]);
+  assert.deepEqual(gl.canvas.style,{width:'100%',height:'auto'});
+  assert.equal(renderer.getPixelRatio(),2);
+  assert.equal(renderer.width,250);
+  renderer.setDrawingBufferSize(1024,512,3);
+  assert.deepEqual(viewports.at(-1),[512,256]);
+  for(const args of [[0,1,1],[1,NaN,1],[1,1,-1],[1,1,Infinity],[1e300,1e300,1]]){
+    assert.throws(()=>renderer.setDrawingBufferSize(...args),RangeError);
+  }
+  assert.equal(renderer.getPixelRatio(),3);
+  assert.equal(renderer.width,1024);
+  assert.equal(viewports.length,2);
+  renderer.dispose();
+});

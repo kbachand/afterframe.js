@@ -32,6 +32,7 @@ function reflect(gl, program) {
 
 function resolve(object, input) {
   const {geometry} = object;
+  if (input.key === 'afTransformSlot' && object.afTransformSlot) return object.afTransformSlot;
   if (input.key === 'instanceMatrix' || input.key === 'instanceColor') return object[input.key] || geometry.attributes[input.key];
   if (input.family) return geometry.morphAttributes?.[input.family]?.[input.target];
   return geometry.attributes[input.key];
@@ -72,6 +73,10 @@ function setDefault(gl, input) {
 
 export function createVertexStore(gl, info) {
   const layouts = new WeakMap(), buffers = new Map(), geometries = new Map(), instances = new Map();
+  // ARRAY_BUFFER is context state. The element binding belongs to each VAO
+  // and must still be attached independently, even for a shared index.
+  let boundArray = null, boundVao = null;
+  function invalidateBindings() { boundArray = boundVao = null; }
 
   function acquire(attribute) {
     let data = buffers.get(attribute);
@@ -88,6 +93,7 @@ export function createVertexStore(gl, info) {
   function release(data) {
     if (!data || --data.users) return;
     buffers.delete(data.attribute);
+    if (boundArray === data.handle) boundArray = null;
     gl.deleteBuffer(data.handle);
   }
 
@@ -95,16 +101,22 @@ export function createVertexStore(gl, info) {
     const a = data.attribute, array = a.array, usage = a.usage ?? gl.STATIC_DRAW;
     const changed = data.version !== a.version || data.array !== array || data.usage !== usage;
     if (!changed && !attach) return;
-    gl.bindBuffer(target, data.handle);
+    if (target !== gl.ARRAY_BUFFER || boundArray !== data.handle) {
+      gl.bindBuffer(target, data.handle);
+      if (target === gl.ARRAY_BUFFER) boundArray = data.handle;
+    }
     if (!changed) return;
     if (data.bytes !== array.byteLength || data.usage !== usage) {
       gl.bufferData(target, array, usage);
-    } else if (data.array === array && a.updateRanges?.length) {
+    // A different renderer may have consumed the ranges for an earlier
+    // revision. A partial patch is safe only against its immediate base.
+    } else if (data.array === array && data.version + 1 === a.version && a.updateRanges?.length) {
       for (const {start, count} of a.updateRanges) {
         if (count > 0) gl.bufferSubData(target, start * array.BYTES_PER_ELEMENT, array, start, count);
       }
     } else gl.bufferSubData(target, 0, array);
     a.clearUpdateRanges?.();
+    if (data.array !== array) data.type = componentType(gl, array);
     data.bytes = array.byteLength;
     data.array = array;
     data.version = a.version;
@@ -113,6 +125,7 @@ export function createVertexStore(gl, info) {
   }
 
   function close(entry) {
+    if (boundVao === entry.vao) boundVao = null;
     gl.deleteVertexArray(entry.vao);
     for (const field of entry.fields) release(field?.data);
     release(entry.index);
@@ -185,7 +198,10 @@ export function createVertexStore(gl, info) {
       entry = {vao, inputs:layouts.get(program), fields:[], index:null};
       cache.set(program, entry);
     }
-    gl.bindVertexArray(entry.vao);
+    if (boundVao !== entry.vao) {
+      gl.bindVertexArray(entry.vao);
+      boundVao = entry.vao;
+    }
     let limit = instanced ? Math.max(0, Math.floor(object.count)) : null;
     for (let i = 0; i < entry.inputs.length; i++) {
       const input = entry.inputs[i], attribute = resolve(object, input), old = entry.fields[i];
@@ -200,6 +216,14 @@ export function createVertexStore(gl, info) {
       }
       const divisor = attribute.isInstancedBufferAttribute ? attribute.meshPerAttribute : 0;
       if (divisor) limit = Math.min(limit ?? Infinity, attribute.count * divisor);
+      // Check the layout captured by this VAO, independently of the shared
+      // buffer. Another program may already have uploaded a different view.
+      if (old && old.data.attribute === attribute && old.data.array === attribute.array && old.type === old.data.type &&
+          old.itemSize === attribute.itemSize && old.normalized === attribute.normalized && old.divisor === divisor) {
+        if (old.data.version !== attribute.version ||
+            old.data.usage !== (attribute.usage ?? gl.STATIC_DRAW)) upload(old.data, gl.ARRAY_BUFFER, false);
+        continue;
+      }
       const type = componentType(gl, attribute.array);
       const width = attribute.itemSize / input.slots;
       if (!Number.isInteger(width) || width < 1 || width > 4) throw new RangeError('Invalid vertex layout for ' + input.key);
@@ -211,7 +235,7 @@ export function createVertexStore(gl, info) {
       }
       const data = acquire(attribute);
       release(old?.data);
-      entry.fields[i] = {data, type, width, normalized:attribute.normalized, divisor};
+      entry.fields[i] = {data, type, width, normalized:attribute.normalized, divisor, itemSize:attribute.itemSize};
       upload(data, gl.ARRAY_BUFFER, true);
       const bytes = width * attribute.array.BYTES_PER_ELEMENT, stride = input.slots > 1 ? input.slots * bytes : 0;
       for (let k = 0; k < input.slots; k++) {
@@ -233,7 +257,7 @@ export function createVertexStore(gl, info) {
     }
     if (entry.index) upload(entry.index, gl.ELEMENT_ARRAY_BUFFER, changed);
     const mode = object.isPoints ? gl.POINTS : lines ? gl.LINES : object.isLine ? gl.LINE_STRIP : gl.TRIANGLES;
-    return {indexType:index ? componentType(gl, index.array) : 0, stride:index?.array.BYTES_PER_ELEMENT ?? 1,
+    return {indexType:index ? entry.index.type : 0, stride:index?.array.BYTES_PER_ELEMENT ?? 1,
       count:index?.count ?? position.count, mode, instances:limit};
   }
 
@@ -241,5 +265,5 @@ export function createVertexStore(gl, info) {
     for (const geometry of geometries.keys()) removeGeometry(geometry);
   }
 
-  return {bind, dispose};
+  return {bind, dispose, invalidateBindings};
 }

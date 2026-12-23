@@ -1,5 +1,38 @@
 import {AdditiveBlending,BackSide,DoubleSide} from './constants.js';
 
+// Use the built-in getters so genuine foreign-realm views work and an own
+// .buffer or Symbol.toStringTag cannot disguise shared or overlapping storage.
+const typedArray = Object.getPrototypeOf(Float32Array.prototype);
+const viewGetter = name => Object.getOwnPropertyDescriptor(typedArray, name).get;
+const viewType = viewGetter(Symbol.toStringTag), viewLength = viewGetter('length');
+const viewBuffer = viewGetter('buffer'), viewOffset = viewGetter('byteOffset');
+const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+
+// Also used for custom attribute channels. Ignore shadowed view properties.
+export function floatStorage(value) {
+  const buffer = viewBuffer.call(value);
+  try { bufferLength.call(buffer); } catch {
+    throw new TypeError('Fiber vectors require non-shared ArrayBuffer storage');
+  }
+  if (viewType.call(value) !== 'Float32Array') throw new TypeError('Expected Float32Array storage');
+  const start = viewOffset.call(value);
+  return {buffer, start, end: start + viewLength.call(value) * Float32Array.BYTES_PER_ELEMENT};
+}
+
+export function bindVector(value, width, slot, ranges) {
+  if (viewType.call(value) !== 'Float32Array' || viewLength.call(value) !== width ||
+      !typedArray.every.call(value, Number.isFinite)) {
+    throw new TypeError('Expected a finite Float32Array of length ' + width + ' for ' + slot);
+  }
+  const {buffer, start, end} = floatStorage(value);
+  for (const range of ranges) {
+    if (range.buffer === buffer && range.start < end && start < range.end) {
+      throw new TypeError('Fiber vector storage must not overlap');
+    }
+  }
+  ranges.push({buffer, start, end});
+}
+
 // A fiber is a retained connection. Timeline slots are explicit references
 // to numeric uniform cells. No property paths, evaluation or global registry.
 export function createFiber(timeline, slots) {
@@ -7,33 +40,80 @@ export function createFiber(timeline, slots) {
   if (!Array.isArray(bindings) || !bindings.length || bindings.length > 64 ||
       typeof timeline.sample !== 'function' || !Array.isArray(timeline.trackNames) ||
       !slots || typeof slots !== 'object') throw new TypeError('Expected a timeline with fiber bindings and an input table');
-  const seen = new Set();
-  const connections = bindings.map(({track, slot}) => {
-    if (!timeline.trackNames.includes(track) || !Object.hasOwn(slots, slot)) throw new RangeError('Unbound fiber input ' + slot);
+  const seen = new Set([slots]), destinations = new Set(), connections = [], ranges = [];
+  for (const binding of bindings) {
+    if (!binding || typeof binding !== 'object' || !Object.hasOwn(binding, 'slot') ||
+        Object.keys(binding).length !== 2) throw new TypeError('Malformed fiber binding');
+    const {slot} = binding, vector = Object.hasOwn(binding, 'tracks');
+    const names = vector ? binding.tracks : [binding.track];
+    if (typeof slot !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(slot) ||
+        slot.startsWith('gl_') || slot.includes('__') || slot === 'constructor' || slot === 'prototype' ||
+        destinations.has(slot) || !Array.isArray(names) || names.length < (vector ? 2 : 1) ||
+        names.length > 4 || Object.keys(names).length !== names.length ||
+        vector === Object.hasOwn(binding, 'track')) throw new TypeError('Malformed fiber binding');
+    destinations.add(slot);
+    for (let i = 0; i < names.length; i++) {
+      if (!Object.hasOwn(names, i) || typeof names[i] !== 'string' ||
+          !timeline.trackNames.includes(names[i])) throw new RangeError('Unknown fiber track');
+    }
+    if (!Object.hasOwn(slots, slot)) throw new RangeError('Unbound fiber input ' + slot);
     const cell = slots[slot];
-    if (!cell || !Object.hasOwn(cell, 'value') || !Number.isFinite(cell.value) || seen.has(cell)) {
-      throw new TypeError('Expected a distinct scalar cell for ' + slot);
+    if (!cell || !Object.hasOwn(cell, 'value') || seen.has(cell)) {
+      throw new TypeError('Expected a distinct input cell for ' + slot);
     }
     seen.add(cell);
-    return {track, cell};
-  });
+    const value = cell.value, descriptor = Object.getOwnPropertyDescriptor(cell, 'value');
+    if (vector) {
+      bindVector(value, names.length, slot, ranges);
+    } else {
+      if (!Number.isFinite(value) || (!descriptor.writable && !descriptor.set)) {
+        throw new TypeError('Expected a writable scalar cell for ' + slot);
+      }
+    }
+    // Stage in float32 for vectors, keeping scalar samples at source precision.
+    // A single sample can drive many cells without allocating intermediate arrays.
+    connections.push({cell, setter: !!descriptor.set, changed: false, track: names[0], names: vector ? names.slice() : null,
+      target: vector ? value : null, pending: vector ? new Float32Array(names.length) : null, scalar: 0});
+  }
   let disposed = false;
   const scratch = {};
   return {
     sample(time, output = scratch) {
       if (disposed) throw new Error('Fiber is disconnected');
+      if (seen.has(output)) throw new TypeError('Fiber output cannot alias the input table or its cells');
       const values = timeline.sample(time, output);
       // Validate the complete sample before exposing a partial update.
       for (let i = 0; i < connections.length; i++) {
-        if (!Number.isFinite(values[connections[i].track])) throw new RangeError('Nonfinite fiber sample');
+        const c = connections[i];
+        if (!c.target) {
+          c.scalar = values[c.track];
+          if (!Number.isFinite(c.scalar)) throw new RangeError('Nonfinite fiber sample');
+          const previous = c.cell.value;
+          c.changed = previous !== c.scalar;
+          if (c.changed && (!Object.hasOwn(c.cell, 'value') || typeof previous !== 'number' ||
+              (!c.setter && Object.isFrozen(c.cell)))) throw new TypeError('Invalid scalar fiber destination');
+          continue;
+        }
+        if (c.cell.value !== c.target || viewLength.call(c.target) !== c.names.length) {
+          throw new TypeError('Fiber vector storage changed. Reconnect the input cell');
+        }
+        for (let j = 0; j < c.names.length; j++) {
+          const value = values[c.names[j]];
+          if (!Number.isFinite(value) || !Number.isFinite(Math.fround(value))) throw new RangeError('Nonfinite fiber sample');
+          c.pending[j] = value;
+        }
       }
       for (let i = 0; i < connections.length; i++) {
-        const {track, cell} = connections[i], value = values[track];
-        if (cell.value !== value) cell.value = value;
+        const c = connections[i];
+        if (c.target) {
+          for (let j = 0; j < c.names.length; j++) {
+            if (c.target[j] !== c.pending[j]) c.target[j] = c.pending[j];
+          }
+        } else if (c.changed) c.cell.value = c.scalar;
       }
       return values;
     },
-    dispose() { disposed = true; connections.length = 0; }
+    dispose() { disposed = true; connections.length = 0; seen.clear(); }
   };
 }
 
@@ -53,7 +133,7 @@ export function linkProgramInputs(uniforms, custom, material, initial) {
     else if (Object.hasOwn(initial, name)) draw.push(input);
     else local.push(input);
   }
-  return (values, token) => {
+  return (values, token, batch) => {
     for (let i = 0; i < pass.length; i++) {
       const field = pass[i];
       if (field.token === token) continue;
@@ -62,7 +142,7 @@ export function linkProgramInputs(uniforms, custom, material, initial) {
     }
     for (let i = 0; i < draw.length; i++) {
       const field = draw[i], value = values[field.name];
-      if (value != null) field.write(value);
+      if (value != null) field.write(value, batch);
     }
     for (let i = 0; i < local.length; i++) {
       const field = local[i], value = material[field.name];
@@ -102,6 +182,25 @@ export function reflectGPUInputs(gl,p,tex){
       case gl.FLOAT_MAT4:write=v=>gl.uniformMatrix4fv(l,false,v.elements??v);break;
       case gl.SAMPLER_2D:case gl.SAMPLER_2D_SHADOW:break;
       default:throw Error('Unsupported active uniform '+name+' ('+type+')');
+    }
+    // Only shorten renderer-owned streams for programs proven to index by
+    // afTransformSlot. A custom uniform cell always uses its full input.
+    if(size>1&&(type===gl.FLOAT_MAT4||type===gl.FLOAT_MAT3)){
+      const field=type===gl.FLOAT_MAT3 ? (name==='afNormals'?'normals':null)
+        : name==='afViews'?'views':name==='afWorlds'?'worlds':null;
+      if(field){
+        const width=type===gl.FLOAT_MAT3?9:16, full=write;
+        write=(v,batch)=>{
+          const count=batch?.liveSlots;
+          if(!Number.isInteger(count)||count<=0||count>=size||batch[field]!==v||v.length!==size*width){
+            full(v);
+            return;
+          }
+          // WebGL 2 takes offsets and lengths in floats, not bytes.
+          if(width===9)gl.uniformMatrix3fv(l,false,v,0,count*width);
+          else gl.uniformMatrix4fv(l,false,v,0,count*width);
+        };
+      }
     }
     if(size>1&&[gl.FLOAT,gl.FLOAT_VEC2,gl.FLOAT_VEC3,gl.FLOAT_VEC4].includes(type)){
       const width=type===gl.FLOAT?1:type===gl.FLOAT_VEC2?2:type===gl.FLOAT_VEC3?3:4;
@@ -158,7 +257,7 @@ export function reflectGPUInputs(gl,p,tex){
         };
       }
     }
-    const perFrame=/^(directionalLights\[|afLamps$|afEmission$|afCone$|afSpread$|afGround$|afSky$|afAmbient$|viewMatrix$|projectionMatrix$|cameraPosition$|afShadowClip$|afShadowSettings$|toneMappingExposure$|fog(?:Density|Color|Near|Far)$)/.test(name);
+    const perFrame=/^(directionalLights\[|afLamps$|afEmission$|afCone$|afSpread$|afGround$|afSky$|afAmbient$|viewMatrix$|projectionMatrix$|afClipFromWorld$|cameraPosition$|afShadowClip$|afShadowSettings$|toneMappingExposure$|fog(?:Density|Color|Near|Far)$)/.test(name);
     output.push({name,write,perFrame,texture:type===gl.SAMPLER_2D||type===gl.SAMPLER_2D_SHADOW});
   }
   return output;
@@ -183,10 +282,10 @@ function bindMaterial(gl,m,o,depth,state){
     if(side===DoubleSide)gl.disable(gl.CULL_FACE);
     else {gl.enable(gl.CULL_FACE);gl.cullFace(side===BackSide?gl.FRONT:gl.BACK);}
   }
-  if(side!==DoubleSide){
-    const flip=o.matrixWorld.determinant()<0;
-    if(state.flip!==flip){state.flip=flip;gl.frontFace(flip?gl.CW:gl.CCW);}
-  }
+  // Even without culling, gl_FrontFacing controls the double-sided normal.
+  // Reset a preceding mirrored draw's winding before shading either face.
+  const flip=side!==DoubleSide&&o.matrixWorld.determinant()<0;
+  if(state.flip!==flip){state.flip=flip;gl.frontFace(flip?gl.CW:gl.CCW);}
   if(state.offset!==m.polygonOffset){
     state.offset=m.polygonOffset;
     if(m.polygonOffset)gl.enable(gl.POLYGON_OFFSET_FILL);else gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -206,7 +305,7 @@ export function linkDrawFiber(renderer, program, inputs, custom, material, initi
       state.program = program;
     }
     bindMaterial(gl, material, object, depth, state);
-    bind(frame.u, frame.token);
+    bind(frame.u, frame.token, program.slotIndexed === true ? object.transformBatch : undefined);
     // The same program, bound inputs and VAO produce identical clip-space
     // depths in both draws. LEQUAL retains the normal tie-breaking order.
     if (opaque && material.depthPrepass && mode === gl.TRIANGLES) {

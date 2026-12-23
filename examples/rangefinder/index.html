@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AF / 35 · Afterframe.js</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #181f25; background: #d4d7d5; font: 15px Arial, sans-serif }
+  main { height: 100vh; height: 100svh; position: relative }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab }
+  canvas:active { cursor: grabbing }
+  header, footer { position: absolute; left: 4vw; right: 4vw; display: flex; align-items: center; justify-content: space-between }
+  header { top: 5vh; pointer-events: none; gap: 10px }
+  h1 { margin: 0; font-size: clamp(17px,2vw,26px); letter-spacing: -.06em }
+  span { font: 600 11px monospace; letter-spacing: .1em; text-transform: uppercase }
+  footer { bottom: 4vh; gap: 18px; flex-wrap: wrap }
+  button { border: 1px solid #25282860; background: transparent; padding: 12px 16px; border-radius: 30px; cursor: pointer; color: inherit; font: inherit }
+  #reset:hover { background: #ffffff55 }
+  nav button:hover { box-shadow: 0 0 0 3px #ffffffaa }
+  button:focus-visible, input:focus-visible { outline: 3px solid #305b81; outline-offset: 3px }
+  nav, label { display: flex; gap: 10px; align-items: center }
+  nav button { width: 34px; height: 34px; border-radius: 50%; padding: 0; background: var(--paint) }
+  nav button[aria-pressed=true] { outline: 1px solid #181f25; outline-offset: 3px }
+  input { width: clamp(82px,12vw,180px); accent-color: #17212a }
+  output { display: inline-block; min-width: 5ch; font: bold 14px monospace }
+  .still header,.still footer { display: none }
+  @media (max-width:620px) {
+    header { top: 24px }
+    footer { justify-content: center; bottom: 20px }
+    label { order: -1; width: 100%; justify-content: center }
+    input { width: 42vw }
+    header span { max-width: 17ch; line-height: 1.5; text-align: right }
+  }
+</style>
+</head>
+<body>
+<main>
+  <canvas aria-label="Orbit a three-dimensional rangefinder camera. Drag to rotate and scroll or pinch to zoom."></canvas>
+  <header><h1>Afterframe.js</h1><span>AF / 35 &nbsp;·&nbsp; Rangefinder</span></header>
+  <footer>
+    <nav aria-label="Camera finish">
+      <button type="button" aria-label="Vermilion" style="--paint:#dd5116" aria-pressed="true"></button>
+      <button type="button" aria-label="Petrol" style="--paint:#116b79" aria-pressed="false"></button>
+      <button type="button" aria-label="Graphite" style="--paint:#24272a" aria-pressed="false"></button>
+    </nav>
+    <label>Aperture <input type="range" min="0" max="7" value="2" step="1"><output>ƒ/2.8</output></label>
+    <button id="reset" type="button">Reset view</button>
+  </footer>
+</main>
+<script type="module" src="main.mjs"></script>
+</body>
+</html>

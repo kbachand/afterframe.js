@@ -36,7 +36,7 @@ function unchanged(s, a) {
 // Opt-in for static indexed topology with independent animated transforms.
 // The original objects stay in the graph for picking, culling and shadows.
 // Only contiguous runs after the renderer's regular opaque sort can coalesce.
-export function registerTransformBatch(registry, objects) {
+export function registerTransformBatch(registry, objects, {groupOpaque = false} = {}) {
   if (!Array.isArray(objects) || objects.length < 2 || objects.length > TRANSFORM_SLOTS ||
       new Set(objects).size !== objects.length) return null;
   const material = objects[0]?.material;
@@ -54,7 +54,7 @@ export function registerTransformBatch(registry, objects) {
   merged.setAttribute('afTransformSlot', new BufferAttribute(slots, 1));
   const mesh = new Mesh(merged, material);
   const batch = {
-    mesh, material, entries:[], order:[], dispose,
+    mesh, material, entries:[], order:[], dispose, groupOpaque:groupOpaque === true, liveSlots:0,
     item:{o:mesh, m:material, group:null},
     views:new Float32Array(16 * TRANSFORM_SLOTS),
     worlds:new Float32Array(16 * TRANSFORM_SLOTS),
@@ -106,6 +106,15 @@ function valid(entry, item) {
   return true;
 }
 
+// Ordering is opt-in: coplanar surfaces can depend on the depth tie-break.
+// Never move an item across a material, render order, or transparency boundary.
+export function opaqueGroupKey(registry, o, material) {
+  const batch = registry.get(o)?.batch;
+  return batch?.groupOpaque && batch.material === material && supported(material) &&
+    material.depthWrite && material.depthTest && material.colorWrite && eligible(o, material)
+    ? batch.mesh.id : 0;
+}
+
 export function prepareTransformRun(registry, list, start, camera) {
   const first = registry.get(list[start].o);
   if (!first || !supported(first.batch.material)) return 0;
@@ -120,12 +129,15 @@ export function prepareTransformRun(registry, list, start, camera) {
   }
   const count = end - start;
   if (count < 2) return 0;
-  let changed = order.length !== count;
+  let changed = order.length !== count, liveSlots = 0;
   order.length = count;
   for (let i = 0; i < count; i++) {
     const o = list[start + i].o, entry = registry.get(o);
     if (order[i] !== entry) { order[i] = entry; changed = true; }
     const slot = entry.slot;
+    // The merged vertices retain their original slot even when earlier
+    // objects are culled. A uniform prefix must cover the highest live slot.
+    liveSlots = Math.max(liveSlots, slot + 1);
     o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, o.matrixWorld);
     o.normalMatrix.getNormalMatrix(o.modelViewMatrix);
     views.set(o.modelViewMatrix.elements, slot * 16);
@@ -144,6 +156,7 @@ export function prepareTransformRun(registry, list, start, camera) {
     index.needsUpdate = true;
     mesh.geometry.setDrawRange(0, offset);
   }
+  batch.liveSlots = liveSlots;
   mesh.receiveShadow = receive;
   return count;
 }

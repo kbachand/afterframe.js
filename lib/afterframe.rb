@@ -124,18 +124,23 @@ module Afterframe
     def parse_fibers(declarations, tracks)
       targets = {}
       declarations.map do |words, line|
-        _, track, arrow, slot = words
-        unless words.length == 4 && arrow == "->"
-          fail_at(line, "expected 'fiber <track> -> <slot>'")
+        unless words.length.between?(4, 7) && words[-2] == "->"
+          fail_at(line, "expected 'fiber <track> [<track> ...] -> <slot>' with one to four tracks")
         end
-        fail_at(line, "unknown fiber track #{track.inspect}") unless tracks.key?(track)
+        names = words[1...-2]
+        names.each do |track|
+          fail_at(line, "unknown fiber track #{track.inspect}") unless tracks.key?(track)
+          track.freeze
+        end
+        slot = words.last
         unless SLOT.match?(slot) && !slot.start_with?("gl_") && !slot.include?("__") && !TRACK_RESERVED.include?(slot)
           fail_at(line, "invalid fiber slot #{slot.inspect}")
         end
         fail_at(line, "duplicate fiber slot #{slot.inspect}") if targets.key?(slot)
 
         targets[slot] = true
-        { "track" => track.freeze, "slot" => slot.freeze }.freeze
+        input = names.length == 1 ? { "track" => names.first } : { "tracks" => names.freeze }
+        input.merge("slot" => slot.freeze).freeze
       end.freeze
     end
 

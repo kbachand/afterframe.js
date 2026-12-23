@@ -14,6 +14,8 @@ export class RoomEnvironment extends Scene {
 // Low-order diffuse irradiance from the authored sky and ground. The specular
 // lobe uses a separate analytic area emitter, avoiding six cube captures.
 export class EnvironmentProbe {
+  // No cubemap render target or filtering shaders are required by this probe.
+  isAnalytic = true;
   fromScene(scene,blur=.04){
     const u=scene.material?.uniforms;
     const daylight=u?.rayleigh?.value>2? .24 : 1;

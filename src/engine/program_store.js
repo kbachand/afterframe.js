@@ -1,6 +1,6 @@
 import {TRANSFORM_SLOTS} from './transform_batch.js';
 import {reflectGPUInputs} from './fiber.js';
-import {ShaderLib,stageSource} from './shaders.js';
+import {ShaderLib,stageSource,stockStages} from './shaders.js';
 import {UniformsUtils} from './appearance.js';
 import {BackSide,DoubleSide,NormalBlending} from './constants.js';
 
@@ -34,6 +34,22 @@ function features(m,o,frame,depth){
   for(const [k,v] of Object.entries(m.defines??{}))if(v!==false)str+='#define '+k+' '+v+'\n';
   return str;
 }
+// Only fold an explicitly grouped pair of built-in camera uniforms. Leave
+// other multiplication orders, local declarations, macros and overrides alone.
+// Parentheses matter here, e.g. a pair can be the sole argument to a function.
+export function composeCameraPair(material, recipe) {
+  const vertex = recipe.vertexShader, uniforms = recipe.uniforms;
+  if (material.precomposeCamera === false || !material.isShaderMaterial ||
+      !vertex.includes('projectionMatrix') || /#|\/\*|\/\//.test(vertex) ||
+      /\bafClipFromWorld\b/.test(vertex + '\n' + recipe.fragmentShader) ||
+      Object.keys(material.defines ?? {}).length ||
+      ['viewMatrix', 'projectionMatrix', 'afClipFromWorld'].some(key => Object.hasOwn(uniforms, key))) return false;
+  const combined = vertex.replace(/\(\s*projectionMatrix\s*\*\s*viewMatrix\s*\)/g, '(afClipFromWorld)');
+  if (combined === vertex || /\b(?:viewMatrix|projectionMatrix)\b/.test(combined)) return false;
+  recipe.vertexShader = 'uniform mat4 afClipFromWorld;\n' + combined;
+  return true;
+}
+
 export function createPrograms(renderer,tex){
   const gl=renderer.getContext(),parallel=gl.getExtension('KHR_parallel_shader_compile');
   const shared=new Map(),byMaterial=new WeakMap(),entries=renderer.info.programs;
@@ -62,9 +78,12 @@ export function createPrograms(renderer,tex){
     let variants=byMaterial.get(m);
     // Hot cache by material version, scene lighting and vertex layout.
     const solid=solidSurface(m,depth);
-    const variant=frame.key*128+(solid?64:0)+(o.transformBatch?32:0)+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
-    if(!variants||variants.version!==m.version){
-      variants={version:m.version,cache:new Map()};byMaterial.set(m,variants);
+    // These zero crossings select distinct variants even when an application
+    // animates a scalar without incrementing the material version.
+    const physical=!depth && m.isMeshStandardMaterial;
+    const variant=frame.key*512+(physical&&m.sheen===0?256:0)+(physical&&m.clearcoat===0?128:0)+(solid?64:0)+(o.transformBatch?32:0)+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
+    if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera){
+      variants={version:m.version,precompose:m.precomposeCamera,cache:new Map()};byMaterial.set(m,variants);
     }
     const cached=variants.cache.get(variant);if(cached)return cached;
     // All depth variants use the same lighting-free layout. Shader warmup
@@ -74,6 +93,8 @@ export function createPrograms(renderer,tex){
     const recipe={vertexShader:lib.vertexShader,fragmentShader:lib.fragmentShader,
       uniforms:m.isShaderMaterial?m.uniforms:UniformsUtils.clone(lib.uniforms)};
     m.onBeforeCompile?.(recipe,renderer);
+    const composed = !depth && composeCameraPair(m, recipe);
+    const stock=physical && stockStages(recipe,m);
     let opaque=false;
     if(solid&&(!depth||recipe.fragmentShader===ShaderLib.depth.fragmentShader)){
       const fragment=recipe.fragmentShader.replace(alphaCheck,'');
@@ -82,15 +103,24 @@ export function createPrograms(renderer,tex){
         opaque=!depth;
       }
     }
-    const defines=features(m,o,frame,depth),id=defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
+    let defines=features(m,o,frame,depth);
+    if(stock){
+      if(frame.local.length)defines+='#define AF_BOUNDED_LIGHTS 1\n';
+      if(m.sheen===0)defines+='#define AF_SKIP_SHEEN 1\n';
+      if(m.clearcoat===0)defines+='#define AF_SKIP_COAT 1\n';
+    }
+    const id=defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
     let program=shared.get(id);
     if(!program){
       const v=stageSource(recipe.vertexShader,defines,true),f=stageSource(recipe.fragmentShader,defines,false);
       program=link(v,f,m.name||m.type);
+      // Only engine-indexed arrays may omit slots beyond the visible run.
+      // A custom shader can read arbitrary slots, including in a macro.
+      program.slotIndexed=!!(o.transformBatch && stock);
       program.cacheKey=(depth?'depth':m.type)+','+entries.length+','+defines.trim().replaceAll('\n',',');
       shared.set(id,program);
     }
-    const result={program,custom:recipe.uniforms,opaque};
+    const result={program,custom:recipe.uniforms,opaque,composed};
     variants.cache.set(variant,result);return result;
   }
   function dispose(){

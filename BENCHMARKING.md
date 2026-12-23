@@ -1,5 +1,7 @@
 # Test rendering and measure performance
 
+For [spatial visibility](docs/instance-cells.md), check the full image and the number of submitted triangles across camera views. For [independent instance groups](benchmarks/instance-runs/README.md), compare CPU, GPU and draw order. The [single-batch control](benchmarks/instancing/README.md) measures an already consolidated workload.
+
 ## Verify Penumbra
 
 Run `node examples/penumbra/serve.mjs` and open [Penumbra](http://127.0.0.1:4174/) to inspect the scene interactively. The [browser verifier](examples/penumbra/verify-browser.mjs) starts its own temporary loopback server and closes it on completion.

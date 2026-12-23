@@ -1,0 +1,154 @@
+# Connect frame timings to scene controls
+
+Use `createFrameFeedback(gl)` for a moving scene with a variable workload. Wrap the entire frame, including simulation, shadow passes and postprocessing. Read the previous completed window before the next draw. The controller never changes the scene on its own.
+
+## Carbon Fiber
+
+Use `createCarbonFiber` for a moving scene that can afford additional samples when the hardware is keeping up. It connects one timing source to a compiled vector graph and a node fiber. Each new window can update a blur target, a shader uniform and selected mesh attributes together. Between publications the connection skips the whole graph. An outside edit to a linked destination can be repaired with `sync(true)`.
+
+The starting size is the author's baseline. With `maxScale: 1.25`, a 960 × 540 pass starts at 960 × 540, can advance to 1080 × 608 after rounding, then reach 1200 × 675. Each step adds pixels to the same scene. A selected tier can also choose a prepared material or mesh. Keep expensive setup and shader compilation outside the timing loop.
+
+```js
+import {createCarbonFiber} from './src/engine/index.js';
+
+export function adaptivePass(renderer, target, material, weights, draw) {
+  const fiber = createCarbonFiber(renderer.getContext(), {
+    targetMs: 1000 / 60,
+    minScale: .8,
+    maxScale: 1.25,
+    nodes: {
+      detail: {op: 'multiply', args: ['tier', .5]},
+      surface: {op: 'vec', args: ['detail', 'pressure', 'gpuValid']}
+    },
+    bindings: {
+      surface: {cell: material.uniforms.surface},
+      detail: {attribute: weights, index: 0}
+    }
+  });
+  let width = 0, height = 0;
+  return {
+    frame(time) {
+      if (!fiber.begin(time)) return;
+      try {
+        const scale = fiber.values[0];
+        const w = Math.round(960 * scale), h = Math.round(540 * scale);
+        if (w !== width || h !== height) {
+          target.setSize(w, h);
+          width = w;
+          height = h;
+        }
+        draw(time);
+      } finally {
+        fiber.end();
+      }
+    },
+    reset: fiber.reset,
+    dispose: fiber.dispose
+  };
+}
+```
+
+Use a writable `Float32Array(3)` for `material.uniforms.surface.value` and a single-component instanced attribute for `weights`. Keep the target within the device's [allocation limits](../CAPABILITIES.md). A larger pass can reallocate storage. A host that needs a strict transition budget can switch between already prepared targets. Reset when resuming from a hidden tab or entering a protected inspection view. Keep export rendering at its requested resolution.
+
+| Reading | Meaning |
+| --- | --- |
+| `fiber.values[0]` | Suggested linear scale, including overload reductions |
+| `fiber.values[1]` | Frame pressure from zero to one |
+| `fiber.values[2]` | Estimated headroom for the next step, considering CPU load, missed intervals and projected GPU cost |
+| `fiber.values[3]` | Sampling tier 0 (LITE), 1 (BALANCED) or 2 (HIGH) |
+
+The graph exposes `headroom` and `tier` alongside the original timing channels. The name `carbon` is reserved for the four-component control vector. Read `fiber.monitor.signals.sample(0)` for diagnostics. For an external timing source, feed `fiber.monitor.record(intervalMs, cpuMs, gpuMs)` and call `fiber.sync()` before drawing. Use only one timing source.
+
+### How promotion works
+
+- Require three clean windows with usable GPU readings. Estimate the next GPU cost using the square of the change in scale. The projected load must stay below 66% and measured CPU load below 55%. A long spike or a missed cadence breaks the streak.
+- Without GPU timers, require six clean windows and CPU load below 40%. Missing readings after a previously valid timer cannot count as new headroom. CPU duration and GPU elapsed time describe work on the current page. Neither measures system-wide utilization.
+- A busy GPU or repeated missed intervals gives back an extra step before the normal overload policy cuts below baseline. After stepping down, eight windows must pass before a new promotion streak. Caps, app pauses and driver behavior can still affect frame pacing.
+- The upper multiplier accepts 1–1.5. A value of 1 keeps promotion off. Plain `createFrameFeedback(gl)` retains the previous one-way scale range and signal list. Pass an explicit `maxScale` to opt into the extended signals without a node connection.
+
+## Commit the viewport and scale together
+
+Use `renderer.setDrawingBufferSize(width, height, ratio)` when a layout change also changes the pixel ratio. Pass the measured logical width and height and a positive ratio. This applies the existing device limits and optional pixel budget in one sizing pass. CSS sizing stays with the application. Skip zero-area notifications while the view is hidden.
+
+```js
+const {width, height} = canvas.getBoundingClientRect();
+if (width > 0 && height > 0) {
+  renderer.setDrawingBufferSize(width, height, Math.min(devicePixelRatio, 2));
+}
+```
+
+For an unchanged logical size, `setPixelRatio` remains sufficient. For shader-driven effects, adjust the effect target alone when the main surface should stay sharp.
+
+## Mesh and material costs
+
+Standard batches transfer the matrix slots up to the highest visible index. Two dense slots use 328 bytes with all three arrays active, compared with 2,624 bytes for sixteen slots. Sparse runs preserve gaps to keep the original vertex indices. Custom shader sources and custom uniform arrays retain full transfers. No new batch options are required.
+
+The physical lighting path skips zero-weight sheen and coat terms and rejects local lights outside their finite radii. See [the measured scene and variant warm-up advice](../benchmarks/light-volumes/README.md).
+
+## Drive a selective effect
+
+This example connects the measured load to a blur target and an optional shader control. The main camera stays at full size. The same output can drive several fields through [node fibers](node-fibers.md), including per-instance values in a custom shader.
+
+```js
+import {createFrameFeedback, compileVectorGraph, createNodeFiber} from './src/engine/index.js';
+
+export function connectEffects(renderer, blur, film, draw) {
+  const feedback = createFrameFeedback(renderer.getContext(), {
+    targetMs: 1000 / 60, minScale: .8, sampleEvery: 5
+  });
+  const graph = compileVectorGraph(feedback.signals, {
+    blurScale: {op: 'mix', args: [1, .72, 'fillPressure']},
+    controls: {op: 'vec', args: ['blurScale', 'pressure', 'gpuValid']}
+  });
+  const cell = {value: new Float32Array(3)};
+  const link = createNodeFiber(graph, {
+    controls: [{cell}, {cell: film.uniforms.quality}]
+  });
+  let revision = -1, width = 0, height = 0;
+
+  return {
+    frame(time, w, h) {
+      if (feedback.revision !== revision) {
+        link.sample(time);
+        revision = feedback.revision;
+      }
+      const nextW = Math.max(1, Math.round(w * cell.value[0]));
+      const nextH = Math.max(1, Math.round(h * cell.value[0]));
+      if (width !== nextW || height !== nextH) {
+        blur.setSize(nextW, nextH);
+        width = nextW;
+        height = nextH;
+      }
+      const timing = feedback.begin(time);
+      try { draw(time); }
+      finally { if (timing) feedback.end(); }
+    },
+    reset() { feedback.reset(); },
+    dispose() { link.dispose(); feedback.dispose(); }
+  };
+}
+```
+
+Supply a separate writable `Float32Array(3)` for `film.uniforms.quality.value`. Pass a requestAnimationFrame timestamp in milliseconds and the unscaled effect dimensions. Call `reset()` when returning from a hidden tab, switching graphics contexts or beginning close inspection. Draw stills and exports at fixed resolution outside the adaptive loop. Dispose the connection before tearing down its WebGL context.
+
+## What the graph receives
+
+| Slot | Meaning |
+| --- | --- |
+| `frameMs` | Mean interval between rendered frames in the last published window |
+| `cpuMs` | Mean wall time between begin and end, including any blocking in the application or driver |
+| `gpuMs`, `gpuValid` | Mean GPU milliseconds and a numeric validity flag. A zero flag means no usable GPU estimate |
+| `cpuLoad`, `gpuLoad` | Time divided by the target frame duration |
+| `level`, `pressure` | Reversible step from 0 to 3 and the same value normalized to 0–1 |
+| `fillPressure`, `scale` | Pressure suitable for rescaling a pass and the suggested resolution multiplier. CPU-only overload preserves the pixel budget |
+
+`feedback.reason` reports `steady`, `cpu`, `gpu` or `cadence` for the last window. Use `signals.sample(time, reusableObject)` for a diagnostic snapshot. The CPU and GPU may run concurrently. Adding their times together overstates the cost. CPU time includes JavaScript and driver waits and does not measure system utilization.
+
+## Stability and overhead
+
+- One timer query can be outstanding. On supported WebGL 2 contexts the default samples every fifth frame. Results are read on later frames only after availability. Other active elapsed-time queries are left alone. A disjoint interval, reset or loss invalidates pending work. There are no pixel reads, forced finishes or polling loops.
+- If timers are unavailable, CPU duration and frame intervals still drive the policy. Delayed GPU samples describe a recent window, not necessarily the current pose. A valid window needs two usable GPU readings. With an external profiler use `createFrameFeedback(null)` and call `record(intervalMs, cpuMs, gpuMs)` instead of `begin` and `end`.
+- A window spans at least 550 ms and ten intervals. At least 45% of intervals must exceed the target by 18% to raise pressure. Two lightly loaded processors on a capped display can leave resolution intact. The policy excludes pauses of 250 ms or longer, waits 850 ms after a level change, and needs three healthy windows to recover one level.
+- The target accepts 4–100 ms, the scale floor .5–1, and the sampling interval 1–60 frames. Test the thresholds on target hardware. Browser privacy settings, driver queueing, compositing and screen refresh affect the estimates. A frame can miss its deadline even with adequate reported GPU headroom.
+
+See [vector operations and sparse attribute writes](vector-graphs.md) and [measured node update costs](../benchmarks/node-fibers/README.md).

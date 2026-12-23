@@ -260,3 +260,40 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
     await browser.close();
   }
 });
+
+test('physical variants follow live sheen and coat and retain custom lighting hooks', () => {
+  const m=new MeshPhysicalMaterial(), {renderer,submit}=fixture(m);
+  const object=new Mesh(new PlaneGeometry(),m);
+  const frame={key:8,local:[{}],directional:[]};
+  const source=()=>renderer.programs.prepare(m,object,frame).program.fragmentShader.source;
+  const baseline=source();
+  assert.match(baseline,/#define AF_BOUNDED_LIGHTS 1/);
+  assert.match(baseline,/#define AF_SKIP_SHEEN 1/);
+  assert.match(baseline,/#define AF_SKIP_COAT 1/);
+  m.sheen=.6;
+  assert.doesNotMatch(source(),/#define AF_SKIP_SHEEN 1/);
+  m.clearcoat=.4;
+  assert.doesNotMatch(source(),/#define AF_SKIP_COAT 1/);
+  m.sheen=m.clearcoat=0;
+  assert.equal(source(),baseline);
+  m.onBeforeCompile=recipe=>{recipe.fragmentShader+='\n// custom extension';};
+  m.needsUpdate=true;
+  assert.doesNotMatch(source(),/#define AF_(?:SKIP_COAT|SKIP_SHEEN|BOUNDED_LIGHTS) 1/);
+  assert.equal(submit().length,1);
+});
+
+test('first-match extensions still patch the active sheen and clearcoat expressions', () => {
+  const material = new MeshPhysicalMaterial({sheen:.5,clearcoat:.4});
+  material.onBeforeCompile = recipe => {
+    for (const name of ['sheenSpecularIndirect','clearcoatSpecularIndirect']) {
+      const declaration = 'vec3 ' + name + '=';
+      recipe.fragmentShader = recipe.fragmentShader.replace(declaration, declaration + '2.*');
+    }
+  };
+  const {renderer, submit} = fixture(material);
+  submit();
+  const fragment = renderer.info.programs[0].fragmentShader.source;
+  assert.match(fragment, /vec3 sheenSpecularIndirect=2\.\*sheen\*/);
+  assert.match(fragment, /vec3 clearcoatSpecularIndirect=2\.\*material\.clearcoat\*/);
+  assert.doesNotMatch(fragment, /#define AF_SKIP_/);
+});

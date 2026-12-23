@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Port Meridian • Afterframe.js</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: dark; font-family: ui-sans-serif, system-ui, sans-serif; color: #f0f6fb; background: #081323; }
+    * { box-sizing: border-box; }
+    body { margin: 0; display: grid; min-height: 100svh; grid-template-rows: auto 1fr auto; }
+    header, footer, .row { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+    header, footer { padding: 20px clamp(16px, 4vw, 64px); justify-content: space-between; }
+    header { border-bottom: 1px solid #25394b; }
+    h1, p { margin: 0; }
+    h1 { font-size: clamp(22px, 2.8vw, 32px); letter-spacing: -.04em; font-weight: 590; }
+    .kicker, dt { font: 600 11px/1.7 ui-monospace, monospace; letter-spacing: .11em; text-transform: uppercase; color: #70e1c7; }
+    .controls { display: flex; padding: 3px; background: #101f31; border: 1px solid #2c435a; border-radius: 9px; }
+    button { background: transparent; color: #d4dfeb; font: 500 14px/1.4 ui-sans-serif, system-ui, sans-serif;
+      padding: 9px 13px; border: 0; border-radius: 6px; cursor: pointer; }
+    button[aria-pressed="true"] { color: #092132; background: #8fead2; }
+    button:hover { box-shadow: inset 0 0 0 1px #8fead2; }
+    button:focus-visible { outline: 2px solid #ffbb73; outline-offset: 2px; }
+    main { position: relative; min-height: 44svh; background: #0d1c31; }
+    canvas { position: absolute; width: 100%; height: 100%; display: block; }
+    aside { position: absolute; left: 4vw; bottom: 16px; padding: 8px 13px; color: #dce8f1;
+      background: #071527df; font-size: 13px; border-radius: 6px; }
+    footer { border-top: 1px solid #25394b; }
+    dl { display: flex; gap: clamp(16px, 4vw, 70px); margin: 0; }
+    dd { margin: 0; font-variant-numeric: tabular-nums; font-size: clamp(22px, 3vw, 32px); }
+    dt { color: #a9bbcc; letter-spacing: .07em; }
+    #compare { background: #20364a; }
+    #result { color: #a7c2d7; font-size: 14px; }
+    @media(max-width: 650px) {
+      header, footer { padding: 13px 16px; gap: 10px; }
+      .row { gap: 8px; }
+      button { padding: 8px; }
+      dl { width: 100%; justify-content: space-between; }
+      dt { font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <p class="kicker">Afterframe.js / Instance cells</p>
+      <h1>Port Meridian</h1>
+    </div>
+    <div class="row">
+      <div class="controls" role="group" aria-label="Camera">
+        <button data-view="harbor" aria-pressed="true">Harbor</button>
+        <button data-view="crossing" aria-pressed="false">District</button>
+        <button data-view="wide" aria-pressed="false">Whole city</button>
+      </div>
+      <div class="controls" role="group" aria-label="Rendering method">
+        <button data-mode="batch" aria-pressed="false">Full batches</button>
+        <button data-mode="cells" aria-pressed="true">Cells</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <canvas aria-label="A miniature port city at dusk with illuminated towers and three bridges"></canvas>
+    <aside id="caption">Preparing the waterfront…</aside>
+  </main>
+  <footer>
+    <dl aria-live="polite">
+      <div><dt>Draw calls</dt><dd id="calls">–</dd></div>
+      <div><dt>Triangles</dt><dd id="triangles">–</dd></div>
+      <div><dt>Skipped</dt><dd id="skipped">–</dd></div>
+    </dl>
+    <div class="row">
+      <button id="compare">Compare pixels</button>
+      <output id="result">Same city, two render paths</output>
+    </div>
+  </footer>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
