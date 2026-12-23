@@ -332,7 +332,7 @@ export class AfterframeRenderer {
       frameList(list,scene,shadowCamera,true);
       for(const item of list.opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
       list.clear();
-    });
+    },scene);
     if(separate)frameList(list,scene,camera,false,this.batches);
     const {opaque,glass,alpha}=list;
     const drawList=(list,f,transforms)=>{

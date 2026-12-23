@@ -111,7 +111,9 @@ export function createPrograms(renderer,tex){
     }
     let defines=features(m,o,frame,depth,omitShadow);
     if(stock){
-      if(frame.local.length+frame.directional.length>1)defines+='#define AF_STOCK_LIGHTING 1\n';
+      // Even a single shadowed directional light benefits from rejecting
+      // zero incidence before its filter. Extensions may implement backlighting.
+      if((frame.shadow&&!omitShadow)||frame.local.length+frame.directional.length>1)defines+='#define AF_STOCK_LIGHTING 1\n';
       if(frame.local.length)defines+='#define AF_BOUNDED_LIGHTS 1\n';
     }
     // Custom shaders can opt in to exact zero-weight elimination without

@@ -80,7 +80,13 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
   const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0)+32*Number(linearShadow));
   return {u,key,token:{},output,tone,shadow,linearShadow,directional,local,fog};
 }
-export function drawShadow(renderer,f,draw){
+// A cache key certifies only the caster inputs. The renderer owns the
+// projection and the lifetime of the actual depth attachment.
+function sameProjection(stamp,clip){
+  for(let i=0;i<16;i++)if(stamp[i]!==clip[i])return false;
+  return true;
+}
+export function drawShadow(renderer,f,draw,scene){
   const gl=renderer.getContext(),light=f.shadow,shadow=light.shadow,camera=shadow.camera;
   const max=renderer.maxShadow;
   const w=Math.min(max,shadow.mapSize.x),h=Math.min(max,shadow.mapSize.y);
@@ -89,18 +95,33 @@ export function drawShadow(renderer,f,draw){
     shadow.map=new WebGLRenderTarget(w,h,{depthTexture});shadow.map.depthOnly=true;shadow.needsUpdate=true;
   }
   if(shadow.map.width!==w||shadow.map.height!==h){shadow.map.setSize(w,h);shadow.needsUpdate=true;}
-  if(shadow.needsUpdate||renderer.shadowMap.needsUpdate||(renderer.shadowMap.autoUpdate&&shadow.autoUpdate)){
+  const force=shadow.needsUpdate||renderer.shadowMap.needsUpdate;
+  const automatic=renderer.shadowMap.autoUpdate&&shadow.autoUpdate;
+  const clip=new Matrix4();
+  if(force||automatic){
     camera.position.setFromMatrixPosition(light.matrixWorld);
     camera.lookAt(light.target.getWorldPosition(aim));camera.updateProjectionMatrix();camera.updateMatrixWorld();
-    const before=renderer.getRenderTarget();
-    try{
-      renderer.setRenderTarget(shadow.map);gl.colorMask(false,false,false,false);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);
-      draw(camera);
-    }finally{gl.colorMask(true,true,true,true);renderer.setRenderTarget(before);}
-    shadow.needsUpdate=renderer.shadowMap.needsUpdate=false;
-  }
+    clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    const source=shadow.getCacheKey;
+    const key=automatic&&source?source(light,scene):null;
+    const stamp=key==null?null:renderer.textures.shadowStamp(shadow.map);
+    const depth=shadow.map.depthTexture;
+    if(force||!stamp||stamp.key!==key||stamp.source!==source||stamp.scene!==scene||
+        stamp.light!==light||stamp.depth!==depth||stamp.version!==depth.version||
+        stamp.layers!==camera.layers.mask||!sameProjection(stamp.clip,clip.elements)){
+      const before=renderer.getRenderTarget();
+      try{
+        renderer.setRenderTarget(shadow.map);gl.colorMask(false,false,false,false);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);
+        draw(camera);
+      }finally{gl.colorMask(true,true,true,true);renderer.setRenderTarget(before);}
+      if(key!=null)renderer.textures.shadowStamp(shadow.map,{
+        key,source,scene,light,depth,version:depth.version,layers:camera.layers.mask,clip:clip.elements.slice()
+      });
+      shadow.needsUpdate=renderer.shadowMap.needsUpdate=false;
+    }
+  }else clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
   f.u.directionalShadowMap=shadow.map.depthTexture;
-  f.u.afShadowClip=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  f.u.afShadowClip=clip;
   f.u.afShadowSettings=[shadow.radius/w,shadow.bias,shadow.normalBias/(camera.far-camera.near)];
 }
 

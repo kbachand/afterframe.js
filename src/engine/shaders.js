@@ -5,13 +5,13 @@ float afShadowLinear(highp sampler2DShadow atlas, highp vec3 p){
   highp vec2 size=vec2(textureSize(atlas,0));
   highp vec2 q=p.xy*size-.5;
   highp vec2 f=fract(q);
-  highp vec2 lo=(floor(q)+.5)/size;
-  highp vec2 hi=lo+1./size;
-  float a=texture(atlas,vec3(lo,p.z));
-  float b=texture(atlas,vec3(hi.x,lo.y,p.z));
-  float c=texture(atlas,vec3(lo.x,hi.y,p.z));
-  float d=texture(atlas,vec3(hi,p.z));
-  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+  // One texel center and literal offsets keep the original wrap and clamp rules.
+  highp vec3 c=vec3((floor(q)+.5)/size,p.z);
+  float a=textureLod(atlas,c,0.);
+  float b=textureLodOffset(atlas,c,0.,ivec2(1,0));
+  float c01=textureLodOffset(atlas,c,0.,ivec2(0,1));
+  float d=textureLodOffset(atlas,c,0.,ivec2(1,1));
+  return mix(mix(a,b,f.x),mix(c01,d,f.x),f.y);
 }
 `;
 
@@ -143,10 +143,14 @@ float getShadow(sampler2DShadow atlas,vec3 world,float NoL){
   if(any(lessThan(p,vec3(0.)))||any(greaterThan(p,vec3(1.))))return 1.;
   p.z+=afShadowSettings.y-max(0.,1.-NoL)*afShadowSettings.z;
   vec2 o=afShadowSettings.xx*.55;
+  // A zero radius collapses the four locations to one. This is uniform
+  // across the draw and keeps soft comparisons at sub-texel precision.
   #ifdef AF_LINEAR_SHADOW
+  if(o.x==0.)return afShadowLinear(atlas,p);
   return .25*(afShadowLinear(atlas,p+vec3(o,0.))+afShadowLinear(atlas,p-vec3(o,0.))+
     afShadowLinear(atlas,p+vec3(o.x,-o.y,0.))+afShadowLinear(atlas,p+vec3(-o.x,o.y,0.)));
   #else
+  if(o.x==0.)return texture(atlas,p);
   return .25*(texture(atlas,p+vec3(o,0.))+texture(atlas,p-vec3(o,0.))+
     texture(atlas,p+vec3(o.x,-o.y,0.))+texture(atlas,p+vec3(-o.x,o.y,0.)));
   #endif
