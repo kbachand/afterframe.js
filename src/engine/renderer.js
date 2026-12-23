@@ -1,4 +1,5 @@
-import {registerTransformBatch,prepareTransformRun} from './transform_batch.js';
+import {registerInstanceBatch,prepareInstanceRun} from './instance_batch.js';
+import {registerTransformBatch,prepareTransformRun,opaqueGroupKey} from './transform_batch.js';
 import {linkDrawFiber} from './fiber.js';
 import { createDrawStream } from '../draw-stream.mjs';
 import { inspectCapabilities, fitDrawingBuffer } from '../capabilities.mjs';
@@ -20,7 +21,7 @@ function info(){
     reset(){const r=this.render;r.calls=r.triangles=r.points=r.lines=r.prepassCalls=r.prepassTriangles=0;}};
 }
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
-function frameList(scene,camera,shadow=false){
+function frameList(scene,camera,shadow=false,batches=null){
   const planes=clipPlanes(camera),opaque=[],glass=[],alpha=[];
   scene.traverseVisible(o=>{
     if(!o.geometry||!o.material||!o.layers.test(camera.layers)||(shadow&&!o.castShadow))return;
@@ -29,12 +30,13 @@ function frameList(scene,camera,shadow=false){
     const push=(m,group)=>{
       if(!m?.visible)return;
       const target=shadow?opaque:m.transmission>0?glass:m.transparent?alpha:opaque;
-      target.push({o,m,group,z});
+      const cluster=batches?.size&&target===opaque&&!group?opaqueGroupKey(batches,o,m):0;
+      target.push({o,m,group,z,cluster});
     };
     if(Array.isArray(o.material))for(const g of o.geometry.groups)push(o.material[g.materialIndex],g);
     else push(o.material,null);
   });
-  opaque.sort((a,b)=>a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.z-b.z||a.o.id-b.o.id);
+  opaque.sort((a,b)=>a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id);
   alpha.sort((a,b)=>a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id);
   return {opaque,alpha,glass};
 }
@@ -77,8 +79,10 @@ export class AfterframeRenderer {
     }});
     gl.depthFunc(gl.LEQUAL);this.activeTarget=null;this.state={};
   }
+  instanceBatches=new Map();
+  batchInstances(meshes,options){return this.disposed?null:registerInstanceBatch(this.instanceBatches,meshes,options);}
   batches=new Map();
-  batchMeshes(meshes){return this.disposed?null:registerTransformBatch(this.batches,meshes);}
+  batchMeshes(meshes,options){return this.disposed?null:registerTransformBatch(this.batches,meshes,options);}
   getContext(){return this.gl;}
   getDrawingBufferSize(out){return out.set(this.gl.drawingBufferWidth,this.gl.drawingBufferHeight);}
   getSize(out){return out.set(this.width,this.height);}
@@ -123,6 +127,10 @@ export class AfterframeRenderer {
           seen.add(batch);this.programs.prepare(batch.material,batch.mesh,frame);
         }
       }
+    }
+    if(this.instanceBatches.size){
+      const seen=new Set(this.instanceBatches.values());
+      for(const batch of seen)if(materials.has(batch.material))this.programs.prepare(batch.material,batch.mesh,frame);
     }
     return materials;
   }
@@ -197,15 +205,24 @@ export class AfterframeRenderer {
         projectionMatrix:shadowCamera.projectionMatrix,cameraPosition:shadowCamera.position}};
       for(const item of frameList(scene,shadowCamera,true).opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
     });
-    const {opaque,glass,alpha}=frameList(scene,camera);
-    const drawOpaque=f=>{
-      this.clear(scene,f);
-      for(let i=0;i<opaque.length;){
-        const count=this.batches.size&&prepareTransformRun(this.batches,opaque,i,camera);
-        const item=count?this.batches.get(opaque[i].o).batch.item:opaque[i];
+    const {opaque,glass,alpha}=frameList(scene,camera,false,this.batches);
+    const drawList=(list,f,transforms)=>{
+      for(let i=0;i<list.length;){
+        let item=list[i],count=0;
+        if(this.instanceBatches.size&&item.o.isInstancedMesh){
+          count=prepareInstanceRun(this.instanceBatches,list,i,camera);
+          if(count)item=this.instanceBatches.get(item.o).item;
+        }else if(transforms&&this.batches.size){
+          count=prepareTransformRun(this.batches,list,i,camera);
+          if(count)item=this.batches.get(item.o).batch.item;
+        }
         this.submit(item,scene,camera,f);
         i+=count||1;
       }
+    };
+    const drawOpaque=f=>{
+      this.clear(scene,f);
+      drawList(opaque,f,true);
     };
     if(glass.length){
       const target=this.activeTarget;
@@ -222,7 +239,7 @@ export class AfterframeRenderer {
     }
     drawOpaque(frame);
     for(const item of glass)this.submit(item,scene,camera,frame);
-    for(const item of alpha)this.submit(item,scene,camera,frame);
+    drawList(alpha,frame,false);
     this.enableWrites();
   }
   resetState(){
@@ -236,6 +253,7 @@ export class AfterframeRenderer {
     if(this.disposed)return;this.disposed=true;
     this.domElement.removeEventListener('webglcontextlost',this.onLoss);
     this.domElement.removeEventListener('webglcontextrestored',this.onRestore);
+    for(const batch of this.instanceBatches.values())batch.dispose();
     for(const entry of this.batches.values())entry.batch.dispose();
     this.capture?.dispose();this.background?.o.geometry.dispose();this.background?.m.dispose();if(!this.lost)this.release();
   }

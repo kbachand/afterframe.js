@@ -89,7 +89,22 @@ export function culled(object,planes){
   const bounds=object.isInstancedMesh?object:object.geometry;
   if(!bounds.boundingSphere)bounds.computeBoundingSphere();
   const {center,radius}=bounds.boundingSphere;
-  const p=at.copy(center).applyMatrix4(object.matrixWorld),r=radius*object.matrixWorld.getMaxScaleOnAxis();
+  const p=at.copy(center).applyMatrix4(object.matrixWorld);
+  if(object.isInstanceCell){
+    // Project each half-axis onto the plane normal. A flat or tall cluster
+    // can lie outside even while its enclosing sphere crosses the plane.
+    const e=object.matrixWorld.elements,h=object.halfSize;
+    for(const plane of planes){
+      const x=plane[0],y=plane[1],z=plane[2],distance=x*p.x+y*p.y+z*p.z+plane[3];
+      if(distance>=0)continue;
+      const span=Math.abs(x*e[0]+y*e[1]+z*e[2])*h.x+
+        Math.abs(x*e[4]+y*e[5]+z*e[6])*h.y+
+        Math.abs(x*e[8]+y*e[9]+z*e[10])*h.z;
+      if(distance < -span-1e-6*plane[4])return true;
+    }
+    return false;
+  }
+  const r=radius*object.matrixWorld.getMaxScaleOnAxis();
   for(const plane of planes)if(plane[0]*p.x+plane[1]*p.y+plane[2]*p.z+plane[3]<-r*plane[4])return true;
   return false;
 }

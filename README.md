@@ -27,6 +27,12 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 
 </details>
 
+## Explore Port Meridian
+
+![A harbor bridge and the evening lights of Port Meridian rendered in Afterframe.js](docs/images/port-meridian.png)
+
+[Run the interactive city](docs/instance-cells.md) and move between the harbor, downtown and a view of all 2,856 buildings. Compare the two rendering paths pixel by pixel. The live counters show when skipping distant geometry justifies more draw calls.
+
 ## Rendering APIs
 
 | Task | Entry point | What Afterframe handles |
@@ -42,8 +48,9 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 ## Guides
 
 - [Opaque surface depth options](SCENE_GRAPH.md#reduce-shading-on-overlapping-opaque-triangles) reduce hidden shading and expose the cost of an optional depth pass.
+- [Instance cells](docs/instance-cells.md) let the camera skip entire regions of a large static layout. [Instance batches](docs/instance-batches.md) combine adjacent groups of moving copies while preserving transparent order.
 - [Independent transform batches](SCENE_GRAPH.md#batch-meshes-with-independent-transforms) let compatible moving parts with different geometry share a draw.
-- [Material fibers](FIBERS.md) connect scene tracks to shader inputs and explain how linked draws reuse driver state.
+- [Material fibers](FIBERS.md) connect scalar tracks and packed vectors to shader inputs and explain how linked draws reuse driver state.
 - [Scene language](FORMAT.md) covers keyframes, easing, surface versions and pass policies.
 - [Capabilities](CAPABILITIES.md) explains how to fit a drawing buffer to the current device. [Frame budgets](FRAME_BUDGET.md) adapt resolution during playback.
 - [Architecture](ARCHITECTURE.md) covers frame scheduling, reusable passes, resource lifetime and optional WebGPU compute.

@@ -56,11 +56,11 @@ As in version 1, blank lines and `#` comments are permitted. Identifiers are cas
 
 ### Fiber declarations
 
-A fiber connects a sampled scalar track to a scalar input that the application explicitly exposes. For example, `fiber radius -> uRadius` routes the current value of `radius` to the `uRadius` slot. A second declaration such as `fiber radius -> uHalo` can drive a separate input from the same track. Each slot has one writer. The binding persists across samples. Playback and frame requests remain under application control.
+A fiber connects one to four sampled tracks to one input that the application explicitly exposes. For example, `fiber radius -> uRadius` routes a scalar to the `uRadius` slot. The declaration `fiber x y z -> direction` assembles a three-component vector in the stated order. Tracks can appear more than once, even within a vector such as `fiber luminance luminance luminance -> gray`. Each slot has one writer. Playback and frame requests remain under application control.
 
-Put all `fiber <track> -> <slot>` lines after the optional surface and budget and before the first key. Every referenced track must have keys in the same scene. Slot names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. The `gl_` prefix, any double underscore, and the names `constructor`, `prototype`, and `__proto__` are reserved. Slots are literal names. The binding layer never evaluates an expression or follows an object path.
+Put all `fiber <track> [<track> ...] -> <slot>` lines after the optional surface and budget and before the first key. Every referenced track must have keys in the same scene. Slot names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. The `gl_` prefix, any double underscore, and the names `constructor`, `prototype`, and `__proto__` are reserved. Slots are literal names. The binding layer never evaluates an expression or follows an object path.
 
-The compiler emits `fibers` in declaration order as an array of 1 to 64 exact `{"track":"radius","slot":"uRadius"}` records. It omits the field when the scene has no fibers. A declared empty array is invalid. The loader exposes a frozen `timeline.fibers` array of frozen records, or a frozen empty array when absent. Sampling still returns values by track name.
+The compiler emits `fibers` in declaration order as an array of 1 to 64 records. A scalar keeps the exact shape `{"track":"radius","slot":"uRadius"}`. A vector uses `{"tracks":["x","y","z"],"slot":"direction"}` with two, three or four references. Each vector counts as one binding. Mixed `track` and `tracks` fields, extra fields and empty arrays are invalid. The compiler omits `fibers` when the scene has no bindings. The loader freezes the copied records and component lists and returns a frozen empty array when absent. Sampling still returns values by track name. See [material bindings](FIBERS.md#animate-an-rgb-color) for the matching typed cells.
 
 ### Keys and compiled example
 

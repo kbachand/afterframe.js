@@ -27,5 +27,7 @@ jobs:
         run: |
           node benchmarks/bindings/bench.mjs
           node benchmarks/instancing/summary.mjs
+          node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-cells.json
+          node benchmarks/instance-runs/summary.mjs
       - name: Test the compiler
         run: ruby -e 'Dir["test/*_test.rb"].sort.each { |file| require_relative file }'

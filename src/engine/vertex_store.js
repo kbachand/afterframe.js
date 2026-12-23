@@ -32,6 +32,7 @@ function reflect(gl, program) {
 
 function resolve(object, input) {
   const {geometry} = object;
+  if (input.key === 'afTransformSlot' && object.afTransformSlot) return object.afTransformSlot;
   if (input.key === 'instanceMatrix' || input.key === 'instanceColor') return object[input.key] || geometry.attributes[input.key];
   if (input.family) return geometry.morphAttributes?.[input.family]?.[input.target];
   return geometry.attributes[input.key];

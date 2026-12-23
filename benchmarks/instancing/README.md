@@ -2,7 +2,21 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
-## Recorded result
+## Instance cells and vector fibers revision
+
+The [recorded validation and samples](reference/edge-159-cells.json) cover the same **one-draw** scene with every copy visible. This tests the normal instanced path. Spatial partitioning and grouping many separate draws are deliberately disabled. The [city example](../../docs/instance-cells.md) measures how much work partitioning skips when only a subset is visible.
+
+| Engine | CPU submission | Pose and submission | GPU query | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Afterframe.js | 0.145 ms | 0.205 ms | 0.1167 ms | 16.74 ms |
+| Three.js 0.188.0 | 0.140 ms | 0.190 ms | 0.1178 ms | 16.74 ms |
+| Babylon.js 9.40.0 | 0.260 ms | 0.320 ms | 0.1147 ms | 16.74 ms |
+
+These are medians of three run medians, except for the last column which reports the median of three run p95s. Each run used 45 warmup frames, 180 measured frames and a separate 60-sample GPU phase on Edge 159, ANGLE D3D11, GTX 1080 Ti, 960 × 540. The engine order rotated each round. All reference frame comparisons matched. Three.js had a small CPU lead in this run. GPU query medians varied by roughly an order of magnitude across some runs, so differences between the aggregate GPU values cannot establish a speed ranking.
+
+Recompute with `node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-cells.json`. To collect another series using the setup below, pass `--measure --runs 3 --warmup 45 --frames 180 --gpu 60` to the benchmark.
+
+## Earlier recorded result
 
 On this desktop, the median time to submit the batch was 0.0075 ms lower with Afterframe than with Three.js. That gap is small compared with variation between runs. Afterframe used 47% less submission time than Babylon.js. All three engines paced at approximately 60 frames per second.
 
