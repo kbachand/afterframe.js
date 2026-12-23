@@ -44,6 +44,8 @@ Call `finish.sample(timeMs)` before `renderer.render(scene, camera)`. With the s
 
 A fiber accepts finite scalar signals. A slot cannot execute a script or access an arbitrary object path. The CPU still submits WebGL 2 commands through the browser and the driver compiles GLSL. Binding changes reduce input lookup work. They do not reduce the shading or geometry work required for a given image.
 
+Each compiled track keeps its last sample time and numeric result. Readers sampling the same time reuse the interpolation, even with separate output records. Each call still fills the supplied record. Changing it cannot modify the timeline or another reader. Seeking to a different time recomputes the sample.
+
 ## Measured CPU cost
 
 The [binding benchmark](benchmarks/bindings/README.md) compares the original lookup loop with linked dispatch. In a two-pass, 512-draw synthetic test on one desktop, median dispatch time fell from 0.208 to 0.117 ms. Both paths produced the same 12,960 test writes across the verification cases. This measurement excludes GL calls, driver work and shader execution. See the [complete browser benchmark](benchmarks/instancing/README.md) for separate submission and frame interval measurements.
@@ -51,5 +53,7 @@ The [binding benchmark](benchmarks/bindings/README.md) compares the original loo
 ## GPU interface
 
 The WebGL 2 backend reflects the active inputs of each linked shader. Their actual GLSL types select `uniform1f`, vector, matrix or sampler setters. Input names are resolved during linking. Scalar, vector, matrix and short float-array snapshots are shared by the linked program so switching materials cannot silently reuse a different value. The array cache covers at most 64 components. Larger arrays stream directly. Texture uploads remain revision-based. A draw fiber selects the program, applies changed raster state, writes inputs and sends the draw through the [command stream](DRAW_STREAMS.md).
+
+Single matrix bindings compare values at source precision and reuse float32 storage for GPU uploads. With [independent transform batches](SCENE_GRAPH.md#batch-meshes-with-independent-transforms), a per-vertex slot selects the world, view-relative and normal matrices. The CPU writes into reusable typed arrays and sends the group through the linked program. The browser and graphics driver remain responsible for the device commands.
 
 The [browser test](test/scene-graph.test.mjs) instruments real WebGL calls on a mesh. It checks a first draw, an identical draw and an in-place edit to one float in an array, then compares framebuffer pixels. A separate test changes a material with a timeline and verifies that returning to the original key restores the image.

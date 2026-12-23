@@ -143,8 +143,18 @@ export function reflectGPUInputs(gl,p,tex){
         };
       }else if(type===gl.FLOAT_MAT3||type===gl.FLOAT_MAT4){
         const snapshot=new Float64Array(type===gl.FLOAT_MAT3?9:16).fill(NaN);
+        // Keep comparisons at source precision. Only the final WebGL call
+        // needs float32, and each linked input can reuse its staging buffer.
+        const staging=new Float32Array(snapshot.length);
         write=v=>{const values=v.elements??v;
-          for(let j=0;j<snapshot.length;j++)if(snapshot[j]!==values[j]){snapshot.set(values);upload(v);break;}
+          for(let j=0;j<snapshot.length;j++)if(snapshot[j]!==values[j]){
+            snapshot.set(values);
+            if(Array.isArray(values)&&values.length===snapshot.length){
+              staging.set(snapshot);
+              upload(staging);
+            }else upload(v);
+            break;
+          }
         };
       }
     }

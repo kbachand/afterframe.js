@@ -62,7 +62,7 @@ function loadTrack(name, keys, durationMs) {
   if (times[0] !== 0 || previous !== durationMs) {
     throw new TimelineError(`Track ${name} must start at 0 and end at ${durationMs} milliseconds`);
   }
-  return {name, times, values, easing};
+  return {name, times, values, easing, sampledAt: NaN, sampledValue: 0};
 }
 
 function loadFibers(input, trackNames) {
@@ -162,7 +162,13 @@ export function loadTimeline(program) {
       if (!isRecord(out)) throw new TypeError("Timeline output must be a record");
       for (let index = 0; index < tracks.length; index++) {
         const track = tracks[index];
-        out[track.name] = sampleTrack(track, timeMs);
+        // Separate readers can share interpolation without sharing their
+        // output objects. A setter may even re-enter with another time.
+        if (track.sampledAt !== timeMs) {
+          track.sampledValue = sampleTrack(track, timeMs);
+          track.sampledAt = timeMs;
+        }
+        out[track.name] = track.sampledValue;
       }
       return out;
     }

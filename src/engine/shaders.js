@@ -279,6 +279,14 @@ vec3 transformDirection(vec3 d,mat4 m){return normalize(mat3(m)*d);}
 `;
 const vs=`
 #define attribute in
+#ifdef AF_TRANSFORM_SLOTS
+  in float afTransformSlot;
+  uniform mat4 afViews[AF_TRANSFORM_SLOTS], afWorlds[AF_TRANSFORM_SLOTS];
+  uniform mat3 afNormals[AF_TRANSFORM_SLOTS];
+  #define modelViewMatrix afViews[int(afTransformSlot)]
+  #define modelMatrix afWorlds[int(afTransformSlot)]
+  #define normalMatrix afNormals[int(afTransformSlot)]
+#endif
 #define varying out
 in vec3 position,normal;
 in vec2 uv;

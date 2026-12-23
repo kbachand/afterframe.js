@@ -1,3 +1,4 @@
+import {TRANSFORM_SLOTS} from './transform_batch.js';
 import {reflectGPUInputs} from './fiber.js';
 import {ShaderLib,stageSource} from './shaders.js';
 import {UniformsUtils} from './appearance.js';
@@ -8,6 +9,7 @@ function features(m,o,frame,depth){
   const a=o.geometry?.attributes??{};
   let str='#define NUM_DIR_LIGHTS '+frame.directional.length+'\n#define AF_LOCAL '+frame.local.length+'\n';
   function define(key,condition){if(condition)str+='#define '+key+' 1\n';}
+  if(o.transformBatch)str+='#define AF_TRANSFORM_SLOTS '+TRANSFORM_SLOTS+'\n';
   define('USE_INSTANCING',o.isInstancedMesh);define('AF_INSTANCE_COLOR',o.instanceColor);
   define('USE_COLOR',m.vertexColors&&a.color);define('AF_POINTS',o.isPoints);
   define('DOUBLE_SIDED',m.side===DoubleSide);define('FLIP_SIDED',m.side===BackSide);
@@ -50,7 +52,7 @@ export function createPrograms(renderer,tex){
   function prepare(m,o,frame,depth=false){
     let variants=byMaterial.get(m);
     // Hot cache by material version, scene lighting and vertex layout.
-    const variant=frame.key*32+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
+    const variant=frame.key*64+(o.transformBatch?32:0)+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
     if(!variants||variants.version!==m.version){
       variants={version:m.version,cache:new Map()};byMaterial.set(m,variants);
     }

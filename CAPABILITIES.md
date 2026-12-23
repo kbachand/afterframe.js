@@ -30,6 +30,8 @@ Use the renderer’s `invalidate` callback to request a repaint. Refit when the 
 
 ## Read the profile
 
+`AfterframeRenderer` reads storage limits during context setup and passes those values to its texture store. The store uses the raw texture, renderbuffer and sample limits even when a smaller viewport restricts the drawing buffer. It looks up anisotropic filtering support and its maximum once per context. Context restoration refreshes the limits. No per-frame hardware polling is required for these values.
+
 `inspectCapabilities(gl, host = globalThis)` returns a frozen snapshot. Read it once per context generation. A missing or lost WebGL 2 context and invalid drawing limits are errors. The optional host supplies browser hints and can be replaced in tests.
 
 | Fields | Meaning |

@@ -169,6 +169,35 @@ Afterframe compares local translation, quaternion and scale with the previous up
 
 The standard lighting path handles up to six directional and twelve local lights. The primary shadow-casting directional light supplies the shadow map. Indirect highlights use an analytic environment and refraction samples the opaque scene. Transparent surfaces can hide objects outside the camera view. Test representative materials and view angles on the target device.
 
+## Batch meshes with independent transforms
+
+Use `renderer.batchMeshes(meshes)` when several parts share a material, move independently and have different static shapes. For example, the scales of a meter can have different lengths and angles.
+
+```js
+import { DoubleSide, Mesh, MeshStandardMaterial, PlaneGeometry } from './src/engine/index.js';
+
+const enamel = new MeshStandardMaterial({ color: 0x87b0ae, side: DoubleSide });
+const marks = Array.from({ length: 12 }, (_, i) => {
+  const mark = new Mesh(new PlaneGeometry(0.04, i % 3 ? 0.14 : 0.25), enamel);
+  const angle = i * Math.PI / 6;
+  mark.rotation.z = -angle;
+  mark.position.set(Math.sin(angle), Math.cos(angle), 0);
+  scene.add(mark);
+  return mark;
+});
+const registration = renderer.batchMeshes(marks);
+// Continue animating each mark and calling renderer.render(scene, camera).
+// When retiring the group, call registration?.dispose() to release the copy.
+```
+
+Register 2–16 different meshes once, preferably before preparing shaders. Use one shared, opaque, double-sided standard or physical material with normal blending, no transmission and no wireframe. The renderer needs compatible indexed triangle attributes and full draw ranges. Keep per-object draw hooks, upload hooks, morph attributes and instancing out of the batch. Registration returns `null` for unsupported input. The meshes remain drawable individually.
+
+After visibility checks and sorting, adjacent compatible parts with the same shadow reception can share a draw. The renderer keeps their triangle order, UVs, colors and per-object normal transforms. Picking and shadow passes still use the originals. A single visible part, an incompatible material or an edited attribute falls back to ordinary drawing. Set `attribute.needsUpdate = true` after editing a buffer. Dispose and register again to pack edited sources. Disposing a source geometry, the shared material or the renderer releases the registration.
+
+Budget for a copy of the attributes and indices, a second index list for reordering, one byte per vertex for the slot, and three matrix arrays. The GPU also indexes a transform per vertex. Measure CPU, GPU and memory separately on your target devices. For many copies of one shape, consider `InstancedMesh`.
+
+The [browser comparison](test/transform-batch.test.mjs) uses three differently shaped meshes. The grouped pass takes one draw instead of three during parent motion. The test checks exact RGBA pixels and triangle counts through motion, culling, ordering changes, edits and disposal. Draw counts alone do not predict frame rate.
+
 ## Verify locally
 
 Run the CPU checks with `node --test test/scene-graph.test.mjs`. To include the browser check, set `AFTERFRAME_PLAYWRIGHT_ROOT` to a project directory containing a local Playwright installation and run the same command. Set `AFTERFRAME_BROWSER` to `chromium` (default), `edge`, `firefox` or `webkit`. Install the corresponding browser locally first.

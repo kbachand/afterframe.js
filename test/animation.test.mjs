@@ -154,3 +154,19 @@ test("rejects invalid sample inputs", () => {
     assert.throws(() => timeline.sample(0, out), TypeError);
   }
 });
+
+test("readers at the same time share values without sharing mutable outputs", () => {
+  const timeline = loadTimeline(program());
+  const expected = timeline.sample(250);
+  const other = timeline.sample(250);
+  other.opens = 42;
+  assert.deepEqual(timeline.sample(250), expected);
+  let nested, first;
+  const target = {set opens(value) { first = value; nested = timeline.sample(800); }};
+  timeline.sample(250, target);
+  assert.equal(first, expected.opens);
+  assert.equal(target.turns, expected.turns);
+  assert.deepEqual(nested, loadTimeline(program()).sample(800));
+  assert.deepEqual(timeline.sample(250), expected);
+  assert.throws(() => timeline.sample(NaN), TypeError);
+});
