@@ -37,6 +37,8 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 
 [![Phase Field, a moving array of opal lamps in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md)
 
+[Connect frame timings to a vector graph](docs/frame-feedback.md) to adjust effects when the CPU or GPU comes under sustained load. [Compare node update costs](benchmarks/node-fibers/README.md) for 1,024 animated instances.
+
 [Animate 49 lamps](docs/node-fibers.md) and try the independent daylight slider. Pause the wave, then move the sun to see the glass, brass and pools of light respond together. The [vector graph](docs/vector-graphs.md) computes the light direction, color and strength. The [rendering guide](docs/frame-preparation.md) shows how to prepare a large scene and reuse camera transforms.
 
 ## Rendering APIs

@@ -105,8 +105,12 @@ The [WebGL test](../test/attribute-pipeline-browser.test.mjs) compares this path
 
 ## Sampling and performance
 
-Compilation resolves names and validates the complete graph. Linking selects only the paths needed by the requested outputs. A sample reads the timeline once and evaluates each required operation once, even when several destinations share it. The graph reuses its instructions, cells, vector arrays and pose object across samples.
+Compilation resolves names and validates the complete graph. Linking selects only the paths needed by the requested outputs. A sample reads the timeline once and evaluates each required operation at most once, even when several destinations share it. The graph reuses its instructions, cells, vector arrays and pose object across samples.
+
+If the selected inputs have the same values as the last successful sample, the connection reuses its derived values. It still reads live inputs at a repeated timestamp, validates the connected storage and compares each destination. For example, after another system moves a bound instance, sampling the held pose restores its position and queues the changed components.
+
+For a shared output, pass an array of destinations to one slot. The connector groups rows by buffer and property, checks each owner's storage once per sample and records upload ranges directly. This works because each row has one writer in a connection. Standalone editors still support repeated writes and reversions before a flush. See the [1,024-instance CPU benchmark](../benchmarks/node-fibers/README.md) for the measured cost of held poses, repairs and full motion.
 
 Scalars and numeric constants use JavaScript number precision. Source vectors and each computed vector are stored as float32. Reversed bounds, invalid edges or a nonfinite computed value abort the sample before scene writes. Keep the connected objects and their storage stable. Call `dispose()` before replacing them.
 
-Run `node --test test/vector-graph.test.mjs` to check interpolation, direction and reflection math, independent connections, rejected graphs and unchanged instance versions on repeated poses.
+Run `node --test test/vector-graph.test.mjs test/node-fiber-updates.test.mjs` to check interpolation, direction and reflection math, independent connections, rejected graphs, live input changes, upload ranges and instance bounds.

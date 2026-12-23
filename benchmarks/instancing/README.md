@@ -2,6 +2,27 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
+## Frame feedback and shared vector updates
+
+Two new recordings use a fixed resolution. The optional [frame feedback controller](../../docs/frame-feedback.md) is inactive during this comparison. Every engine shades the same pixels, updates all 576 transforms and submits 6,912 triangles in a single draw. Both reference frames matched exactly in all 36 runs. Each run uploaded the full 36,864 bytes on both validation frames.
+
+| Engine | CPU submit | Pose + submit | GPU session A | GPU session B | GPU combined | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Afterframe.js | 0.130 ms | 0.1875 ms | 0.11264 ms | 0.10957 ms | 0.11110 ms | 16.738 ms |
+| Three.js 0.188.0 | 0.145 ms | 0.2025 ms | 0.11624 ms | 0.11366 ms | 0.11469 ms | 16.735 ms |
+| Babylon.js 9.40.0 | 0.265 ms | 0.3200 ms | 0.11779 ms | 0.11573 ms | 0.11677 ms | 16.735 ms |
+
+Afterframe used 10.3% less median CPU submission time than Three.js and 50.9% less than Babylon.js. It had the lowest CPU median in each of 12 rounds. Its median GPU time was 3.1% lower than Three.js and 4.9% lower than Babylon.js. In paired rounds it was lower 11 times against each engine, higher once against Three.js and tied once with Babylon.js. All three sustained about 60 FPS. The absolute GPU differences were under 0.006 ms. Individual runs varied widely, especially at the start of each session. These measurements support a small advantage on this desktop and workload. They do not establish a general speed ranking.
+
+[Session A](reference/edge-159-feedback-a.json) and [session B](reference/edge-159-feedback-b.json) used the same workload and engine digests, Edge 159 on Windows, ANGLE D3D11 and a GTX 1080 Ti. Each session used six rounds with rotating order at 960 × 540. Each run warmed up for 45 frames and collected 180 CPU samples followed by 60 separate GPU queries. Combined columns use the median of 12 run medians or 12 run p95 values. The [node update comparison](../node-fibers/README.md) measures a separate CPU workload against an earlier Afterframe revision.
+
+Use the setup below with `--measure --runs 6 --warmup 45 --frames 180 --gpu 60` twice. To validate the saved samples, run
+
+```sh
+node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-feedback-a.json
+node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-feedback-b.json
+```
+
 ## Shared camera transform
 
 The [frame preparation guide](../../docs/frame-preparation.md) describes how Afterframe can compute a grouped projection and view matrix once per pass. The benchmark still uses the original shaders, lighting, instance count and motion. All engines draw 576 visible cubes in one call, submit 6,912 triangles and upload 36,864 bytes per frame. Both reference poses matched exactly in all 36 runs across two sessions.
