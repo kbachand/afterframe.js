@@ -1,0 +1,311 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BoxGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshBasicMaterial,
+  OrthographicCamera, PerspectiveCamera, Raycaster, Vector3, partitionInstances
+} from '../src/engine/index.js';
+import {clipPlanes, culled} from '../src/engine/lighting.js';
+
+function field(xs, rgb = true) {
+  const mesh = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), xs.length);
+  for (let i = 0; i < xs.length; i++) {
+    mesh.setMatrixAt(i, new Matrix4().makeTranslation(xs[i], 0, 0));
+    if (rgb) mesh.setColorAt(i, new Color().setRGB(i / xs.length, .7, .1));
+  }
+  mesh.receiveShadow = true;
+  mesh.renderOrder = 7;
+  return mesh;
+}
+function eye(radius = 5) {
+  const c = new OrthographicCamera(-radius, radius, radius, -radius, .1, 100);
+  c.position.z = 8;
+  return c;
+}
+function ids(view) {
+  return Array.from({length:view.mesh.count}, (_, i) => view.sourceId(i));
+}
+
+test('visible cells keep the partition order and exact matrix, RGB and picking IDs', () => {
+  const source = field([0, 3, .25, 31, -2, 17, -1.25]);
+  const cells = partitionInstances(source, {cellSize:2}), camera = eye();
+  const view = cells.createView(), {mesh} = view;
+  assert.equal(mesh.geometry, source.geometry);
+  assert.equal(mesh.material, source.material);
+  assert.equal(mesh.receiveShadow, true);
+  assert.equal(mesh.renderOrder, 7);
+  assert.equal(mesh.frustumCulled, false);
+  assert.equal(mesh.count, 0);
+  assert.equal(view.update(camera), 5);
+  assert.deepEqual(ids(view), [0, 2, 1, 4, 6]);
+  for (const key of ['instanceMatrix', 'instanceColor']) {
+    const a = mesh[key], width = a.itemSize;
+    assert.equal(a.usage, DynamicDrawUsage);
+    for (const [i, id] of ids(view).entries()) {
+      assert.deepEqual(a.array.slice(i * width, (i + 1) * width),
+        source[key].array.slice(id * width, (id + 1) * width));
+    }
+    a.clearUpdateRanges();
+  }
+  for (const i of [-1, .2, 5, NaN, '0']) assert.equal(view.sourceId(i), undefined);
+  const hit = new Raycaster(new Vector3(3, 0, 8), new Vector3(0, 0, -1)).intersectObject(mesh)[0];
+  assert.equal(view.sourceId(hit.instanceId), 1);
+  const matrices = mesh.instanceMatrix.array, colors = mesh.instanceColor.array;
+  camera.position.x = .12;
+  view.update(camera);
+  assert.equal(mesh.instanceMatrix.array, matrices);
+  assert.equal(mesh.instanceColor.array, colors);
+  for (const a of [mesh.instanceMatrix, mesh.instanceColor]) {
+    assert.equal(a.version, 1);
+    assert.deepEqual(a.updateRanges, []);
+  }
+  cells.dispose();
+});
+
+test('density changes restore hidden rows, publish only changed spans and coalesce pending edits', () => {
+  const cells = partitionInstances(field([0, 3, .25, 3.25, 6, 6.25]), {cellSize:2});
+  const view = cells.createView(), camera = eye(20), {instanceMatrix:m, instanceColor:c} = view.mesh;
+  const check = (count, expected) => {
+    cells.count = count;
+    assert.equal(view.update(camera), expected.length);
+    assert.deepEqual(ids(view), expected);
+    for (const [i,id] of expected.entries()) assert.equal(c.array[i * 3], Math.fround(id / 6));
+  };
+  check(6, [0, 2, 1, 3, 4, 5]);
+  m.clearUpdateRanges(); c.clearUpdateRanges();
+  check(0, []);
+  check(6, [0, 2, 1, 3, 4, 5]);
+  check(4, [0, 2, 1, 3]);
+  assert.deepEqual([m.version, c.version], [1, 1]);
+  check(2, [0, 1]);
+  assert.deepEqual(m.updateRanges, [{start:16, count:16}]);
+  assert.deepEqual(c.updateRanges, [{start:3, count:3}]);
+  cells.children[0].visible = false;
+  check(6, [1, 3, 4, 5]);
+  assert.deepEqual(m.updateRanges, [{start:0, count:64}]);
+  assert.deepEqual(c.updateRanges, [{start:0, count:12}]);
+  cells.children[0].visible = true;
+  check(6, [0, 2, 1, 3, 4, 5]);
+  cells.dispose();
+});
+
+test('separated replacements leave intervening slots untouched', () => {
+  const cells = partitionInstances(field([0, 1, 2, 3, 4]), {cellSize:1});
+  const view = cells.createView(), camera = eye(10), {instanceMatrix:m, instanceColor:c} = view.mesh;
+  cells.children[1].visible = cells.children[3].visible = false;
+  view.update(camera);
+  assert.deepEqual(ids(view), [0, 2, 4]);
+  m.clearUpdateRanges(); c.clearUpdateRanges();
+  for (const i of [0, 1, 3, 4]) cells.children[i].visible = !cells.children[i].visible;
+  view.update(camera);
+  assert.deepEqual(ids(view), [1, 2, 3]);
+  assert.deepEqual(m.updateRanges, [{start:0, count:16}, {start:32, count:16}]);
+  assert.deepEqual(c.updateRanges, [{start:0, count:3}, {start:6, count:3}]);
+  cells.dispose();
+});
+
+test('nested camera and mesh transforms match normal culling under shear and bounded displacement', () => {
+  const source = field([-10, -3, -.6, 0, 1.1, 3, 7, 22], false);
+  source.matrixAutoUpdate = false;
+  source.matrix.makeTranslation(1, 0, -3);
+  source.matrix.elements[4] = 1.6;
+  source.material.onBeforeCompile = () => {};
+  const cells = partitionInstances(source, {cellSize:1, displacement:.45});
+  const view = cells.createView(), parent = new Group(), rig = new Group();
+  const camera = new PerspectiveCamera(35, 1.5, .1, 100);
+  camera.position.z = 6;
+  rig.add(camera);
+  parent.add(view.mesh);
+  assert.equal(view.mesh.instanceColor, null);
+  assert.equal(view.mesh.matrixAutoUpdate, false);
+  assert.deepEqual(view.mesh.matrix.elements, cells.matrix.elements);
+  parent.scale.set(1.7, .6, 1.4);
+  for (let i = -6; i <= 6; i++) {
+    parent.rotation.y = i * .07;
+    parent.position.x = i * .34;
+    rig.position.x = i * 2;
+    view.update(camera);
+    // The ordinary group is a separate reference, under an equivalent parent.
+    cells.matrix.multiplyMatrices(parent.matrixWorld, source.matrix);
+    cells.updateMatrixWorld();
+    const planes = clipPlanes(camera);
+    const expected = cells.children.filter(c => !culled(c, planes))
+      .flatMap(c => Array.from({length:c.count}, (_, j) => cells.sourceId(c, j)));
+    assert.deepEqual(ids(view), expected);
+    assert.deepEqual(view.mesh.matrixWorld.elements, cells.matrixWorld.elements);
+  }
+  cells.dispose();
+});
+
+test('independent views respect camera layers, zero capacity, cleanup and borrowed resources', () => {
+  const empty = partitionInstances(field([]), {cellSize:1}), camera = eye();
+  assert.equal(empty.createView().update(camera), 0);
+  empty.dispose();
+  const source = field([0, 9, 20]);
+  for (const resource of [source, source.material, source.geometry])
+    resource.addEventListener('dispose', () => assert.fail('released a borrowed resource'));
+  const cells = partitionInstances(source, {cellSize:1}), parent = new Group();
+  const a = cells.createView(), b = cells.createView(), c = cells.createView();
+  parent.add(a.mesh, b.mesh, c.mesh);
+  assert.equal(cells.parent, null);
+  a.update(camera);
+  camera.position.x = 9;
+  b.update(camera);
+  assert.deepEqual(ids(a), [0]);
+  assert.deepEqual(ids(b), [1]);
+  camera.layers.set(1);
+  assert.equal(b.update(camera), 0);
+  let releases = 0;
+  for (const view of [a,b,c]) view.mesh.addEventListener('dispose', () => releases++);
+  a.dispose(); a.dispose();
+  c.mesh.dispose();
+  assert.equal(releases, 2);
+  assert.deepEqual(parent.children, [b.mesh]);
+  cells.dispose(); cells.dispose();
+  assert.equal(releases, 3);
+  assert.equal(parent.children.length, 0);
+  for (const view of [a,b,c]) {
+    assert.equal(view.sourceId(0), undefined);
+    assert.throws(() => view.update(camera), /disposed/);
+  }
+  assert.throws(() => cells.createView(), /disposed/);
+});
+
+test('reject invalid cameras, custom draw hooks, shadow casters and incompatible mutations', () => {
+  const source = field([0, 3]);
+  source.castShadow = true;
+  const shadow = partitionInstances(source, {cellSize:1});
+  assert.throws(() => shadow.createView(), TypeError);
+  shadow.dispose();
+  source.castShadow = false;
+  const cells = partitionInstances(source, {cellSize:1}), view = cells.createView();
+  assert.throws(() => view.update({}), TypeError);
+  assert.throws(() => view.update(null), TypeError);
+  const camera = eye();
+  assert.equal(view.update(camera), 2);
+  cells.children[1].count = Infinity;
+  assert.throws(() => view.update(camera), TypeError);
+  assert.deepEqual(ids(view), [0, 1]);
+  cells.children[1].count = 1;
+  const before = cells.children[0].onBeforeRender;
+  cells.children[0].onBeforeRender = () => {};
+  assert.throws(() => cells.createView(), TypeError);
+  assert.throws(() => view.update(camera), TypeError);
+  cells.children[0].onBeforeRender = before;
+  view.mesh.onAfterRender = () => {};
+  assert.throws(() => view.update(eye()), TypeError);
+  source.material.onBeforeCompile = () => {};
+  assert.throws(() => cells.createView(), TypeError);
+  cells.dispose();
+});
+
+test('refinement filters boundary rows, preserves order and color, and reuses unchanged contents', () => {
+  const source = field([0, 3, .25, .75, -4, -1.25, 7]);
+  const cells = partitionInstances(source, {cellSize:10});
+  assert.throws(() => cells.createView({refine:'yes'}), TypeError);
+  const full = cells.createView(), view = cells.createView({refine:true}), camera = eye(1);
+  const other = cells.createView({refine:true});
+  full.update(camera);
+  assert.deepEqual(ids(full), [0, 1, 2, 3, 6, 4, 5]);
+  const {instanceMatrix:m, instanceColor:c} = view.mesh;
+  function check(expected) {
+    assert.equal(view.update(camera), expected.length);
+    assert.deepEqual(ids(view), expected);
+    for (const [i, id] of expected.entries()) {
+      assert.deepEqual(m.array.slice(16*i, 16*i+16), source.instanceMatrix.array.slice(16*id, 16*id+16));
+      assert.deepEqual(c.array.slice(3*i, 3*i+3), source.instanceColor.array.slice(3*id, 3*id+3));
+    }
+    assert.equal(view.sourceId(expected.length), undefined);
+  }
+  check([0, 2, 3, 5]);
+  m.clearUpdateRanges(); c.clearUpdateRanges();
+  check([0, 2, 3, 5]);
+  camera.position.x = .05;
+  check([0, 2, 3, 5]);
+  assert.deepEqual([m.version,c.version], [1,1]);
+  assert.deepEqual([m.updateRanges,c.updateRanges], [[],[]]);
+  camera.position.x = 3;
+  check([1]);
+  other.update(camera);
+  camera.position.x = 0;
+  check([0, 2, 3, 5]);
+  assert.deepEqual(ids(other), [1]);
+  cells.count = 3;
+  check([0, 2]);
+  cells.count = 0;
+  check([]);
+  cells.count = 7;
+  check([0, 2, 3, 5]);
+  camera.zoom = .05;
+  camera.updateProjectionMatrix();
+  check([0, 1, 2, 3, 6, 4, 5]);
+  camera.zoom = 1;
+  camera.updateProjectionMatrix();
+  check([0, 2, 3, 5]);
+  cells.children[0].visible = false;
+  check([5]);
+  cells.children[0].visible = true;
+  check([0, 2, 3, 5]);
+  other.dispose();
+  cells.dispose();
+  assert.equal(view.mesh.count, 0);
+  assert.throws(() => view.update(camera), /disposed/);
+  const empty = partitionInstances(field([]), {cellSize:1});
+  assert.equal(empty.createView({refine:true}).update(camera), 0);
+  empty.dispose();
+});
+
+test('refined boxes retain bounded motion, including exactly touching and near-plane cases', () => {
+  const source = field([0, 1.5, 1.5000005, 1.8, 2, 8], false), camera = eye(1);
+  source.material.onBeforeCompile = () => {};
+  for (const [displacement, expected] of [[0, [0, 1, 2]], [.4, [0, 1, 2, 3]]]) {
+    const cells = partitionInstances(source, {cellSize:10, displacement});
+    const view = cells.createView({refine:true});
+    view.update(camera);
+    assert.deepEqual(ids(view), expected);
+    view.mesh.position.z = camera.position.z + 2;
+    assert.equal(view.update(camera), 0);
+    view.mesh.position.z = camera.position.z + .35;
+    view.update(camera);
+    assert.deepEqual(ids(view), expected);
+    cells.dispose();
+  }
+});
+
+test('refined visibility matches singleton cells through shear, rotation, scaling and density changes', () => {
+  const source = field(Array.from({length:72}, (_, i) => i - 36), false);
+  source.geometry.translate(.6, -.25, .31);
+  for (let i = 0; i < source.count; i++) {
+    const local = new Matrix4().makeRotationY(i * .07);
+    local.elements[4] = .34 * Math.sin(i);
+    local.setPosition((i * 13 % 29) - 12, (i * 5 % 17) - 8, (i * 17 % 31) - 19);
+    source.setMatrixAt(i, local);
+  }
+  const options = {cellSize:8, displacement:.17};
+  const cells = partitionInstances(source, options);
+  const singles = partitionInstances(source, {...options, maxInstancesPerCell:1});
+  const view = cells.createView({refine:true}), parent = new Group(), rig = new Group();
+  const camera = new PerspectiveCamera(56, 1.41, .17, 80);
+  camera.position.z = 17;
+  rig.add(camera);
+  parent.add(view.mesh, singles);
+  parent.scale.set(1.8, .9, 1.2);
+  singles.matrixAutoUpdate = view.mesh.matrixAutoUpdate = false;
+  singles.matrix.elements[4] = view.mesh.matrix.elements[4] = .9;
+  const reference = new Map(singles.children.map(c => [singles.sourceId(c, 0), c]));
+  for (let i = 0; i < 72; i++) {
+    cells.count = singles.count = (i * 41) % 73;
+    rig.position.x = 7 * Math.sin(i * .16);
+    parent.rotation.set(.12, .11*i, -.23);
+    view.update(camera);
+    singles.updateWorldMatrix(true, true);
+    const planes = clipPlanes(camera);
+    const expected = cells.children.flatMap(cell => Array.from({length:cell.count}, (_, j) => cells.sourceId(cell, j)))
+      .filter(id => !culled(reference.get(id), planes));
+    assert.deepEqual(ids(view), expected);
+    const version = view.mesh.instanceMatrix.version;
+    view.update(camera);
+    assert.equal(view.mesh.instanceMatrix.version, version);
+  }
+  cells.dispose();
+  singles.dispose();
+});

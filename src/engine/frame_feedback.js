@@ -186,7 +186,22 @@ export function createFrameFeedback(gl, {
     trackNames:names, fibers:extended ? qualityFibers : fibers,
     sample(_time, out = {}) {
       if (disposed) throw new Error('Frame feedback is disposed');
-      for (const key of names) out[key] = values[key];
+      // Keep monomorphic property stores when one snapshot feeds many
+      // consumers. Preserve the public track order and the legacy layout.
+      out.frameMs = values.frameMs;
+      out.cpuMs = values.cpuMs;
+      out.gpuMs = values.gpuMs;
+      out.gpuValid = values.gpuValid;
+      out.cpuLoad = values.cpuLoad;
+      out.gpuLoad = values.gpuLoad;
+      out.pressure = values.pressure;
+      out.fillPressure = values.fillPressure;
+      out.level = values.level;
+      out.scale = values.scale;
+      if (extended) {
+        out.tier = values.tier;
+        out.headroom = values.headroom;
+      }
       return out;
     }
   });

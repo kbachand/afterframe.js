@@ -14,7 +14,7 @@ function solidSurface(m,depth){
     !m.transmission&&m.blending===NormalBlending&&m.depthTest&&m.depthWrite&&m.colorWrite&&!m.wireframe;
 }
 const alphaCheck='if(diffuseColor.a<alphaTest)discard;';
-function features(m,o,frame,depth){
+function features(m,o,frame,depth,omitShadow){
   const a=o.geometry?.attributes??{};
   let str='#define NUM_DIR_LIGHTS '+frame.directional.length+'\n#define AF_LOCAL '+frame.local.length+'\n';
   function define(key,condition){if(condition)str+='#define '+key+' 1\n';}
@@ -24,7 +24,7 @@ function features(m,o,frame,depth){
   define('DOUBLE_SIDED',m.side===DoubleSide);define('FLIP_SIDED',m.side===BackSide);
   define('AF_FLAT',m.flatShading);define('AF_NORMAL',m.isMeshNormalMaterial);
   define('AF_UNLIT',m.isMeshBasicMaterial||m.isPointsMaterial||m.isLineBasicMaterial);
-  define('USE_SHADOWMAP',!depth&&frame.shadow);define('USE_FOG',m.fog&&frame.fog);
+  define('USE_SHADOWMAP',!depth&&!omitShadow&&frame.shadow);define('USE_FOG',m.fog&&frame.fog);
   define('FOG_EXP2',frame.fog?.isFogExp2);
   define('USE_SHEEN',m.sheen>0);define('USE_CLEARCOAT',m.clearcoat>0);
   define('USE_TRANSMISSION',!depth&&m.transmission>0);
@@ -74,14 +74,19 @@ export function createPrograms(renderer,tex){
       }};
     entries.push(record);return record;
   }
-  function prepare(m,o,frame,depth=false){
+  function prepare(m,o,frame,depth=false,receiveShadow){
     let variants=byMaterial.get(m);
     // Hot cache by material version, scene lighting and vertex layout.
     const solid=solidSurface(m,depth);
     // These zero crossings select distinct variants even when an application
     // animates a scalar without incrementing the material version.
     const physical=!depth && m.isMeshStandardMaterial;
-    const variant=frame.key*512+(physical&&m.sheen===0?256:0)+(physical&&m.clearcoat===0?128:0)+(solid?64:0)+(o.transformBatch?32:0)+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
+    const omitShadow=physical && m.specializeShadows===true && !!frame.shadow && !(receiveShadow??o.receiveShadow);
+    const omitLobes=physical && m.omitZeroLobes===true;
+    const variant=frame.key*2048+(omitLobes?1024:0)+(omitShadow?512:0)+
+      (physical&&m.sheen===0?256:0)+(physical&&m.clearcoat===0?128:0)+(solid?64:0)+
+      (o.transformBatch?32:0)+(depth?16:0)+(o.isPoints?8:0)+(o.geometry?.attributes.color?4:0)+
+      (o.instanceColor?2:0)+(o.isInstancedMesh?1:0);
     if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera){
       variants={version:m.version,precompose:m.precomposeCamera,cache:new Map()};byMaterial.set(m,variants);
     }
@@ -103,9 +108,14 @@ export function createPrograms(renderer,tex){
         opaque=!depth;
       }
     }
-    let defines=features(m,o,frame,depth);
+    let defines=features(m,o,frame,depth,omitShadow);
     if(stock){
+      if(frame.local.length+frame.directional.length>1)defines+='#define AF_STOCK_LIGHTING 1\n';
       if(frame.local.length)defines+='#define AF_BOUNDED_LIGHTS 1\n';
+    }
+    // Custom shaders can opt in to exact zero-weight elimination without
+    // assuming their direct response or transform indexing is stock.
+    if(stock||omitLobes){
       if(m.sheen===0)defines+='#define AF_SKIP_SHEEN 1\n';
       if(m.clearcoat===0)defines+='#define AF_SKIP_COAT 1\n';
     }

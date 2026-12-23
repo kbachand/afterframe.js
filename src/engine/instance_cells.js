@@ -2,7 +2,8 @@ import {Group, InstancedMesh, Mesh} from './graph.js';
 import {Box3, Matrix4, Sphere, Vector3} from './math.js';
 import {InstancedBufferAttribute} from './geometry_buffers.js';
 import {MeshBasicMaterial} from './appearance.js';
-import {NoBlending, NormalBlending} from './constants.js';
+import {DynamicDrawUsage, NoBlending, NormalBlending} from './constants.js';
+import {clipPlanes, culled} from './lighting.js';
 
 function checkAttribute(attribute, size, count) {
   if (!attribute?.isInstancedBufferAttribute || attribute.itemSize !== size ||
@@ -56,13 +57,252 @@ class Cell extends InstancedMesh {
   }
 }
 
+// Cache source-local boxes once, shared by all refined views. Use the
+// original scanned geometry bounds, even if a geometry cache is stale.
+function instanceBounds(field, ids, capacity) {
+  const {origin:o, half:h, displacement:d} = field;
+  const boxes = new Float64Array(6 * capacity);
+  for (const [cell, source] of ids) {
+    const a = cell.instanceMatrix.array;
+    for (let i = 0; i < source.length; i++) {
+      const k = i * 16, dst = source[i] * 6;
+      for (let j = 0; j < 3; j++) {
+        const x = a[k+j], y = a[k+j+4], z = a[k+j+8];
+        boxes[dst+j] = x*o.x + y*o.y + z*o.z + a[k+j+12];
+        boxes[dst+j+3] = Math.abs(x)*h.x + Math.abs(y)*h.y + Math.abs(z)*h.z + d;
+      }
+    }
+  }
+  return boxes;
+}
+
+// Pull all six world planes into field space once. The plane tolerance
+// stays in world units, including under nonuniform scale and shear.
+function updatePlanes(out, planes, e) {
+  let same = true;
+  for (let i = 0; i < 6; i++) {
+    const p = planes[i], k = i * 8;
+    for (let j = 0; j < 4; j++) {
+      const offset = j * 4;
+      const value = p[0]*e[offset] + p[1]*e[offset+1] + p[2]*e[offset+2] + p[3]*e[offset+3];
+      if (out[k+j] !== value) same = false;
+      out[k+j] = value;
+      if (j < 3) out[k+j+4] = Math.abs(value);
+    }
+    const epsilon = 1e-6 * p[4];
+    if (out[k+7] !== epsilon) same = false;
+    out[k+7] = epsilon;
+  }
+  return same;
+}
+
+// A negative result rejects a complete box. Otherwise only the planes
+// crossing the parent box can possibly reject an individual instance.
+function crossingPlanes(p, x, y, z, hx, hy, hz, mask) {
+  let crossing = 0;
+  for (let k = 0, bit = 1; k < 48; k += 8, bit <<= 1) {
+    if (!(mask & bit)) continue;
+    const distance = p[k]*x + p[k+1]*y + p[k+2]*z + p[k+3];
+    const radius = p[k+4]*hx + p[k+5]*hy + p[k+6]*hz;
+    if (distance < -radius - p[k+7]) return -1;
+    if (distance < radius) crossing |= bit;
+  }
+  return crossing;
+}
+
+// Keep the partition independent of any particular camera. Each view owns
+// its packed buffers and can be retained across multiple passes or frames.
+class CompactView {
+  #views;
+  #field;
+  #runs;
+  #ids;
+  #matrix;
+  #color;
+  #probe;
+  #planes;
+  #ranges = [];
+  #used = 0;
+
+  constructor(owner, field, ids, capacity, views, refine) {
+    this.#field = field;
+    if (refine) {
+      field.boxes ??= instanceBounds(field, ids, capacity);
+      this.#planes = new Float64Array(48);
+    }
+    this.#views = views;
+    const mesh = this.mesh = new InstancedMesh(field.geometry, field.material, capacity);
+    // Copy the group transform only, never its children or parent.
+    mesh.rotation.order = owner.rotation.order;
+    Group.prototype.copy.call(mesh, owner, false);
+    mesh.renderOrder = field.renderOrder;
+    mesh.receiveShadow = field.receiveShadow;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    this.#matrix = mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    if (field.rgb) {
+      mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(DynamicDrawUsage);
+    }
+    this.#color = mesh.instanceColor;
+    this.#ids = new Uint32Array(capacity).fill(0xffffffff);
+    this.#runs = Array.from(ids, ([cell, source]) => ({cell, source, offset:0, count:0}));
+    // Reuse the renderer's exact oriented-box test, including its tolerance.
+    // The cells' own world matrices belong to the detached partition.
+    this.#probe = {isInstancedMesh:true, isInstanceCell:true, frustumCulled:true, matrixWorld:mesh.matrixWorld};
+    mesh.addEventListener('dispose', this.#release);
+    views.add(this);
+  }
+
+  sourceId(index) {
+    if (this.#views && Number.isInteger(index) && index >= 0 && index < this.mesh.count) return this.#ids[index];
+  }
+
+  update(camera) {
+    if (!this.#views) throw new Error('Compact view has been disposed');
+    if (!camera?.isCamera || typeof camera.updateWorldMatrix !== 'function') throw new TypeError('Expected a camera');
+    const {mesh} = this, field = this.#field, matrix = this.#matrix, color = this.#color;
+    if (mesh.instanceMatrix !== matrix || mesh.instanceColor !== color || mesh.geometry !== field.geometry ||
+        mesh.material !== field.material || mesh.material.onBeforeCompile !== field.hook ||
+        mesh.castShadow || mesh.frustumCulled) throw new TypeError('Incompatible compact view layout or material');
+    checkSource(mesh, field.bounded);
+    camera.updateWorldMatrix(true, false);
+    mesh.updateWorldMatrix(true, false);
+    const planes = clipPlanes(camera), probe = this.#probe;
+    probe.matrixWorld = mesh.matrixWorld;
+    // Validate before publishing any writes. In particular an invalid count
+    // must never cause a read beyond a cell's immutable source-ID array.
+    for (let i = 0; i < this.#runs.length; i++) {
+      const {cell, source} = this.#runs[i];
+      if (!Number.isSafeInteger(cell.count) || cell.count < 0 || cell.count > source.length ||
+          cell.geometry !== field.geometry || cell.material !== field.material || cell.castShadow ||
+          cell.onBeforeRender !== Mesh.prototype.onBeforeRender || cell.onAfterRender !== Mesh.prototype.onAfterRender)
+        throw new TypeError('Compact views require intact instance cells');
+    }
+    const local = this.#planes;
+    const unchanged = local && updatePlanes(local, planes, mesh.matrixWorld.elements);
+    const active = mesh.visible && mesh.material.visible && mesh.layers.test(camera.layers);
+    let offset = 0;
+    this.#used = 0;
+    for (let i = 0; i < this.#runs.length; i++) {
+      const run = this.#runs[i], {cell, source} = run;
+      const n = cell.count;
+      if (!active || !n || !cell.visible || !cell.layers.test(camera.layers)) {
+        run.count = run.tested = 0;
+        continue;
+      }
+      let mask = 0;
+      if (local) {
+        if (unchanged && run.tested === n && run.offset === offset) {
+          offset += run.kept;
+          continue;
+        }
+        const c = cell.boundingSphere.center, h = cell.halfSize;
+        mask = crossingPlanes(local, c.x, c.y, c.z, h.x, h.y, h.z, 63);
+        run.tested = n;
+      } else {
+        probe.boundingSphere = cell.boundingSphere;
+        probe.halfSize = cell.halfSize;
+        if (culled(probe, planes)) mask = -1;
+      }
+      const start = offset;
+      const first = !mask && run.offset === start ? Math.min(run.count, n) : 0;
+      run.offset = start;
+      if (mask < 0) {
+        run.count = run.kept = 0;
+        continue;
+      }
+      offset += first;
+      // An unchanged cell or shorter prefix needs no buffer inspection.
+      // A newly exposed row can still be resident after a density change.
+      for (let j = first; j < n; j++) {
+        if (mask) {
+          const b = field.boxes, k = source[j] * 6;
+          if (crossingPlanes(local, b[k], b[k+1], b[k+2], b[k+3], b[k+4], b[k+5], mask) < 0) continue;
+        }
+        const dst = offset++;
+        if (this.#ids[dst] === source[j]) continue;
+        this.#ids[dst] = source[j];
+        const m = cell.instanceMatrix.array;
+        for (let k = 0; k < 16; k++) matrix.array[dst * 16 + k] = m[j * 16 + k];
+        if (color) {
+          const c = cell.instanceColor.array;
+          for (let k = 0; k < 3; k++) color.array[dst * 3 + k] = c[j * 3 + k];
+        }
+        this.#dirty(dst);
+      }
+      run.kept = offset - start;
+      run.count = run.kept === n ? n : 0;
+    }
+    if (this.#used) {
+      this.#publish(matrix, 'matrix');
+      if (color) this.#publish(color, 'color');
+    }
+    if (this.#used || offset !== mesh.count) mesh.boundingBox = mesh.boundingSphere = null;
+    mesh.count = offset;
+    return offset;
+  }
+
+  #dirty(index) {
+    const last = this.#ranges[this.#used - 1];
+    if (last && last.end === index) { last.end++; return; }
+    const range = this.#ranges[this.#used++] ??= {matrix:{}, color:{}};
+    range.start = index;
+    range.end = index + 1;
+  }
+
+  #publish(attribute, key) {
+    // The store uploads the full array when it missed a version. Keep a
+    // bounded covering range for consumers that inspect pending edits.
+    const pending = attribute.updateRanges, width = attribute.itemSize;
+    const n = this.#used;
+    if (pending.length) {
+      const start = pending[0].start, last = pending[pending.length - 1];
+      const end = last.start + last.count;
+      const range = this.#ranges[0][key];
+      range.start = Math.min(start, this.#ranges[0].start * width);
+      range.count = Math.max(end, this.#ranges[n - 1].end * width) - range.start;
+      pending[0] = range;
+      pending.length = 1;
+    } else {
+      for (let i = 0; i < n; i++) {
+        const span = this.#ranges[i], range = span[key];
+        range.start = span.start * width;
+        range.count = (span.end - span.start) * width;
+        pending.push(range);
+      }
+    }
+    attribute.needsUpdate = true;
+  }
+
+  #release = () => {
+    this.mesh.removeEventListener('dispose', this.#release);
+    this.#views.delete(this);
+    this.#views = this.#field = this.#ids = this.#runs = this.#probe = this.#planes = null;
+    this.#ranges.length = 0;
+    this.mesh.count = 0;
+    this.mesh.removeFromParent();
+  };
+
+  dispose() {
+    if (this.#views) this.mesh.dispose();
+  }
+}
+
 class InstanceCells extends Group {
   #ids = new Map();
   #capacity;
   #count;
+  #views = new Set();
+  #field;
 
-  constructor(source) {
+  constructor(source, displacement, origin, half) {
     super();
+    this.#field = {
+      geometry:source.geometry, material:source.material, hook:source.material.onBeforeCompile,
+      bounded:displacement !== undefined, displacement:displacement ?? 0, origin, half,
+      castShadow:source.castShadow, receiveShadow:source.receiveShadow,
+      renderOrder:source.renderOrder, rgb:!!source.instanceColor
+    };
     // Keep the original local transform on a single parent. Moving this group
     // later leaves the local matrices and all the uploaded buffers untouched.
     this.#count = this.#capacity = source.count;
@@ -134,11 +374,28 @@ class InstanceCells extends Group {
     if (Number.isInteger(index) && index >= 0 && index < (cell?.count ?? 0)) return this.#ids.get(cell)?.[index];
   }
 
+  createView({refine = false} = {}) {
+    if (typeof refine !== 'boolean') throw new TypeError('Expected a boolean refine option');
+    const field = this.#field;
+    if (!field) throw new Error('Instance cells have been disposed');
+    if (field.castShadow || field.material.onBeforeCompile !== field.hook)
+      throw new TypeError('Compact views require a non-casting snapshot with its original material hook');
+    for (const [cell, ids] of this.#ids) {
+      checkSource(cell, field.bounded);
+      if (cell.parent !== this || cell.geometry !== field.geometry || cell.material !== field.material ||
+          cell.count > ids.length || !!cell.instanceColor !== field.rgb || cell.castShadow)
+        throw new TypeError('Compact views require intact instance cells');
+    }
+    return new CompactView(this, field, this.#ids, this.#capacity, this.#views, refine);
+  }
+
   clone() {
     throw new TypeError('Call partitionInstances again to create an independent snapshot');
   }
 
   dispose() {
+    this.#field = null;
+    for (const view of this.#views) view.dispose();
     this.removeFromParent();
     for (const cell of this.#ids.keys()) {
       cell.removeFromParent();
@@ -208,7 +465,7 @@ export function* partitionInstanceSteps(source, {cellSize, maxInstancesPerCell =
     bucket.bounds.union(box);
     bucket.ids.push(i);
   }
-  const group = new InstanceCells(source);
+  const group = new InstanceCells(source, displacement, origin, half);
   yield* group.populate(source, buckets, displacement);
   return group;
 }

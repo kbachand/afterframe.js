@@ -28,15 +28,28 @@ export function createCarbonFiber(gl, {
 } = {}) {
   const monitor = createFrameFeedback(gl, {...options, maxScale});
   const values = new Float32Array([1, 0, 0, 0]);
-  const graph = compileVectorGraph(monitor.signals, withControl(nodes,
-    {op:'vec', args:['scale','pressure','headroom','tier']}));
-  const link = createNodeFiber(graph, withControl(bindings, {cell:{value:values}}));
+  const definitions = withControl(nodes, {op:'vec', args:['scale','pressure','headroom','tier']});
+  const targets = withControl(bindings, {cell:{value:values}});
+  // A pass that consumes just the control vector needs no graph, derived
+  // cells or destination writers. Keep the full compiler for custom nodes,
+  // including unused ones, so malformed definitions are always rejected.
+  const direct = Object.keys(definitions).length === 1 && Object.keys(targets).length === 1;
+  const link = direct ? null : createNodeFiber(compileVectorGraph(monitor.signals, definitions), targets);
+  const sample = direct ? {} : null;
   let revision = -1, disposed = false;
   // A clock tick alone does not dirty hundreds of held instance rows.
   // Explicit sync(true) also repairs destinations edited by the host.
   function sync(force = false) {
     if (disposed || (!force && monitor.revision === revision)) return false;
-    link.sample(0);
+    if (link) link.sample(0);
+    else {
+      monitor.signals.sample(0, sample);
+      if (values.length !== 4) throw new TypeError('Fiber vector storage changed');
+      values[0] = sample.scale;
+      values[1] = sample.pressure;
+      values[2] = sample.headroom;
+      values[3] = sample.tier;
+    }
     revision = monitor.revision;
     return true;
   }
@@ -53,7 +66,7 @@ export function createCarbonFiber(gl, {
     dispose() {
       if (disposed) return;
       disposed = true;
-      link.dispose();
+      link?.dispose();
       monitor.dispose();
     }
   });

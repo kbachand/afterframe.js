@@ -6,25 +6,27 @@ const byId = id => document.getElementById(id);
 const format = value => value.toLocaleString('en-US');
 
 export function mountCity() {
-  const renderer = new AfterframeRenderer({canvas, limitPixels: true, antialias: true});
+  const renderer = new AfterframeRenderer({canvas, alpha:true, limitPixels: true, antialias: false});
   const city = createCity();
-  const {scene, camera, batch, cells} = city;
   const gl = renderer.getContext();
   const listeners = new AbortController();
   const options = {signal: listeners.signal};
-  let mode = 'cells', view = 'harbor', baseline;
+  const query = new URLSearchParams(location.search);
+  const initial = query.get('view');
+  let mode = 'cells', view = ['crossing', 'wide'].includes(initial) ? initial : 'harbor', baseline;
+  document.body.classList.toggle('still', query.has('still'));
 
   function draw(path) {
-    batch.visible = path === 'batch';
-    cells.visible = path === 'cells';
-    renderer.render(scene, camera);
-    const {calls, triangles} = renderer.info.render;
-    return {calls, triangles};
+    return city.draw(renderer, path);
   }
 
   function refresh() {
     if (renderer.lost) return;
     city.frame(view, gl.drawingBufferWidth / gl.drawingBufferHeight);
+    if (document.body.classList.contains('still')) {
+      draw(mode);
+      return;
+    }
     baseline ??= draw('batch');
     const current = draw(mode);
     byId('calls').textContent = format(current.calls);
@@ -32,7 +34,7 @@ export function mountCity() {
     byId('skipped').textContent = (100 * (1 - current.triangles / baseline.triangles)).toFixed(1) + '%';
     byId('caption').textContent = format(city.buildings) + ' buildings · ' +
       format(baseline.triangles) + ' triangles in full batches';
-    byId('result').textContent = 'Same city, two render paths';
+    byId('result').textContent = 'Compare all three render paths';
     for (const button of document.querySelectorAll('[data-mode], [data-view]')) {
       button.setAttribute('aria-pressed', String(button.dataset.view === view || button.dataset.mode === mode));
     }
@@ -48,14 +50,22 @@ export function mountCity() {
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       return {...stats, pixels: new Uint32Array(bytes.buffer)};
     };
-    const a = capture('batch'), b = capture('cells');
-    let changed = 0;
-    for (let i = 0; i < a.pixels.length; i++) if (a.pixels[i] !== b.pixels[i]) changed++;
-    if (mode === 'batch') draw(mode);
+    // Capture the selected method last so it stays on screen without a
+    // fourth render. Count each differing pixel once across all methods.
+    const images = {};
+    for (const path of ['batch', 'cells', 'packed']) if (path !== mode) images[path] = capture(path);
+    images[mode] = capture(mode);
+    const {batch: a, cells: b, packed} = images;
+    let changed = 0, packedChanged = 0;
+    for (let i = 0; i < a.pixels.length; i++) {
+      const different = b.pixels[i] !== packed.pixels[i];
+      if (different) packedChanged++;
+      if (different || a.pixels[i] !== b.pixels[i]) changed++;
+    }
     const error = gl.getError();
     byId('result').textContent = error ? 'WebGL error ' + error :
       format(changed) + ' of ' + format(width * height) + ' pixels differ';
-    return {a, b, width, height, changed, error};
+    return {a, b, packed, width, height, changed, packedChanged, error};
   }
 
   for (const button of document.querySelectorAll('[data-mode], [data-view]')) {

@@ -157,6 +157,54 @@ test('invalid grids and inputs that cannot be reproduced are rejected before use
   }
 });
 
+test('Port Meridian allocates separate packed camera views lazily and reuses and releases both', async () => {
+  const {createCity} = await import('../examples/instance-cells/city.js');
+  const city = createCity(), packed = new Set(), passes = [];
+  let released = 0;
+  const renderer = {
+    profile:{maxWidth:4096, maxHeight:4096, maxSamples:4, pixelBudget:4147200},
+    info:{}, getContext:() => ({drawingBufferWidth:980, drawingBufferHeight:505}),
+    getRenderTarget:() => null, setRenderTarget() {},
+    render(scene, camera) {
+      scene.updateMatrixWorld();
+      camera.updateWorldMatrix(true, false);
+      const planes = clipPlanes(camera), visible = [];
+      let calls = 0, triangles = 0;
+      scene.traverseVisible(mesh => {
+        if (!mesh.isMesh || culled(mesh, planes) || mesh.count === 0) return;
+        calls++;
+        triangles += mesh.geometry.index.count / 3 * (mesh.count ?? 1);
+        if (!mesh.isInstancedMesh || mesh.material.transparent || mesh.frustumCulled) return;
+        visible.push(mesh);
+        if (!packed.has(mesh)) {
+          packed.add(mesh);
+          mesh.addEventListener('dispose', () => released++);
+        }
+      });
+      if (visible.length) passes.push(visible);
+      this.info.render = {calls, triangles};
+    }
+  };
+  city.frame('harbor', 980 / 505);
+  const normal = city.draw(renderer, 'cells');
+  assert.equal(packed.size, 0);
+  const first = city.draw(renderer, 'packed');
+  assert.equal(first.calls, 9);
+  assert(first.triangles > 0 && first.triangles < normal.triangles);
+  assert.equal(packed.size, 6);
+  assert.deepEqual(passes.map(p => p.length), [3, 3]);
+  const versions = [...packed].map(mesh => mesh.instanceMatrix.version);
+  assert.deepEqual(city.draw(renderer, 'packed'), first);
+  assert.deepEqual([...packed].map(mesh => mesh.instanceMatrix.version), versions);
+  assert.deepEqual(city.draw(renderer, 'cells'), normal);
+  city.frame('crossing', 390 / 544);
+  assert(city.draw(renderer, 'packed').triangles < city.draw(renderer, 'cells').triangles);
+  assert.equal(packed.size, 6);
+  city.dispose();
+  assert.equal(released, 6);
+  for (const mesh of packed) assert.equal(mesh.parent, null);
+});
+
 const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
 if (root) test('Port Meridian preserves WebGL pixels, including after resize and context restoration',
   {timeout: 60000}, async t => {
@@ -173,7 +221,7 @@ if (root) test('Port Meridian preserves WebGL pixels, including after resize and
       await page.route('**/*', async route => {
         const {pathname, origin} = new URL(route.request().url());
         if (origin !== 'http://127.0.0.1:4180' ||
-            !/^\/(examples\/instance-cells\/(index\.html|main\.js|city\.js)|src\/(engine\/)?[\w-]+\.m?js)$/.test(pathname)) {
+            !/^\/(examples\/instance-cells\/(index\.html|main\.js|city\.js|bridge\.js|sky\.js|harbor\.js|quays\.js)|src\/(engine\/)?[\w-]+\.m?js)$/.test(pathname)) {
           return route.abort();
         }
         let body = await readFile(new URL('..' + pathname, import.meta.url), 'utf8');
@@ -185,33 +233,42 @@ if (root) test('Port Meridian preserves WebGL pixels, including after resize and
       async function measure(view) {
         await page.click('[data-view="' + view + '"]');
         const stats = await page.evaluate(() => {
-          const {a, b, width, height, changed, error} = window.port.compare();
+          const {a, b, packed, width, height, changed, packedChanged, error} = window.port.compare();
           const colors = new Set(a.pixels);
-          return {width, height, changed, error, colors: colors.size, calls: [a.calls, b.calls],
-            triangles: [a.triangles, b.triangles]};
+          return {width, height, changed, packedChanged, error, colors: colors.size,
+            calls: [a.calls, b.calls, packed.calls], triangles: [a.triangles, b.triangles, packed.triangles]};
         });
         t.diagnostic(view + ' ' + JSON.stringify(stats));
         assert.equal(stats.error, 0);
         assert.equal(stats.changed, 0);
+        assert.equal(stats.packedChanged, 0);
+        assert(stats.triangles[2] > 0 && stats.triangles[2] <= stats.triangles[1]);
+        if (view !== 'wide') assert(stats.triangles[2] < stats.triangles[1]);
+        assert.equal(stats.calls[2], 9);
         if(process.env.AFTERFRAME_REPORT_CELLS) console.log(view, JSON.stringify(stats));
         assert(stats.colors > 100);
-        assert.equal(stats.calls[0], 3);
+        assert.equal(stats.calls[0], 9);
         assert(stats.calls[1] > stats.calls[0]);
         if (view === 'wide') assert.equal(stats.triangles[0], stats.triangles[1]);
         else assert(stats.triangles[1] < stats.triangles[0] * .8);
         return stats;
       }
+      assert.equal(await page.getAttribute('[data-mode="cells"]', 'aria-pressed'), 'true');
       await measure('harbor');
       await measure('crossing');
       await measure('wide');
       await page.click('[data-mode="batch"]');
-      assert.equal(await page.textContent('#calls'), '3');
+      assert.equal(await page.textContent('#calls'), '9');
       await page.click('#compare');
       assert.match(await page.textContent('#result'), /^0 of /);
       await page.click('[data-mode="cells"]');
+      await page.click('[data-mode="packed"]');
+      assert.equal(await page.getAttribute('[data-mode="packed"]', 'aria-pressed'), 'true');
+      assert.equal(await page.textContent('#calls'), '9');
       await page.setViewportSize({width: 390, height: 844});
       await page.waitForFunction(() => document.querySelector('canvas').width === 390);
       const mobile = await measure('harbor');
+      assert.equal(await page.textContent('#calls'), '9');
       const restored = await page.evaluate(async () => {
         const {renderer} = window.port;
         const ext = renderer.getContext().getExtension('WEBGL_lose_context');
@@ -232,7 +289,11 @@ if (root) test('Port Meridian preserves WebGL pixels, including after resize and
         await ready;
         return true;
       });
-      if (restored) assert.deepEqual(await measure('harbor'), mobile);
+      if (restored) {
+        assert.deepEqual(await measure('harbor'), mobile);
+        assert.equal(await page.getAttribute('[data-mode="packed"]', 'aria-pressed'), 'true');
+        assert.equal(await page.textContent('#calls'), '9');
+      }
       assert.deepEqual(failures, []);
     } finally {
       await browser.close();

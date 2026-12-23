@@ -1,0 +1,90 @@
+{
+  "revision": "dbc56f7b811d4b0ac89e626977a06590c22db2fa",
+  "node": "v24.22.3",
+  "platform": "win32",
+  "arch": "x64",
+  "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+  "rows": 1024,
+  "groups": 32,
+  "rounds": 8,
+  "frames": 96,
+  "warmup": 128,
+  "unit": "microseconds per sample",
+  "cases": {
+    "held": {
+      "baseline": [
+        16.424,
+        16.554,
+        15.86,
+        16.322,
+        14.382,
+        14.322,
+        14.473,
+        17.699
+      ],
+      "candidate": [
+        18.989,
+        11.5,
+        8.817,
+        8.519,
+        7.636,
+        7.547,
+        7.52,
+        7.458
+      ],
+      "medianBaseline": 16.091,
+      "medianCandidate": 8.078,
+      "percentSaved": 49.801
+    },
+    "repair": {
+      "baseline": [
+        19.357,
+        16.414,
+        17.9,
+        18.543,
+        15.692,
+        16.091,
+        15.849,
+        16.663
+      ],
+      "candidate": [
+        12.447,
+        11.924,
+        11.608,
+        9.456,
+        9.116,
+        8.954,
+        8.722,
+        8.752
+      ],
+      "medianBaseline": 16.538,
+      "medianCandidate": 9.286,
+      "percentSaved": 43.851
+    },
+    "moving": {
+      "baseline": [
+        77.123,
+        81.755,
+        73.523,
+        89.911,
+        79.046,
+        73.622,
+        77.755,
+        94.584
+      ],
+      "candidate": [
+        54.318,
+        57.12,
+        56.109,
+        57.284,
+        54.51,
+        56.948,
+        54.111,
+        54.612
+      ],
+      "medianBaseline": 78.401,
+      "medianCandidate": 55.361,
+      "percentSaved": 29.387
+    }
+  }
+}

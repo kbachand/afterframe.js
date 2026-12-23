@@ -55,7 +55,7 @@ Each definition has an `op` and an ordered `args` array. Each argument can be a 
 
 ## Operations
 
-The first six operations apply component by component. A scalar broadcasts across a vector. All vector arguments of an operation must have the same width.
+The first eight operations apply component by component. A scalar broadcasts across a vector. All vector arguments of an operation must have the same width.
 
 | Operation | Arguments | Result |
 | --- | --- | --- |
@@ -65,12 +65,41 @@ The first six operations apply component by component. A scalar broadcasts acros
 | `mix` | `a, b, t` | Linear interpolation with exact endpoints. Values outside 0–1 extrapolate. |
 | `clamp` | `x, low, high` | Restricts `x` to the inclusive range. Requires `low <= high`. |
 | `smoothstep` | `low, high, x` | Smooth cubic ramp from 0 to 1. Requires `low < high`. |
+| `sin` | `phase` | Sine of each angle in radians, with zero at the origin |
+| `cos` | `phase` | Cosine of each angle in radians, with one at the origin |
 | `vec` | Two to four scalars | A vector in argument order |
 | `length` | One vector | Euclidean length |
 | `dot` | Two vectors | Scalar dot product |
 | `cross` | Two three-component vectors | Right-handed cross product |
 | `normalize` | `vector`, optional `fallback` vector | Unit direction. For zero length, normalize the fallback or return zero. |
 | `reflect` | `incident, normal` | Reflection about the normalized surface normal, preserving incident magnitude. A zero normal leaves the input unchanged. |
+
+## Drive a wave and a moving object together
+
+A phase can move a light around a circular path and update a shader's wave heights with one sample. Reuse the `clock` above, which maps 10 seconds to the range 0–1. Multiply by `2 * Math.PI` for one turn. The three offsets put adjacent wave crests a third of a turn apart.
+
+```js
+const waves = compileVectorGraph(clock, {
+  angle: {op: 'multiply', args: ['phase', 2 * Math.PI]},
+  x: {op: 'cos', args: ['angle']},
+  z: {op: 'sin', args: ['angle']},
+  orbit: {op: 'vec', args: ['x', .4, 'z']},
+  phases: {op: 'add', args: ['angle', [0, 2 * Math.PI / 3, 4 * Math.PI / 3]]},
+  heights: {op: 'sin', args: ['phases']}
+});
+
+const lamp = new DirectionalLight();
+const ripple = {value: new Float32Array(3)};
+const motion = createNodeFiber(waves, {
+  orbit: {node: lamp, property: 'position'},
+  heights: {cell: ripple}
+});
+motion.sample(2500); // Quarter turn, with the light near (0, .4, 1).
+console.log(lamp.position.toArray(), ripple.value);
+motion.dispose();
+```
+
+Bind `ripple` to a three-component shader input to displace vertices, or send `heights` to a three-component attribute row. Use separate source slots for independent controls so an unchanged branch can reuse its results.
 
 ## Stream a custom shader attribute
 
@@ -107,10 +136,12 @@ The [WebGL test](../test/attribute-pipeline-browser.test.mjs) compares this path
 
 Compilation resolves names and validates the complete graph. Linking selects only the paths needed by the requested outputs. A sample reads the timeline once and evaluates each required operation at most once, even when several destinations share it. The graph reuses its instructions, cells, vector arrays and pose object across samples.
 
-If the selected inputs have the same values as the last successful sample, the connection reuses its derived values. It still reads live inputs at a repeated timestamp, validates the connected storage and compares each destination. For example, after another system moves a bound instance, sampling the held pose restores its position and queues the changed components.
+Each source has a precomputed list of dependent operations encoded in two 32-bit masks. When a source changes, the connection evaluates just those operations in dependency order. Shared operations run once even if several sources change. A failed evaluation forces a complete retry on the next sample. The fiber still reads live inputs at a repeated timestamp, validates connected storage and compares each destination. For example, after another system moves a bound instance, sampling the held pose restores its position and queues the changed components.
+
+See the [paired CPU measurements](../benchmarks/node-fibers/README.md#propagate-independent-changes) for 16 independent controls with one, all or none moving.
 
 For a shared output, pass an array of destinations to one slot. The connector groups rows by buffer and property, checks each owner's storage once per sample and records upload ranges directly. This works because each row has one writer in a connection. Standalone editors still support repeated writes and reversions before a flush. See the [1,024-instance CPU benchmark](../benchmarks/node-fibers/README.md) for the measured cost of held poses, repairs and full motion.
 
 Scalars and numeric constants use JavaScript number precision. Source vectors and each computed vector are stored as float32. Reversed bounds, invalid edges or a nonfinite computed value abort the sample before scene writes. Keep the connected objects and their storage stable. Call `dispose()` before replacing them.
 
-Run `node --test test/vector-graph.test.mjs test/node-fiber-updates.test.mjs` to check interpolation, direction and reflection math, independent connections, rejected graphs, live input changes, upload ranges and instance bounds.
+Run `node --test test/vector-graph.test.mjs test/vector-propagation.test.mjs test/node-fiber-updates.test.mjs` to check interpolation, direction and reflection math, independent connections, rejected graphs, live input changes, upload ranges and instance bounds.

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Color, InstancedBufferAttribute, InstancedMesh, Matrix4, PlaneGeometry} from '../src/engine/index.js';
-import {createInstanceUpdates} from '../src/engine/instance_updates.js';
+import {createAttributeUpdates, createInstanceUpdates} from '../src/engine/instance_updates.js';
+import {createNodeFiber} from '../src/engine/node_fiber.js';
+import {compileVectorGraph} from '../src/engine/vector_graph.js';
 import {createVertexStore} from '../src/engine/vertex_store.js';
 
 function fixture(count = 8) {
@@ -149,4 +151,111 @@ test('validation is atomic, accepts hidden capacity and rejects invalid or detac
   plain.instanceColor = null;
   plain.isInstanceCell = true;
   assert.throws(() => createInstanceUpdates(plain), TypeError);
+});
+
+test('packed vectors match individual rows, including hidden capacity and deferred reversions', () => {
+  const a = fixture(), b = fixture();
+  for (const {mesh} of [a, b]) {
+    mesh.count = 4;
+    mesh.setMatrixAt(3, new Matrix4().makeRotationZ(.35));
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+  }
+  const xyz = Float32Array.of(9, -0, .1, 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 9).subarray(1, 13);
+  const rgb = Float32Array.of(.1, .2, .3, .4, .5, .6, .7, .8, .9, 1, 1, .9);
+  for (let step = 0; step < 5; step++) {
+    if (step === 1) {
+      for (const {matrix, color} of [a, b]) { matrix.clearUpdateRanges(); color.clearUpdateRanges(); }
+    }
+    if (step === 2) { xyz[0] = 0; xyz[7] = -5; rgb[9] = .5; }
+    if (step === 4) { a.mesh.count = b.mesh.count = 8; }
+    a.updates.setPositions(2, xyz).setColors(2, rgb);
+    for (let i = 0; i < 4; i++) {
+      b.updates.setPosition(i + 2, ...xyz.subarray(i * 3, i * 3 + 3));
+      b.updates.setColor(i + 2, ...rgb.subarray(i * 3, i * 3 + 3));
+    }
+    if (step === 3) for (const {updates} of [a,b]) {
+      updates.setPosition(2, 99, 28, 33).setPositions(2, xyz.subarray(0,3));
+    }
+    assert.equal(a.updates.flush(), b.updates.flush());
+    for (const key of ['matrix','color']) {
+      assert.deepEqual(a[key].array, b[key].array);
+      assert.deepEqual(a[key].updateRanges, b[key].updateRanges);
+      assert.equal(a[key].version, b[key].version);
+    }
+    assert.deepEqual(a.mesh.boundingSphere, b.mesh.boundingSphere);
+    assert.deepEqual(a.mesh.boundingBox, b.mesh.boundingBox);
+  }
+  a.updates.dispose(); b.updates.dispose();
+});
+
+test('packed updates validate the whole call first and support overlapping in-place shifts', () => {
+  const {matrix, color, updates} = fixture(4);
+  color.array.set([1,2,3, 4,5,6, 7,8,9, 10,11,12]);
+  const original = matrix.array.slice();
+  updates.setColor(3, 0, 0, 0);
+  for (const [first, data] of [[-1, new Float32Array(3)], [2.5, new Float32Array(3)], [3, new Float32Array(6)],
+    [0, new Float32Array(4)], [0, new Float32Array(0)], [0, Float32Array.of(1,2,3,4,5,Infinity)]]) {
+    assert.throws(() => updates.setPositions(first, data), RangeError);
+  }
+  for (const data of [new Float64Array(3), [1,2,3], new Float32Array(new SharedArrayBuffer(12))]) {
+    assert.throws(() => updates.setPositions(0, data), TypeError);
+  }
+  assert.deepEqual(matrix.array, original);
+  assert.equal(updates.flush(), 3);
+  color.clearUpdateRanges();
+  assert.equal(updates.setColors(1, color.array.subarray(0, 9)).flush(), 9);
+  assert.deepEqual([...color.array], [1,2,3, 1,2,3, 4,5,6, 7,8,9]);
+  assert.deepEqual(color.updateRanges, [{start:3,count:9}]);
+  updates.dispose();
+  assert.throws(() => updates.setColors(0, new Float32Array(3)), /disposed/);
+});
+
+test('consecutive fiber groups repair sparse external edits without bridging clean lanes', () => {
+  const count = 96, triples = new InstancedBufferAttribute(new Float32Array(count * 3), 3);
+  const weights = new InstancedBufferAttribute(new Float32Array(count), 1);
+  const reference = [triples, weights].map(a => {
+    const attr = new InstancedBufferAttribute(a.array.slice(), a.itemSize);
+    return {attr, edits: createAttributeUpdates(attr)};
+  });
+  const groups = [[0,24],[48,96],[24,48]];
+  const targets = {};
+  for (const [first, end] of groups) {
+    const indices = Array.from({length: end - first}, (_, i) => first + i);
+    targets['p'+first] = indices.map(index => ({attribute:triples,index}));
+    targets['w'+first] = indices.map(index => ({attribute:weights,index}));
+  }
+  const timeline = {
+    trackNames:['x','y','z'], fibers:[{slot:'source',tracks:['x','y','z']},{slot:'weight',track:'x'}],
+    sample(x, out) { out.x = x; out.y = 2; out.z = 3; return out; }
+  };
+  const graph = compileVectorGraph(timeline, Object.fromEntries(Object.keys(targets).map(slot =>
+    [slot, {op:'multiply',args:[slot.startsWith('p')?'source':'weight',1]}])));
+  const fiber = createNodeFiber(graph, targets);
+  for (const [step,x] of [.1, .1, -.75, -0, 0, 0].entries()) {
+    for (const a of [triples,weights,...reference.map(r => r.attr)]) {
+      if (step !== 2) a.clearUpdateRanges();
+      if (step === 1 || step === 5) {
+        for (let i = 5; i < count; i += 3) {
+          a.array[i * a.itemSize] = -5;
+          a.array[(i + 1) * a.itemSize - 1] = NaN;
+        }
+      }
+      if (step === 4) a.needsUpdate = true;
+    }
+    fiber.sample(x);
+    for (const [first,end] of groups) for (let i=first;i<end;i++) {
+      reference[0].edits.set(i,[x,2,3]);
+      reference[1].edits.set(i,x);
+    }
+    for (const [i,a] of [triples,weights].entries()) {
+      const {attr,edits} = reference[i];
+      edits.flush();
+      assert.deepEqual(a.array, attr.array);
+      assert.deepEqual(a.updateRanges, attr.updateRanges);
+      assert.equal(a.version, attr.version);
+    }
+  }
+  fiber.dispose();
+  for (const {edits} of reference) edits.dispose();
 });

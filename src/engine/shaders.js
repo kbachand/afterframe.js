@@ -38,10 +38,21 @@ void main(){
 }`;
 
 const lightLoop = `
+#ifdef AF_STOCK_LIGHTING
+  // The view half of correlated Smith masking is constant across lights.
+  // Compute this after all map and normal sampling, once per fragment.
+  material.viewCos=max(.0005,dot(geometryNormal,geometryViewDir));
+  float afAlpha=max(.003,material.rough*material.rough);
+  material.alpha2=afAlpha*afAlpha;
+  material.viewMask=sqrt(material.viewCos*material.viewCos*(1.-material.alpha2)+material.alpha2);
+#endif
 #if NUM_DIR_LIGHTS > 0
   for(int afLightIndex=0;afLightIndex<NUM_DIR_LIGHTS;++afLightIndex){
     AfLight directionalLight=directionalLights[afLightIndex],directLight;
     getDirectionalLightInfo( directionalLight, directLight );
+    #ifdef AF_STOCK_LIGHTING
+      if(dot(geometryNormal,directLight.direction)<=0.)continue;
+    #endif
     #ifdef USE_SHADOWMAP
       if(afLightIndex==0&&afReceive) directLight.color*=getShadow( directionalShadowMap, afWorld, dot(geometryNormal,directLight.direction) );
     #endif
@@ -52,18 +63,21 @@ const lightLoop = `
   for(int j=0;j<AF_LOCAL;j++){
     vec3 delta=afLamps[j].xyz-geometryPosition;
     float d=max(length(delta),.045),radius=afLamps[j].w;
-    #ifdef AF_BOUNDED_LIGHTS
-      // Outside the finite radius the attenuation below is exactly zero.
-      // Keep unlimited lights (radius zero) and the original near-field falloff.
+    #ifdef AF_STOCK_LIGHTING
+      // Reject both kinds of zero contribution before normalizing or shading.
+      // Distance is strictly positive and an unlimited light has radius zero.
+      if((radius>0. && d>=radius)||dot(geometryNormal,delta)<=0.)continue;
+    #elif defined(AF_BOUNDED_LIGHTS)
       if(radius>0. && d>=radius)continue;
     #endif
+    vec3 afDirection=delta/d;
     float atten=1./max(.03,pow(d,afEmission[j].w));
     if(radius>0.)atten*=pow(clamp(1.-pow(d/radius,4.),0.,1.),2.);
-    if(afCone[j].w>-.999)atten*=smoothstep(afCone[j].w,afSpread[j],dot(-delta/d,afCone[j].xyz));
+    if(afCone[j].w>-.999)atten*=smoothstep(afCone[j].w,afSpread[j],dot(-afDirection,afCone[j].xyz));
     #ifdef AF_BOUNDED_LIGHTS
       if(atten==0.)continue;
     #endif
-    AfLight source=AfLight(delta/d,afEmission[j].rgb*atten);
+    AfLight source=AfLight(afDirection,afEmission[j].rgb*atten);
     RE_Direct(source,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
   }
 #endif`;
@@ -85,7 +99,12 @@ uniform vec3 fogColor;
 uniform float fogDensity,fogNear,fogFar;
 struct AfLight {vec3 direction;vec3 color;};
 struct AfResponse {vec3 directDiffuse;vec3 directSpecular;vec3 indirectDiffuse;vec3 indirectSpecular;};
-struct AfSurface {vec3 base;vec3 f0;float rough;vec3 sheenColor;float sheenRoughness;float clearcoat;float clearcoatRoughness;};
+struct AfSurface {
+  vec3 base;vec3 f0;float rough;vec3 sheenColor;float sheenRoughness;float clearcoat;float clearcoatRoughness;
+  #ifdef AF_STOCK_LIGHTING
+    float viewCos;float alpha2;float viewMask;
+  #endif
+};
 #if NUM_DIR_LIGHTS > 0
 uniform AfLight directionalLights[NUM_DIR_LIGHTS];
 #endif
@@ -116,11 +135,18 @@ void getDirectionalLightInfo(AfLight source,out AfLight light){light=source;}
 // GGX with a correlated Smith masking term and Schlick Fresnel.
 void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout AfResponse sum){
   vec3 l=light.direction,h=normalize(l+v);
-  float nv=max(.0005,dot(n,v)),nl=clamp(dot(n,l),0.,1.);
+  float nl=clamp(dot(n,l),0.,1.);
   float nh=clamp(dot(n,h),0.,1.),vh=clamp(dot(v,h),0.,1.);
-  float a=max(.003,s.rough*s.rough),a2=a*a,k=(nh*a2-nh)*nh+1.;
+  #ifdef AF_STOCK_LIGHTING
+    float nv=s.viewCos,a2=s.alpha2,viewMask=s.viewMask;
+  #else
+    // Extensions may supply different normals and surfaces for every light.
+    float nv=max(.0005,dot(n,v)),a=max(.003,s.rough*s.rough),a2=a*a;
+    float viewMask=sqrt(nv*nv*(1.-a2)+a2);
+  #endif
+  float k=(nh*a2-nh)*nh+1.;
   float d=a2/max(.0000001,PI*k*k);
-  float g=.5/max(.0001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
+  float g=.5/max(.0001,nl*viewMask+nv*sqrt(nl*nl*(1.-a2)+a2));
   vec3 f=mix(s.f0,vec3(1.),pow(1.-vh,5.));
   vec3 incoming=light.color*nl;
   sum.directDiffuse+=incoming*s.base*(1.-f)/PI;
@@ -217,7 +243,54 @@ export const ShaderLib={
   background:{vertexShader:screenVertex,fragmentShader:'in vec2 afScreen;uniform sampler2D t2D;void main(){gl_FragColor=texture(t2D,afScreen);\n#include <colorspace_fragment>\n}',uniforms:{t2D:{value:null}}}
 };
 
+// Encode a direction on a square in [-1,1]. Both poles and the signed
+// axes use the same zero convention on CPU and GPU.
+const floatView=Object.getPrototypeOf(Float32Array.prototype);
+const outputType=Object.getOwnPropertyDescriptor(floatView,Symbol.toStringTag).get;
+const outputLength=Object.getOwnPropertyDescriptor(floatView,'length').get;
+function requireDirectionOutput(out,size) {
+  if(Array.isArray(out)){
+    if(out.length>=size)return;
+  }else if(ArrayBuffer.isView(out)){
+    const kind=outputType.call(out);
+    if((kind==='Float32Array'||kind==='Float64Array')&&outputLength.call(out)>=size)return;
+  }
+  throw new TypeError('Expected '+size+' writable output components');
+}
+export function encodeOctahedral(x,y,z,out) {
+  if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))throw new TypeError('Expected finite coordinates');
+  requireDirectionOutput(out,2);
+  const sum=Math.abs(x)+Math.abs(y)+Math.abs(z);
+  if(!(sum>0&&Number.isFinite(sum)))throw new RangeError('Expected a finite nonzero direction');
+  const u=x/sum,v=y/sum;
+  out[0]=z<0?(x<0?-1:1)*(1-Math.abs(v)):u;
+  out[1]=z<0?(y<0?-1:1)*(1-Math.abs(u)):v;
+  return out;
+}
+export function decodeOctahedral(u,v,out) {
+  if(!Number.isFinite(u)||!Number.isFinite(v))throw new TypeError('Expected finite coordinates');
+  if(Math.abs(u)>1||Math.abs(v)>1)throw new RangeError('Expected coordinates in [-1, 1]');
+  requireDirectionOutput(out,3);
+  const z=1-Math.abs(u)-Math.abs(v);
+  const x=z<0?(u<0?-1:1)*(1-Math.abs(v)):u;
+  const y=z<0?(v<0?-1:1)*(1-Math.abs(u)):v;
+  const invLength=1/Math.sqrt(x*x+y*y+z*z);
+  out[0]=x*invLength;out[1]=y*invLength;out[2]=z*invLength;
+  return out;
+}
 export const ShaderChunk={
+  octahedral:`
+    vec2 afOctEncode(vec3 d){
+      float norm=dot(abs(d),vec3(1.));
+      vec2 p=d.xy/(norm>0.?norm:1.);
+      return d.z<0.?(1.-abs(p.yx))*mix(vec2(-1.),vec2(1.),step(vec2(0.),d.xy)):p;
+    }
+    vec3 afOctDecode(vec2 p){
+      vec3 n=vec3(p,1.-abs(p.x)-abs(p.y));
+      n.xy-=mix(vec2(-1.),vec2(1.),step(vec2(0.),n.xy))*max(-n.z,0.);
+      return normalize(n);
+    }
+  `,
   irradiance_fragment:'',common:'',packing:`
     // Inverse of the perspective depth mapping, with -Z pointing forward.
     float perspectiveDepthToViewZ(float depth, float nearPlane, float farPlane) {

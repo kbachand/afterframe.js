@@ -14,6 +14,13 @@ const workload=readFileSync(new URL('./workload.mjs',import.meta.url),'utf8').re
 const digest=s=>createHash('sha256').update(s).digest('hex');
 assert.equal(digest(workload),manifest.workloadDigest,'Workload content changed');
 const engines=['afterframe','three','babylon'];
+const {batch,warmup,gpuSamples}=manifest.options;
+if(batch){
+  const source=readFileSync(new URL('./sustained.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n');
+  assert.equal(digest(source),manifest.sustainedDigest,'Sustained workload changed');
+  assert.ok([4,8,16,32].includes(batch));
+  assert.ok(gpuSamples>0&&frames>0&&warmup>0);
+}
 function stats(values){
   const sorted=values.slice().sort((a,b)=>a-b);
   const quantile=p=>sorted[Math.ceil(sorted.length*p)-1]??null;
@@ -23,7 +30,20 @@ function stats(values){
 for(const [i,r] of rows.entries()){
   assert.equal(r.round,1+Math.floor(i/3));
   assert.equal(r.slot,1+i%3);
-  assert.equal(r.name,engines[(r.round+r.slot-2)%3]);
+  const slot=batch&&(r.round-1)%6>=3 ? 3-r.slot : r.slot-1;
+  assert.equal(r.name,engines[(r.round-1+slot)%3]);
+  if(batch){
+    assert.equal(r.gpu.supported,true);
+    assert.equal(r.gpu.disjoint,0);
+    assert.equal(r.gpu.dropped,0);
+    assert.equal(r.gpu.values.length,gpuSamples);
+    assert.ok(r.gpu.values.every(v=>v>0));
+    assert.equal(r.final.pose,frames+(2*warmup+gpuSamples)*batch);
+    assert.equal(r.final.hash,rows[0].final.hash);
+    assert.equal(r.final.uploadedBytes,instances*64);
+    assert.equal(r.isolation,true);
+    assert.equal(r.context.antialias||r.context.stencil||r.context.alpha,false);
+  }
   assert.equal(r.renderer,rows[0].renderer);
   assert.equal(r.validation.length,2);
   assert.notEqual(r.validation[0].hash,r.validation[1].hash);

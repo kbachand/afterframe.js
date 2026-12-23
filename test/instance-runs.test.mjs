@@ -3,9 +3,10 @@ import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
-import {AfterframeRenderer, DoubleSide, DynamicDrawUsage, InstancedMesh, Mesh, MeshStandardMaterial, Matrix4,
+import {AfterframeRenderer, DoubleSide, DynamicDrawUsage, StaticDrawUsage, InstancedMesh, Mesh, MeshStandardMaterial, Matrix4,
   OrthographicCamera, PlaneGeometry, partitionInstances} from '../src/engine/index.js';
 import {prepareInstanceRun} from '../src/engine/instance_batch.js';
+import {createVertexStore} from '../src/engine/vertex_store.js';
 import {opaqueGroupKey} from '../src/engine/transform_batch.js';
 
 function fixture(counts = [3, 2, 1]) {
@@ -32,7 +33,9 @@ test('a run preserves local matrices, order, changing counts and versions withou
     assert.equal(run(list), list.length);
     const got = Array.from({length:mesh.count}, (_,i) => mesh.instanceMatrix.array[i*16+12]);
     assert.deepEqual(got, expected);
-    assert.deepEqual([...mesh.afTransformSlot.array.slice(0,mesh.count)],list.flatMap((o,i)=>Array(o.count).fill(i)));
+    const slots = mesh.afTransformSlot;
+    assert.deepEqual(Array.from({length:mesh.count}, (_, i) => slots.getX(Math.floor(i / slots.meshPerAttribute))),
+      list.flatMap((o,i)=>Array(o.count).fill(i)));
     list.forEach((o,i)=>assert.equal(batch.worlds[16*i+12],o.position.x));
   };
   inspect([a,b,c], [0,10,20]);
@@ -90,6 +93,103 @@ test('a large registration uses the sum of its largest sixteen inputs and splits
   meshes[1].count=100;
   assert.equal(run(),0);
   assert.equal(run(meshes.slice(1)),16);
+});
+
+test('equal runs reuse one static slot per mesh when counts, order and visibility change', () => {
+  for (const size of [1, 2, 3, 4]) {
+    const tiny = fixture([size, size, size]);
+    const handle = tiny.renderer.batchInstances(tiny.meshes);
+    assert.equal(tiny.run(), 3);
+    const {mesh} = tiny.renderer.instanceBatches.get(tiny.meshes[0]);
+    assert.ok(mesh.afTransformSlot.array.byteLength <= mesh.count);
+    assert.equal(mesh.afTransformSlot.meshPerAttribute, size);
+    handle.dispose();
+  }
+  const {renderer:r, meshes, run} = fixture(Array(20).fill(32));
+  r.batchInstances(meshes);
+  const {mesh} = r.instanceBatches.get(meshes[0]);
+  assert.equal(run(), 16);
+  const slots = mesh.afTransformSlot;
+  assert.equal(mesh.count, 512);
+  assert.equal(slots.count, 16);
+  assert.equal(slots.meshPerAttribute, 32);
+  assert.equal(slots.array.byteLength, 64);
+  assert.equal(slots.usage, StaticDrawUsage);
+  const initial = slots.array;
+  for (const count of [32, 7, 1, 24, 32]) {
+    for (const o of meshes) o.count = count;
+    const order = meshes.slice(2, count === 7 ? 4 : 18).reverse();
+    assert.equal(run(order), order.length);
+    assert.equal(mesh.count, count * order.length);
+    assert.equal(slots.meshPerAttribute, count);
+    assert.equal(slots.array, initial);
+    assert.equal(slots.version, 0);
+    assert.deepEqual(slots.updateRanges, []);
+    for (let i = 0; i < mesh.count; i++) {
+      const slot = Math.floor(i / count);
+      assert.equal(slots.getX(slot), slot);
+      assert.equal(mesh.instanceMatrix.array[i * 16 + 12], order[slot].instanceMatrix.array[(i % count) * 16 + 12]);
+    }
+  }
+});
+
+test('a cached VAO follows equal and irregular run changes without truncation or stale slots', () => {
+  const {renderer:r, meshes, run} = fixture([6, 6, 6, 6]);
+  r.batchInstances(meshes);
+  const {mesh} = r.instanceBatches.get(meshes[0]);
+  const slots = mesh.afTransformSlot;
+  let activeBuffer, activeVAO, allocations = 0, slotUploads = 0;
+  const gl = {
+    ARRAY_BUFFER:1, ELEMENT_ARRAY_BUFFER:2, FLOAT:3, FLOAT_MAT4:4, UNSIGNED_BYTE:5, UNSIGNED_SHORT:6,
+    createBuffer() { allocations++; return {}; }, createVertexArray: () => ({}),
+    getProgramParameter: () => 2,
+    getActiveAttrib(_, i) { return i ? {name:'afTransformSlot', type:3, size:1} : {name:'instanceMatrix', type:4, size:1}; },
+    getAttribLocation: (_, key) => key === 'afTransformSlot' ? 4 : 0,
+    bindBuffer(_, value) { activeBuffer = value; }, bindVertexArray(vao) { activeVAO = vao; },
+    deleteVertexArray() {}, deleteBuffer() {}, enableVertexAttribArray() {},
+    vertexAttribPointer(index, size, type) {
+      if (index === 4) { activeVAO.slots = activeBuffer; activeVAO.type = type; }
+    },
+    vertexAttribDivisor(index, divisor) { if (index === 4) activeVAO.divisor = divisor; },
+    bufferData(_, data) {
+      if (data === slots.array) slotUploads++;
+      activeBuffer.data = data.slice();
+    },
+    bufferSubData(_, offset, data, start = 0, count = data.length) {
+      if (data === slots.array) slotUploads++;
+      activeBuffer.data.set(data.subarray(start, start + count), offset / data.BYTES_PER_ELEMENT);
+    }
+  };
+  const store = createVertexStore(gl, {memory:{geometries:0}}), programs = [{}, {}];
+  function inspect(counts, index = 0) {
+    const list = meshes.slice(0, counts.length);
+    list.forEach((o, i) => { o.count = counts[i]; });
+    assert.equal(run(list), counts.length);
+    const expected = counts.flatMap((n, i) => Array(n).fill(i));
+    const draw = store.bind(mesh, programs[index]);
+    assert.equal(draw.instances, expected.length);
+    assert.equal(activeVAO.divisor, counts.every(n => n === counts[0]) ? counts[0] : 1);
+    assert.equal(activeVAO.type, slots.array instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE);
+    assert.deepEqual(Array.from({length: draw.instances}, (_, i) =>
+      activeVAO.slots.data[Math.floor(i / activeVAO.divisor)]), expected);
+  }
+  inspect([6, 6, 6, 6]);
+  inspect([2, 2], 1);
+  inspect([3, 3]);
+  assert.equal(slotUploads, 1, 'changing only the divisor never uploads the slot table');
+  const buffers = allocations;
+  inspect([3, 2, 3]);
+  const dense = slots.array;
+  inspect([3, 2, 3], 1);
+  inspect([3, 3]);
+  inspect([3, 3, 3, 3], 1);
+  inspect([3, 3, 3, 2]); // unchanged prefix must be restored from repeated mode
+  inspect([1, 1, 1, 1]);
+  inspect([6, 2, 6, 6], 1);
+  inspect([6, 6, 6, 6]);
+  assert.equal(slots.array, dense);
+  assert.equal(allocations, buffers);
+  store.dispose();
 });
 
 test('dynamic staging uploads changed matrices and slots without changing source usage or ranges', () => {
@@ -215,8 +315,8 @@ if (root) test('transparent runs preserve sorted framebuffer pixels through moti
       if(!handle)throw Error('Unexpected rejection');
       r.compile(scene,camera);
       for(let i=0;i<6;i++){
-        if(i===1)nodes[1].position.x-=.23;
-        if(i===2)nodes[0].position.z=.93;
+        if(i===1){nodes[1].position.x-=.23;nodes[1].count=1;}
+        if(i===2){nodes[0].position.z=.93;nodes[1].count=2;}
         if(i===3){nodes[1].visible=false;nodes[2].position.x=9;}
         if(i===4){nodes[5].setMatrixAt(0,new AF.Matrix4().makeTranslation(-.7,.1,0));nodes[5].instanceMatrix.needsUpdate=true;}
         if(i===5)handle.dispose();

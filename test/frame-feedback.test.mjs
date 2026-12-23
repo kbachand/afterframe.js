@@ -135,3 +135,15 @@ test('lost contexts discard queries and a restored context can sample again',()=
   assert.ok(gl.reads>0);
   bus.dispose();
 });
+
+test('feedback snapshots write exactly the published channels in track order',()=>{
+  for(const options of [{},{maxScale:1},{maxScale:1.25}]){
+    const bus=createFrameFeedback(null,options),out={};
+    assert.equal(bus.signals.sample(0,out),out);
+    assert.deepEqual(Object.keys(out),bus.signals.trackNames);
+    feed(bus,75,17,4,5);
+    assert.deepEqual(bus.signals.sample(0,out),bus.signals.sample(0));
+    assert.deepEqual(Object.keys(out),bus.signals.trackNames);
+    bus.dispose();
+  }
+});

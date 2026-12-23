@@ -26,7 +26,7 @@ function scalar(target, key, input, claims) {
   reserve(claims, target, key);
   return () => {
     const value = input.value;
-    if (target[key] !== value) target[key] = value;
+    if (!Object.is(target[key], value)) target[key] = value;
   };
 }
 
@@ -37,8 +37,27 @@ function rgb(owner, key, input, claims) {
   reserve(claims, color, 'rgb');
   const v = input.value;
   return () => {
-    if (color.r !== v[0] || color.g !== v[1] || color.b !== v[2]) color.setRGB(v[0], v[1], v[2]);
+    if (!Object.is(color.r, v[0]) || !Object.is(color.g, v[1]) || !Object.is(color.b, v[2])) color.setRGB(v[0], v[1], v[2]);
   };
+}
+
+// A sequence of uniform cells is common in a vector graph. Validate every
+// target before publishing anything, then copy the bound lanes in order.
+function vectorBlock(checks, writes) {
+  const rows = [];
+  checks.push(() => {
+    for (let i = 0; i < rows.length; i++) {
+      const {cell, vector, width} = rows[i];
+      if (cell.value !== vector || vector.length !== width) throw new TypeError('Fiber vector storage changed');
+    }
+  });
+  writes.push(() => {
+    for (let i = 0; i < rows.length; i++) {
+      const {vector, value, width} = rows[i];
+      for (let j = 0; j < width; j++) if (!Object.is(vector[j], value[j])) vector[j] = value[j];
+    }
+  });
+  return rows;
 }
 
 function sceneTarget(target, input, claims) {
@@ -61,14 +80,14 @@ function sceneTarget(target, input, claims) {
     const axis = match[2].toLowerCase();
     reserve(claims, local, axis);
     return () => {
-      if (local[axis] !== input.value) local[axis] = input.value;
+      if (!Object.is(local[axis], input.value)) local[axis] = input.value;
     };
   }
   expectWidth(input.width, 3);
   for (const axis of axes) reserve(claims, local, axis);
   const v = input.value;
   return () => {
-    if (local.x !== v[0] || local.y !== v[1] || local.z !== v[2]) local.set(v[0], v[1], v[2]);
+    if (!Object.is(local.x, v[0]) || !Object.is(local.y, v[1]) || !Object.is(local.z, v[2])) local.set(v[0], v[1], v[2]);
   };
 }
 
@@ -118,6 +137,7 @@ export function createNodeFiber(timeline, bindings) {
     checks.length = writes.length = 0;
   }
   try {
+    let vectors = null;
     for (const {slot} of staged.bindings) {
       if (!Object.hasOwn(bindings, slot)) throw new RangeError('Unbound scene fiber input ' + slot);
       const input = inputs[slot], selected = bindings[slot];
@@ -138,6 +158,7 @@ export function createNodeFiber(timeline, bindings) {
             ['node', 'material', 'mesh', 'cell', 'attribute'].filter(key => Object.hasOwn(target, key)).length !== 1) {
           throw new TypeError('Expected one node, material, mesh, attribute or input cell');
         }
+        if (input.width === 1 || !Object.hasOwn(target, 'cell')) vectors = null;
         if (Object.hasOwn(target, 'mesh')) {
           meshTarget(target, input, claims, meshes, row);
         } else if (Object.hasOwn(target, 'attribute')) {
@@ -157,13 +178,10 @@ export function createNodeFiber(timeline, bindings) {
           if (input.width === 1) writes.push(scalar(cell, 'value', input, claims));
           else {
             const vector = Object.getOwnPropertyDescriptor(cell, 'value')?.value;
-            bindVector(vector, input.width, slot, ranges);
-            checks.push(() => {
-              if (cell.value !== vector || vector.length !== input.width) throw new TypeError('Fiber vector storage changed');
-            });
-            writes.push(() => {
-              for (let i = 0; i < input.width; i++) if (vector[i] !== input.value[i]) vector[i] = input.value[i];
-            });
+            const {width, value} = input;
+            bindVector(vector, width, slot, ranges);
+            vectors ??= vectorBlock(checks, writes);
+            vectors.push({cell, vector, value, width});
           }
         } else {
           groups.clear();

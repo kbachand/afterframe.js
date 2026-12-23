@@ -4,7 +4,8 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import {
-  AdditiveBlending, AfterframeRenderer, Color, DataTexture, Mesh, MeshBasicMaterial,
+  AdditiveBlending, AfterframeRenderer, Color, DataTexture, DirectionalLight, DoubleSide,
+  InstancedMesh, Mesh, MeshBasicMaterial, Scene,
   MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry, ShaderMaterial
 } from '../src/engine/index.js';
 import { createPrograms } from '../src/engine/program_store.js';
@@ -236,14 +237,54 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
       mesh.rotation.z = .19;
       compare('shadow caster', 'depthPrepass', true);
       const center = (48 * 96 + 48) * 4;
+      // Compare optimized lighting with an otherwise identical extension.
+      // A curved normal field crosses both the light horizon and cutoff.
+      scene.remove(mesh);
+      const sphere = new AF.Mesh(new AF.SphereGeometry(.93, 32, 24), m);
+      sphere.castShadow = sphere.receiveShadow = true;
+      const spot = new AF.SpotLight(0xffab55, 2, 2.35, .58, .22, 1.35);
+      const fill = new AF.PointLight(0x4488ff, 2, 0, 2);
+      const rim = new AF.DirectionalLight(0xa8bdff, .85);
+      spot.position.set(.75, -.25, 1.6);
+      fill.position.set(-1.2, .5, .15);
+      rim.position.set(1, -1, -1);
+      scene.add(sphere, spot, fill, rim);
+      const lighting = [];
+      for (const surface of [
+        new AF.MeshStandardMaterial({ roughness: .045, metalness: .85 }),
+        new AF.MeshPhysicalMaterial({ roughness: .8, sheen: .3, clearcoat: .7 })
+      ]) {
+        sphere.material = surface;
+        const stock = frame();
+        surface.onBeforeCompile = shader => { shader.fragmentShader += '\n// force general lighting'; };
+        surface.needsUpdate = true;
+        const general = frame();
+        sphere.receiveShadow = false;
+        const noReceive = frame();
+        surface.omitZeroLobes = surface.specializeShadows = true;
+        const specialized = frame();
+        sphere.receiveShadow = true;
+        const restored = frame();
+        lighting.push({ changes: changed(stock.pixels, general.pixels) +
+          changed(noReceive.pixels, specialized.pixels) + changed(general.pixels, restored.pixels),
+          levels: new Set(stock.pixels).size, error: stock.error || general.error ||
+            noReceive.error || specialized.error || restored.error });
+        surface.dispose();
+      }
+      sphere.geometry.dispose();
       mesh.geometry.dispose();
       m.dispose();
       map.dispose();
       key.shadow.map?.dispose();
       renderer.dispose();
-      return { rows, holes: changed(original, cutout), greenWins: original[center + 1] > original[center] + 50 };
+      return { rows, lighting, holes: changed(original, cutout), greenWins: original[center + 1] > original[center] + 50 };
     });
     assert.deepEqual(errors, []);
+    for (const check of result.lighting) {
+      assert(check.levels > 32, 'the lit sphere has visible color variation');
+      assert.equal(check.error, 0);
+      assert.equal(check.changes, 0, 'stock GGX and the general extension give identical RGBA');
+    }
     assert(result.greenWins, 'the later coplanar panel should win the depth tie');
     assert(result.holes > 100, 'the alpha cutout must change the image');
     for (const row of result.rows) {
@@ -267,6 +308,7 @@ test('physical variants follow live sheen and coat and retain custom lighting ho
   const frame={key:8,local:[{}],directional:[]};
   const source=()=>renderer.programs.prepare(m,object,frame).program.fragmentShader.source;
   const baseline=source();
+  assert.doesNotMatch(baseline,/#define AF_STOCK_LIGHTING 1/);
   assert.match(baseline,/#define AF_BOUNDED_LIGHTS 1/);
   assert.match(baseline,/#define AF_SKIP_SHEEN 1/);
   assert.match(baseline,/#define AF_SKIP_COAT 1/);
@@ -278,8 +320,88 @@ test('physical variants follow live sheen and coat and retain custom lighting ho
   assert.equal(source(),baseline);
   m.onBeforeCompile=recipe=>{recipe.fragmentShader+='\n// custom extension';};
   m.needsUpdate=true;
-  assert.doesNotMatch(source(),/#define AF_(?:SKIP_COAT|SKIP_SHEEN|BOUNDED_LIGHTS) 1/);
+  assert.doesNotMatch(source(),/#define AF_(?:SKIP_COAT|SKIP_SHEEN|BOUNDED_LIGHTS|STOCK_LIGHTING) 1/);
   assert.equal(submit().length,1);
+});
+
+test('optional custom material specializations track live shadow receivers and zero crossings', () => {
+  const material = new MeshPhysicalMaterial();
+  material.onBeforeCompile = shader => { shader.fragmentShader += '\n// custom'; };
+  const {renderer} = fixture(material), mesh = new Mesh(new PlaneGeometry(), material);
+  const frame = {key:521, local:[{}], directional:[{}], shadow:{}};
+  const program = (depth=false) => renderer.programs.prepare(material, mesh, frame, depth).program;
+  const general = program(), depth = program(true);
+  assert.match(general.fragmentShader.source, /#define USE_SHADOWMAP 1/);
+  assert.doesNotMatch(general.fragmentShader.source, /#define AF_SKIP_/);
+  material.omitZeroLobes = material.specializeShadows = true;
+  const fast = program();
+  assert.doesNotMatch(fast.fragmentShader.source, /#define (USE_SHADOWMAP|AF_BOUNDED_LIGHTS|AF_STOCK_LIGHTING) 1/);
+  assert.match(fast.fragmentShader.source, /#define AF_SKIP_SHEEN 1/);
+  assert.match(fast.fragmentShader.source, /#define AF_SKIP_COAT 1/);
+  assert.equal(program(true), depth);
+  mesh.receiveShadow = true;
+  assert.match(program().fragmentShader.source, /#define USE_SHADOWMAP 1/);
+  material.sheen = .45;
+  assert.doesNotMatch(program().fragmentShader.source, /#define AF_SKIP_SHEEN 1/);
+  material.clearcoat = .8;
+  assert.doesNotMatch(program().fragmentShader.source, /#define AF_SKIP_COAT 1/);
+  mesh.receiveShadow = false;
+  material.sheen = material.clearcoat = 0;
+  assert.equal(program(), fast);
+  material.omitZeroLobes = material.specializeShadows = false;
+  assert.equal(program(), general);
+});
+
+test('batch warmup follows registered shadow receivers without mutating the staging mesh', () => {
+  for (const instanced of [false, true]) {
+    const material = new MeshStandardMaterial({ specializeShadows: true, side: DoubleSide });
+    const { renderer } = fixture(material);
+    renderer.batches = new Map();
+    renderer.instanceBatches = new Map();
+    renderer.shadowMap = { enabled: true };
+    const scene = new Scene(), camera = new OrthographicCamera(), light = new DirectionalLight();
+    light.castShadow = true;
+    const geometry = new PlaneGeometry(), meshes = Array.from({length:4},() =>
+      instanced ? new InstancedMesh(geometry, material, 3) : new Mesh(geometry, material));
+    for (const mesh of meshes) mesh.receiveShadow = true;
+    scene.add(light, ...meshes);
+    const handle = instanced ? renderer.batchInstances(meshes) : renderer.batchMeshes(meshes);
+    assert(handle);
+    const batch = instanced ? renderer.instanceBatches.get(meshes[0]) : renderer.batches.get(meshes[0]).batch;
+    const warmed = () => renderer.info.programs.filter(p => p.cacheKey.includes('AF_TRANSFORM_SLOTS'));
+    renderer.compile(scene, camera);
+    assert.equal(warmed().length, 1);
+    assert.match(warmed()[0].cacheKey, /USE_SHADOWMAP/);
+    assert.equal(batch.mesh.receiveShadow, false);
+    meshes[2].receiveShadow = false;
+    renderer.compile(scene, camera);
+    renderer.compile(scene, camera);
+    assert.equal(warmed().length, 2);
+    assert.doesNotMatch(warmed()[1].cacheKey, /USE_SHADOWMAP/);
+    assert.equal(batch.mesh.receiveShadow, false);
+    handle.dispose();
+  }
+});
+
+test('only lit stock surfaces share view terms across lights', () => {
+  for (const Type of [MeshStandardMaterial, MeshPhysicalMaterial, MeshBasicMaterial]) {
+    const material = new Type(), { renderer } = fixture(material);
+    const mesh = new Mesh(new PlaneGeometry(), material);
+    const source = (directional, local, depth = false) => renderer.programs.prepare(material, mesh,
+      { key: directional + local * 8, directional: Array(directional), local: Array(local) }, depth
+    ).program.fragmentShader.source;
+    const stock = /#define AF_STOCK_LIGHTING 1/;
+    assert.doesNotMatch(source(0, 0), stock);
+    assert.doesNotMatch(source(1, 1, true), stock);
+    assert.doesNotMatch(source(1, 0), stock);
+    assert.doesNotMatch(source(0, 1), stock);
+    for (const [directional, local] of [[2, 0], [0, 2], [2, 3]]) {
+      assert.equal(stock.test(source(directional, local)), !!material.isMeshStandardMaterial);
+    }
+    material.onBeforeCompile = shader => { shader.uniforms.customTint = { value: 1 }; };
+    material.needsUpdate = true;
+    assert.doesNotMatch(source(2, 3), stock);
+  }
 });
 
 test('first-match extensions still patch the active sheen and clearcoat expressions', () => {

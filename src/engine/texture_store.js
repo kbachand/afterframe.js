@@ -3,6 +3,9 @@ import {
   LinearMipmapLinearFilter, HalfFloatType, SRGBColorSpace
 } from './constants.js';
 
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
+const typeName = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag).get;
+const elements = Object.getOwnPropertyDescriptor(typedArray, 'length').get;
 // One cache per WebGL2 context. Target attachments and ordinary textures use
 // the same ownership table so an initialization pass never duplicates an image.
 export function createTextureStore(gl, info, limits = null) {
@@ -19,7 +22,7 @@ export function createTextureStore(gl, info, limits = null) {
   const sampleCounts = new Map();
   const fallbackPixel = new Uint8Array([255, 255, 255, 255]);
   const bound = [];
-  let current = null, activeUnit = -1;
+  let current = null, activeUnit = -1, stateVersion = 0;
   info.memory.textures ??= 0;
 
   function activate(unit) {
@@ -78,29 +81,59 @@ export function createTextureStore(gl, info, limits = null) {
     if (texture.type === HalfFloatType && (!attachment || floatTarget)) return gl.RGBA16F;
     return texture.colorSpace === SRGBColorSpace ? gl.SRGB8_ALPHA8 : gl.RGBA8;
   }
-  function upload(texture) {
+  function upload(texture, entry) {
     const image = texture.image;
     const width = image?.videoWidth || image?.naturalWidth || image?.width || 0;
     const height = image?.videoHeight || image?.naturalHeight || image?.height || 0;
     if (width > maxTexture || height > maxTexture) throw new RangeError('Image exceeds WebGL texture size');
     const empty = !width || !height || image.complete === false;
     const format = formatFor(texture, false);
-    const type = format !== gl.RGBA16F ? gl.UNSIGNED_BYTE : image?.data instanceof Float32Array ? gl.FLOAT : gl.HALF_FLOAT;
+    const type = format !== gl.RGBA16F ? gl.UNSIGNED_BYTE : typeName.call(image?.data) === 'Float32Array' ? gl.FLOAT : gl.HALF_FLOAT;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, texture.unpackAlignment ?? 4);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, Boolean(texture.flipY));
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, Boolean(texture.premultiplyAlpha));
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    let partial = false;
+    if (empty || !texture.isDataTexture) entry.plain = false;
     if (texture.isDepthTexture) {
       gl.texImage2D(tex, 0, gl.DEPTH_COMPONENT24, width || 1, height || 1, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     } else if (empty) {
       gl.texImage2D(tex, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, fallbackPixel);
     } else if (texture.isDataTexture || texture.isRenderTargetTexture) {
-      gl.texImage2D(tex, 0, format, width, height, 0, gl.RGBA, type, image.data ?? null);
+      const region = texture.updateRect, data = image.data;
+      // New contexts, skipped versions, resized/replaced buffers and full
+      // invalidations all need a complete upload. The row stride is in pixels.
+      const plain = !texture.flipY && !texture.premultiplyAlpha && texture.unpackAlignment === 1;
+      if (texture.isDataTexture && region && region.version === texture.version && entry.version === texture.version - 1 &&
+          entry.width === width && entry.height === height && entry.format === format && entry.type === type &&
+          data && entry.data === data && elements.call(data) === 4 * width * height && plain && entry.plain) {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, width);
+        try {
+          gl.texSubImage2D(tex, 0, region.x, region.y, region.width, region.height, gl.RGBA, type,
+            data, 4 * (region.y * width + region.x));
+          partial = true;
+        } finally { gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); }
+      } else {
+        gl.texImage2D(tex, 0, format, width, height, 0, gl.RGBA, type, data ?? null);
+        entry.width = width; entry.height = height; entry.format = format; entry.type = type;
+        entry.data = data; entry.plain = plain;
+      }
     } else {
       gl.texImage2D(tex, 0, format, gl.RGBA, type, image);
     }
     const mipmaps = texture.generateMipmaps && !texture.isDepthTexture;
-    configure(texture, mipmaps);
+    // Subimage writes preserve the texture's sampling parameters. Reapply
+    // them after an explicit state reset or a change to the texture settings.
+    if (!partial || entry.stateVersion !== stateVersion || entry.mipmaps !== mipmaps ||
+        entry.minFilter !== texture.minFilter || entry.magFilter !== texture.magFilter ||
+        entry.wrapS !== texture.wrapS || entry.wrapT !== texture.wrapT || entry.anisotropy !== texture.anisotropy) {
+      configure(texture, mipmaps);
+      if (texture.isDataTexture) {
+        entry.stateVersion = stateVersion; entry.mipmaps = mipmaps;
+        entry.minFilter = texture.minFilter; entry.magFilter = texture.magFilter;
+        entry.wrapS = texture.wrapS; entry.wrapT = texture.wrapT; entry.anisotropy = texture.anisotropy;
+      }
+    }
     if (mipmaps) gl.generateMipmap(tex);
   }
   function bind(texture, unit = 0) {
@@ -114,7 +147,7 @@ export function createTextureStore(gl, info, limits = null) {
       try {
         activate(unit);
         if (entry.owner) configure(texture, texture.generateMipmaps);
-        else upload(texture);
+        else upload(texture, entry);
         entry.version = texture.version;
         entry.compare = texture.compareFunction;
       } catch (error) {
@@ -263,6 +296,7 @@ export function createTextureStore(gl, info, limits = null) {
     invalidateBindings();
   }
   function invalidateBindings() {
+    stateVersion++;
     bound.length = 0;
     activeUnit = -1;
   }

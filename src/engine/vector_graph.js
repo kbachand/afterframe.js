@@ -1,6 +1,8 @@
 // Numeric operations have fixed inputs and widths. Compilation resolves names
 // once. A connection only reads its own staged cells and its timeline sample.
 const arithmetic = new Map([
+  ['sin', Math.sin],
+  ['cos', Math.cos],
   ['add', (a, b) => a + b],
   ['subtract', (a, b) => a - b],
   ['multiply', (a, b) => a * b],
@@ -48,17 +50,36 @@ function finite(value) {
   return value;
 }
 
+// Validate after rounding. A finite double can overflow in an output lane.
+function component(value) { return finite(Math.fround(value)); }
+
 function operation(op, args, out) {
   const [a, b, c] = args, width = out.width, v = out.value;
   const formula = arithmetic.get(op);
   if (formula) {
+    if (!b) {
+      if (width === 1) return () => { out.value = finite(formula(a.value)); };
+      const vector = a.value;
+      return () => {
+        for (let i = 0; i < width; i++) v[i] = component(formula(vector[i]));
+      };
+    }
     if (width === 1) return () => { out.value = finite(formula(a.value, b.value, c?.value)); };
+    // Resolve vector operands at link time. For two vectors with an optional
+    // scalar control (e.g. a blend weight), no lane needs a broadcast test.
+    if (a.width > 1 && b.width > 1 && (!c || c.width === 1)) {
+      const left = a.value, right = b.value;
+      return () => {
+        const control = c?.value;
+        for (let i = 0; i < width; i++) v[i] = component(formula(left[i], right[i], control));
+      };
+    }
     return () => {
-      for (let i = 0; i < width; i++) v[i] = formula(lane(a, i), lane(b, i), c && lane(c, i));
+      for (let i = 0; i < width; i++) v[i] = component(formula(lane(a, i), lane(b, i), c && lane(c, i)));
     };
   }
   if (op === 'vec') return () => {
-    for (let i = 0; i < width; i++) v[i] = args[i].value;
+    for (let i = 0; i < width; i++) v[i] = component(args[i].value);
   };
   const x = a.value, y = b?.value;
   if (op === 'length') return () => { out.value = finite(magnitude(x)); };
@@ -68,23 +89,31 @@ function operation(op, args, out) {
     out.value = finite(sum);
   };
   if (op === 'cross') return () => {
-    v[0] = x[1] * y[2] - x[2] * y[1];
-    v[1] = x[2] * y[0] - x[0] * y[2];
-    v[2] = x[0] * y[1] - x[1] * y[0];
+    v[0] = component(x[1] * y[2] - x[2] * y[1]);
+    v[1] = component(x[2] * y[0] - x[0] * y[2]);
+    v[2] = component(x[0] * y[1] - x[1] * y[0]);
   };
   if (op === 'reflect') return () => {
     const length = magnitude(y);
     if (!length) { v.set(x); return; }
+    if (width === 3) {
+      const nx = y[0] / length, ny = y[1] / length, nz = y[2] / length;
+      const twice = 2 * (0 + x[0] * nx + x[1] * ny + x[2] * nz);
+      v[0] = component(x[0] - twice * nx);
+      v[1] = component(x[1] - twice * ny);
+      v[2] = component(x[2] - twice * nz);
+      return;
+    }
     let dot = 0;
     for (let i = 0; i < width; i++) dot += x[i] * (y[i] / length);
-    for (let i = 0; i < width; i++) v[i] = x[i] - 2 * dot * (y[i] / length);
+    for (let i = 0; i < width; i++) v[i] = component(x[i] - 2 * dot * (y[i] / length));
   };
   // Normalize the fallback as well. Two zero directions produce a zero
   // vector, without an arbitrary axis or a division by zero.
   return () => {
     let source = x, length = magnitude(x);
     if (!length && y) { source = y; length = magnitude(y); }
-    for (let i = 0; i < width; i++) v[i] = length ? source[i] / length : 0;
+    for (let i = 0; i < width; i++) v[i] = length ? component(source[i] / length) : 0;
   };
 }
 
@@ -180,6 +209,24 @@ export function compileVectorGraph(timeline, definitions) {
   return new VectorGraph({timeline, nodes});
 }
 
+function readInput({cell, tracks}, pose) {
+  if (cell.width === 1) {
+    const value = finite(pose[tracks[0]]);
+    if (Object.is(cell.value, value)) return false;
+    cell.value = value;
+    return true;
+  }
+  let changed = false;
+  for (let i = 0; i < cell.width; i++) {
+    const value = component(finite(pose[tracks[i]]));
+    if (!Object.is(cell.value[i], value)) {
+      cell.value[i] = value;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 // Link only the ancestors of selected outputs. A shared ancestor gets one
 // instruction and one cell per connection, even with many consumers.
 export function connectVectorGraph(graph, bindings) {
@@ -187,6 +234,7 @@ export function connectVectorGraph(graph, bindings) {
   if (!plan) return null;
   const {timeline, nodes} = plan;
   const inputs = Object.create(null), cells = new Map(), readers = [], steps = [], scratch = {};
+  const order = [], paths = new Map();
   let ready = false;
   const slots = Object.keys(bindings);
   if (!slots.length) throw new TypeError('Expected at least one vector graph destination');
@@ -196,43 +244,71 @@ export function connectVectorGraph(graph, bindings) {
     const {width, tracks} = node;
     const cell = {width, value: width === 1 ? 0 : new Float32Array(width)};
     cells.set(node, cell);
+    const path = {low: 0, high: 0};
+    paths.set(node, path);
     if (tracks) {
-      if (width === 1) readers.push(pose => {
-        const value = finite(pose[tracks[0]]), changed = !Object.is(cell.value, value);
-        cell.value = value;
-        return changed;
-      });
-      else readers.push(pose => {
-        let changed = false;
-        for (let i = 0; i < width; i++) {
-          const value = finite(Math.fround(finite(pose[tracks[i]])));
-          if (!Object.is(cell.value[i], value)) changed = true;
-          cell.value[i] = value;
-        }
-        return changed;
-      });
+      path.cell = cell;
+      path.tracks = tracks;
+      readers.push(path);
       return cell;
     }
     steps.push(operation(node.op, node.args.map(link), cell));
-    if (width > 1) steps.push(() => {
-      for (let i = 0; i < width; i++) finite(cell.value[i]);
-    });
+    order.push(node);
     return cell;
   }
   for (const slot of slots) {
     if (!nodes.has(slot)) throw new RangeError('Unknown vector graph output ' + slot);
     inputs[slot] = link(nodes.get(slot));
   }
+  // Each bit names one instruction in dependency order. Walk backwards once
+  // to assign all reachable instructions to every live reader. The two words
+  // cover the full 64-operation limit, including diamonds and shared outputs.
+  let allLow = 0, allHigh = 0;
+  for (let i = order.length - 1; i >= 0; i--) {
+    const node = order[i], path = paths.get(node);
+    if (i < 32) path.low |= 1 << i;
+    else path.high |= 1 << (i - 32);
+    allLow |= path.low;
+    allHigh |= path.high;
+    for (const arg of node.args) {
+      const parent = paths.get(arg);
+      if (!parent) continue;
+      parent.low |= path.low;
+      parent.high |= path.high;
+    }
+  }
+  order.length = 0;
+  paths.clear();
+  cells.clear();
   return {
     inputs, bindings: slots.map(slot => ({slot})),
     sample(time) {
       const pose = timeline.sample(time, scratch);
       // A live source may change without advancing time. Always read it,
       // and only reuse derived cells from a complete, successful evaluation.
-      let changed = !ready;
+      let low = ready ? 0 : allLow, high = ready ? 0 : allHigh;
       ready = false;
-      for (let i = 0; i < readers.length; i++) if (readers[i](pose)) changed = true;
-      if (changed) for (let i = 0; i < steps.length; i++) steps[i]();
+      for (let i = 0; i < readers.length; i++) {
+        const path = readers[i];
+        if (readInput(path, pose)) {
+          low |= path.low;
+          high |= path.high;
+        }
+      }
+      if (low === allLow && high === allHigh) {
+        for (let i = 0; i < steps.length; i++) steps[i]();
+      } else {
+        // Consume the least significant bit first so dependencies always run
+        // before their consumers. No instruction runs twice in one sample.
+        while (low) {
+          steps[31 - Math.clz32(low & -low)]();
+          low &= low - 1;
+        }
+        while (high) {
+          steps[63 - Math.clz32(high & -high)]();
+          high &= high - 1;
+        }
+      }
       ready = true;
       return pose;
     },

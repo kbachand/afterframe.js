@@ -62,10 +62,32 @@ export class Texture extends EventDispatcher {
     this.matrix.set(u*c,u*s,x+this.offset.x-u*(c*x+s*y),-v*s,v*c,y+this.offset.y+v*(s*x-c*y),0,0,1);}
   dispose(){this.dispatchEvent({type:'dispose'});}
 }
+const typedArray=Object.getPrototypeOf(Uint8Array.prototype);
+const typeName=Object.getOwnPropertyDescriptor(typedArray,Symbol.toStringTag).get;
+const elements=Object.getOwnPropertyDescriptor(typedArray,'length').get;
 export class DataTexture extends Texture {
   constructor(data,width=1,height=1,format=K.RGBAFormat,type=K.UnsignedByteType,mapping,wrapS,wrapT,magFilter=K.NearestFilter,minFilter=K.NearestFilter,anisotropy,colorSpace){
     super({data,width,height},mapping,wrapS,wrapT,magFilter,minFilter,format,type,anisotropy,colorSpace);
     this.isDataTexture=true;this.flipY=false;this.generateMipmaps=false;this.unpackAlignment=1;
+  }
+  // Announce a rectangle after writing its RGBA values into the backing
+  // array. Every renderer tracks its own version of this shared texture.
+  updateRegion(x,y,width,height){
+    const image=this.image,data=image?.data;
+    const kind=ArrayBuffer.isView(data)&&typeName.call(data);
+    const supported=this.type===K.UnsignedByteType?(kind==='Uint8Array'||kind==='Uint8ClampedArray'):
+      this.type===K.HalfFloatType&&(kind==='Uint16Array'||kind==='Float32Array');
+    if(!supported||this.format!==K.RGBAFormat||!Number.isSafeInteger(image.width)||!Number.isSafeInteger(image.height)||
+       image.width<1||image.height<1||elements.call(data)!==4*image.width*image.height){
+      throw new TypeError('Expected a complete RGBA data texture');
+    }
+    if(!Number.isInteger(x)||!Number.isInteger(y)||!Number.isInteger(width)||!Number.isInteger(height)||
+      x<0||y<0||width<=0||height<=0||x+width>image.width||y+height>image.height){
+      throw new RangeError('Invalid data texture region');
+    }
+    this.needsUpdate=true;
+    this.updateRect={x,y,width,height,version:this.version};
+    return this;
   }
 }
 export class CanvasTexture extends Texture {constructor(...args){super(...args);this.isCanvasTexture=true;this.needsUpdate=true;}}
