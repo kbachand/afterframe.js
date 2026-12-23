@@ -133,7 +133,7 @@ export function linkProgramInputs(uniforms, custom, material, initial) {
     else if (Object.hasOwn(initial, name)) draw.push(input);
     else local.push(input);
   }
-  return (values, token) => {
+  return (values, token, batch) => {
     for (let i = 0; i < pass.length; i++) {
       const field = pass[i];
       if (field.token === token) continue;
@@ -142,7 +142,7 @@ export function linkProgramInputs(uniforms, custom, material, initial) {
     }
     for (let i = 0; i < draw.length; i++) {
       const field = draw[i], value = values[field.name];
-      if (value != null) field.write(value);
+      if (value != null) field.write(value, batch);
     }
     for (let i = 0; i < local.length; i++) {
       const field = local[i], value = material[field.name];
@@ -182,6 +182,25 @@ export function reflectGPUInputs(gl,p,tex){
       case gl.FLOAT_MAT4:write=v=>gl.uniformMatrix4fv(l,false,v.elements??v);break;
       case gl.SAMPLER_2D:case gl.SAMPLER_2D_SHADOW:break;
       default:throw Error('Unsupported active uniform '+name+' ('+type+')');
+    }
+    // Only shorten renderer-owned streams for programs proven to index by
+    // afTransformSlot. A custom uniform cell always uses its full input.
+    if(size>1&&(type===gl.FLOAT_MAT4||type===gl.FLOAT_MAT3)){
+      const field=type===gl.FLOAT_MAT3 ? (name==='afNormals'?'normals':null)
+        : name==='afViews'?'views':name==='afWorlds'?'worlds':null;
+      if(field){
+        const width=type===gl.FLOAT_MAT3?9:16, full=write;
+        write=(v,batch)=>{
+          const count=batch?.liveSlots;
+          if(!Number.isInteger(count)||count<=0||count>=size||batch[field]!==v||v.length!==size*width){
+            full(v);
+            return;
+          }
+          // WebGL 2 takes offsets and lengths in floats, not bytes.
+          if(width===9)gl.uniformMatrix3fv(l,false,v,0,count*width);
+          else gl.uniformMatrix4fv(l,false,v,0,count*width);
+        };
+      }
     }
     if(size>1&&[gl.FLOAT,gl.FLOAT_VEC2,gl.FLOAT_VEC3,gl.FLOAT_VEC4].includes(type)){
       const width=type===gl.FLOAT?1:type===gl.FLOAT_VEC2?2:type===gl.FLOAT_VEC3?3:4;
@@ -286,7 +305,7 @@ export function linkDrawFiber(renderer, program, inputs, custom, material, initi
       state.program = program;
     }
     bindMaterial(gl, material, object, depth, state);
-    bind(frame.u, frame.token);
+    bind(frame.u, frame.token, program.slotIndexed === true ? object.transformBatch : undefined);
     // The same program, bound inputs and VAO produce identical clip-space
     // depths in both draws. LEQUAL retains the normal tie-breaking order.
     if (opaque && material.depthPrepass && mode === gl.TRIANGLES) {

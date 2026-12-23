@@ -7,7 +7,7 @@ import { createPrograms } from './program_store.js';
 import { createTextureStore } from './texture_store.js';
 import { createVertexStore } from './vertex_store.js';
 import { collectLighting,clipPlanes,culled,drawShadow } from './lighting.js';
-import { Matrix3,Matrix4,Vector2,Vector3,Color } from './math.js';
+import { Matrix3,Matrix4,Vector2,Color } from './math.js';
 import { Mesh,InstancedMesh,OrthographicCamera } from './graph.js';
 import { PlaneGeometry } from './geometry.js';
 import { BufferGeometry } from './geometry_buffers.js';
@@ -15,7 +15,7 @@ import { ShaderMaterial,MeshDepthMaterial,WebGLRenderTarget,UniformsUtils } from
 import { ShaderLib } from './shaders.js';
 import { SRGBColorSpace,HalfFloatType } from './constants.js';
 
-const identity=new Matrix3(),origin=new Vector3();
+const identity=new Matrix3();
 const renderStats=()=>({frame:0,calls:0,triangles:0,points:0,lines:0,prepassCalls:0,prepassTriangles:0});
 function info(){
   return {programs:[],autoReset:true,memory:{textures:0,geometries:0},render:renderStats(),
@@ -24,28 +24,46 @@ function info(){
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
 function orderOpaque(a,b){return a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
 function orderAlpha(a,b){return a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id;}
-function frameList(scene,camera,shadow=false,batches=null,renderer=null){
-  const opaque=[],glass=[],alpha=[];
+// Reuse render records across frames without retaining meshes or materials.
+// Nested renders borrow their own lists until the outer pass has finished.
+class RenderList {
+  opaque=[];glass=[];alpha=[];items=[];count=0;
+  push(o,m,group,z,shadow,batches){
+    if(!m?.visible)return;
+    const target=shadow?this.opaque:m.transmission>0?this.glass:m.transparent?this.alpha:this.opaque;
+    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0};
+    item.o=o;item.m=m;item.group=group;item.z=z;
+    item.cluster=batches?.size&&target===this.opaque&&!group?opaqueGroupKey(batches,o,m):0;
+    target.push(item);
+  }
+  clear(){
+    for(let i=0;i<this.count;i++){
+      const item=this.items[i];
+      item.o=item.m=item.group=null;
+    }
+    this.opaque.length=this.glass.length=this.alpha.length=this.count=0;
+    // Avoid keeping a large pool after a one-off scene.
+    if(this.items.length>4096)this.items.length=4096;
+  }
+}
+function frameList(list,scene,camera,shadow=false,batches=null,renderer=null,scratch=null){
   let planes;
   function visit(o){
     if(!o.geometry||!o.material||!o.layers.test(camera.layers)||(shadow&&!o.castShadow))return;
     if(o.frustumCulled&&culled(o,planes??=clipPlanes(camera)))return;
-    const z=-origin.setFromMatrixPosition(o.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
-    const push=(m,group)=>{
-      if(!m?.visible)return;
-      const target=shadow?opaque:m.transmission>0?glass:m.transparent?alpha:opaque;
-      const cluster=batches?.size&&target===opaque&&!group?opaqueGroupKey(batches,o,m):0;
-      target.push({o,m,group,z,cluster});
-    };
-    if(Array.isArray(o.material))for(const g of o.geometry.groups)push(o.material[g.materialIndex],g);
-    else push(o.material,null);
+    // Only the projected depth participates in the stable draw order.
+    const e=camera.matrixWorldInverse.elements,v=o.matrixWorld.elements,x=v[12],y=v[13],z=v[14];
+    const w=1/(x*e[3]+y*e[7]+z*e[11]+e[15]);
+    const depth=-(x*e[2]+y*e[6]+z*e[10]+e[14])*w;
+    if(Array.isArray(o.material))for(const g of o.geometry.groups)list.push(o,o.material[g.materialIndex],g,depth,shadow,batches);
+    else list.push(o,o.material,null,depth,shadow,batches);
   }
   let frame;
-  if(renderer)frame=collectLighting(scene,camera,renderer,visit);
+  if(renderer)frame=collectLighting(scene,camera,renderer,visit,scratch);
   else scene.traverseVisible(visit);
-  if(opaque.length>1)opaque.sort(orderOpaque);
-  if(alpha.length>1)alpha.sort(orderAlpha);
-  return {opaque,alpha,glass,frame};
+  if(list.opaque.length>1)list.opaque.sort(orderOpaque);
+  if(list.alpha.length>1)list.alpha.sort(orderAlpha);
+  return frame;
 }
 function depthOf(o,m,cache){
   if(o.customDepthMaterial)return o.customDepthMaterial;
@@ -267,17 +285,30 @@ export class AfterframeRenderer {
     if(this.info.autoReset)this.info.reset();this.info.render.frame++;
     if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
     if(!camera.parent)camera.updateMatrixWorld();
+    const scratch=this.renderScratch??{list:new RenderList(),lights:{}};
+    this.renderScratch=null;
+    try{this.renderPass(scene,camera,scratch);}
+    finally{
+      scratch.list.clear();
+      this.renderScratch=scratch;
+    }
+  }
+  renderPass(scene,camera,{list,lights}){
     // With shadows disabled the light and visibility walks see the same
     // world state. Shadow callbacks can edit that state, so keep a late
     // visibility walk when shadow rendering is enabled.
-    const visible=this.shadowMap.enabled?null:frameList(scene,camera,false,this.batches,this);
-    const frame=visible?visible.frame:collectLighting(scene,camera,this);
+    const separate=this.shadowMap.enabled;
+    const frame=separate?collectLighting(scene,camera,this,null,lights)
+      :frameList(list,scene,camera,false,this.batches,this,lights);
     if(frame.shadow)drawShadow(this,frame,shadowCamera=>{
       const shadowFrame={key:0,local:[],directional:[],token:{},u:{viewMatrix:shadowCamera.matrixWorldInverse,
         projectionMatrix:shadowCamera.projectionMatrix,cameraPosition:shadowCamera.position}};
-      for(const item of frameList(scene,shadowCamera,true).opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
+      frameList(list,scene,shadowCamera,true);
+      for(const item of list.opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
+      list.clear();
     });
-    const {opaque,glass,alpha}=visible??frameList(scene,camera,false,this.batches);
+    if(separate)frameList(list,scene,camera,false,this.batches);
+    const {opaque,glass,alpha}=list;
     const drawList=(list,f,transforms)=>{
       for(let i=0;i<list.length;){
         let item=list[i],count=0;

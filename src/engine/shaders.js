@@ -52,9 +52,17 @@ const lightLoop = `
   for(int j=0;j<AF_LOCAL;j++){
     vec3 delta=afLamps[j].xyz-geometryPosition;
     float d=max(length(delta),.045),radius=afLamps[j].w;
+    #ifdef AF_BOUNDED_LIGHTS
+      // Outside the finite radius the attenuation below is exactly zero.
+      // Keep unlimited lights (radius zero) and the original near-field falloff.
+      if(radius>0. && d>=radius)continue;
+    #endif
     float atten=1./max(.03,pow(d,afEmission[j].w));
     if(radius>0.)atten*=pow(clamp(1.-pow(d/radius,4.),0.,1.),2.);
     if(afCone[j].w>-.999)atten*=smoothstep(afCone[j].w,afSpread[j],dot(-delta/d,afCone[j].xyz));
+    #ifdef AF_BOUNDED_LIGHTS
+      if(atten==0.)continue;
+    #endif
     AfLight source=AfLight(delta/d,afEmission[j].rgb*atten);
     RE_Direct(source,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
   }
@@ -154,8 +162,16 @@ void main(){
   afReflection+=vec3(1.6,1.5,1.42)*afSoftbox;
   vec3 afF=mix(material.f0,vec3(1.),pow(1.-facing,5.));
   reflectedLight.indirectSpecular=afReflection*afF*(1.-material.rough*.65)*envMapIntensity;
+  #ifdef AF_SKIP_SHEEN
+  vec3 sheenSpecularIndirect=vec3(0.);
+  #else
   vec3 sheenSpecularIndirect=sheen*material.sheenColor*pow(1.-facing,mix(4.,2.,material.sheenRoughness))*.32;
+  #endif
+  #ifdef AF_SKIP_COAT
+  vec3 clearcoatSpecularIndirect=vec3(0.);
+  #else
   vec3 clearcoatSpecularIndirect=material.clearcoat*afReflection*(1.-.52*material.clearcoatRoughness)*mix(.04,1.,pow(1.-facing,5.));
+  #endif
   #include <lights_fragment_begin>
   #include <lights_fragment_end>
   #include <aomap_fragment>
@@ -261,6 +277,15 @@ export const ShaderChunk={
   colorspace_fragment:'#ifdef AF_OUTPUT\n gl_FragColor.rgb=afEncode(gl_FragColor.rgb);\n#endif',
   premultiplied_alpha_fragment:'#ifdef PREMULTIPLIED_ALPHA\n gl_FragColor.rgb*=gl_FragColor.a;\n#endif'
 };
+// Only specialize unmodified engine sources. Extension chunks can change
+// alpha, the light response, material weights or the meaning of a slot.
+const defaults = Object.entries(ShaderChunk);
+export function stockStages(recipe, material) {
+  return recipe.vertexShader === vertexShader && recipe.fragmentShader === surface &&
+    !Object.keys(recipe.uniforms).length &&
+    Object.entries(material.defines ?? {}).every(([k,v]) => (k==='STANDARD'||k==='PHYSICAL') && v==='') &&
+    defaults.every(([k,v]) => ShaderChunk[k] === v);
+}
 const shared=`
 precision highp float;
 precision highp int;

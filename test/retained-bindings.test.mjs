@@ -275,3 +275,45 @@ test('a retained layout observes array type changes in both programs sharing one
   position.itemSize = 5;
   assert.throws(draw, /Invalid vertex layout/);
 });
+
+test('nested renders and throwing hooks cannot change or retain the active queue', t => {
+  const {scene, camera, mesh, renderer, draw, stats} = setup(t);
+  const other = new Scene(), nested = new InstancedMesh(mesh.geometry,mesh.material,1);
+  nested.frustumCulled=false;
+  nested.instanceMatrix.array[12]=17;
+  other.add(nested);
+  mesh.onBeforeRender=()=>renderer.render(other,camera);
+  draw();
+  assert.deepEqual(stats.draws.map(s=>s[2]),[17,0]);
+  const pool=renderer.renderScratch.list, first=pool.items[0];
+  assert.equal(first.o,null);
+  mesh.onBeforeRender=()=>{throw Error('interruption');};
+  assert.throws(draw,/interruption/);
+  assert.equal(first.m,null);
+  assert.equal(pool.opaque.length,0);
+  assert.equal(pool.count,0);
+  mesh.onBeforeRender=()=>{};
+  draw();
+  assert.equal(renderer.renderScratch.list.items[0],first);
+  assert.equal(stats.draws.length,3);
+});
+
+test('lighting vector reuse resets spot cones when the next frame has point lights', t => {
+  const {scene,renderer,camera}=setup(t);
+  const light=new PointLight(0xffffff,5,8),scratch={};
+  light.isSpotLight=true;
+  light.target=camera;
+  light.angle=.7;
+  light.penumbra=.1;
+  scene.add(light);
+  const a=collectLighting(scene,camera,renderer,null,scratch);
+  assert.ok(a.u.afSpread[0]>0);
+  light.isSpotLight=false;
+  const b=collectLighting(scene,camera,renderer,null,scratch);
+  assert.equal(b.u.afCone,a.u.afCone);
+  assert.deepEqual([...b.u.afCone],[0,0,0,-1]);
+  assert.deepEqual([...b.u.afSpread],[0]);
+  assert.notEqual(a.token,b.token);
+  scene.remove(light);
+  assert.equal(collectLighting(scene,camera,renderer,null,scratch).u.afLamps,undefined);
+});

@@ -49,7 +49,7 @@ export function registerInstanceBatch(registry, objects, {shaderCompatible = fal
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.afTransformSlot = new InstancedBufferAttribute(new Uint8Array(capacity), 1).setUsage(DynamicDrawUsage);
   const batch = {
-    geometry, material, mesh, max, hook, capacity, dispose, previous:0, entries:objects.slice(),
+    geometry, material, mesh, max, hook, capacity, dispose, liveSlots:0, entries:objects.slice(),
     matrixRange:{start:0, count:0}, slotRange:{start:0, count:0},
     order:Array.from({length:slots}, () => ({})),
     item:{o:mesh, m:material, group:null},
@@ -140,8 +140,9 @@ export function prepareInstanceRun(registry, list, start, camera) {
     normals.set(o.normalMatrix.elements, slot * 9);
   }
   // A shorter run can overwrite data for slots it no longer uses.
-  for (let i = end - start; i < batch.previous; i++) order[i].offset = -1;
-  batch.previous = end - start;
+  for (let i = end - start; i < batch.liveSlots; i++) order[i].offset = -1;
+  // Slot indices are dense within this run, regardless of instance counts.
+  batch.liveSlots = end - start;
   if (matrixEnd) markRange(mesh.instanceMatrix, batch.matrixRange, matrixStart, matrixEnd);
   if (slotEnd) markRange(mesh.afTransformSlot, batch.slotRange, slotStart, slotEnd);
   mesh.matrixWorld.copy(first.matrixWorld);

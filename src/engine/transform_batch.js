@@ -54,7 +54,7 @@ export function registerTransformBatch(registry, objects, {groupOpaque = false} 
   merged.setAttribute('afTransformSlot', new BufferAttribute(slots, 1));
   const mesh = new Mesh(merged, material);
   const batch = {
-    mesh, material, entries:[], order:[], dispose, groupOpaque:groupOpaque === true,
+    mesh, material, entries:[], order:[], dispose, groupOpaque:groupOpaque === true, liveSlots:0,
     item:{o:mesh, m:material, group:null},
     views:new Float32Array(16 * TRANSFORM_SLOTS),
     worlds:new Float32Array(16 * TRANSFORM_SLOTS),
@@ -129,12 +129,15 @@ export function prepareTransformRun(registry, list, start, camera) {
   }
   const count = end - start;
   if (count < 2) return 0;
-  let changed = order.length !== count;
+  let changed = order.length !== count, liveSlots = 0;
   order.length = count;
   for (let i = 0; i < count; i++) {
     const o = list[start + i].o, entry = registry.get(o);
     if (order[i] !== entry) { order[i] = entry; changed = true; }
     const slot = entry.slot;
+    // The merged vertices retain their original slot even when earlier
+    // objects are culled. A uniform prefix must cover the highest live slot.
+    liveSlots = Math.max(liveSlots, slot + 1);
     o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, o.matrixWorld);
     o.normalMatrix.getNormalMatrix(o.modelViewMatrix);
     views.set(o.modelViewMatrix.elements, slot * 16);
@@ -153,6 +156,7 @@ export function prepareTransformRun(registry, list, start, camera) {
     index.needsUpdate = true;
     mesh.geometry.setDrawRange(0, offset);
   }
+  batch.liveSlots = liveSlots;
   mesh.receiveShadow = receive;
   return count;
 }
