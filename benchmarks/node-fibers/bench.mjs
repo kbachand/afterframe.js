@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {registerHooks} from 'node:module';
 import {arch, cpus, platform} from 'node:os';
-import {fileURLToPath} from 'node:url';
+import {reference} from './reference.mjs';
 import {parseArgs} from 'node:util';
 import * as current from '../../src/engine/index.js';
 import {loadTimeline} from '../../src/animation.mjs';
@@ -13,33 +11,6 @@ import {loadTimeline} from '../../src/animation.mjs';
 const {values: {revision}} = parseArgs({options: {
   revision: {type: 'string', default: '82f42709e4ebfea120a2767bc4bd047dc5baf812'}
 }});
-if (!/^[0-9a-f]{40}$/.test(revision)) throw new TypeError('Expected a full Git commit ID');
-const root = fileURLToPath(new URL('../../', import.meta.url));
-const prefix = 'reference://local/src/';
-async function reference() {
-  const hooks = registerHooks({
-    resolve(name, context, next) {
-      if (name.startsWith(prefix) || context.parentURL?.startsWith(prefix)) {
-        const url = new URL(name, context.parentURL).href;
-        if (url.startsWith(prefix)) return {url, shortCircuit: true};
-      }
-      return next(name, context);
-    },
-    load(url, context, next) {
-      if (!url.startsWith(prefix)) return next(url, context);
-      const path = new URL(url).pathname.slice(1);
-      const source = execFileSync('git', ['show', revision + ':' + path], {cwd: root, encoding: 'utf8'});
-      return {format: 'module', shortCircuit: true, source};
-    }
-  });
-  try {
-    const engine = await import(prefix + 'engine/index.js');
-    const {loadTimeline} = await import(prefix + 'animation.mjs');
-    return {engine, loadTimeline};
-  } finally {
-    hooks.deregister();
-  }
-}
 
 const rows = 1024, groups = 32, rounds = 8, frames = 96, warmup = 128;
 function scene({engine, loadTimeline}) {
@@ -97,7 +68,7 @@ function compare(a, b) {
   assert.equal(a.mesh.boundingSphere?.radius, b.mesh.boundingSphere?.radius);
 }
 
-const before = await reference(), after = {engine: current, loadTimeline};
+const before = await reference(revision), after = {engine: current, loadTimeline};
 const modes = ['held', 'repair', 'moving'];
 const result = {
   revision, node: process.version, platform: platform(), arch: arch(), cpu: cpus()[0].model,

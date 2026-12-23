@@ -4,9 +4,18 @@ A single `InstancedMesh` lets the GPU draw many copies with one call. If a camer
 
 ## Try Port Meridian
 
-From the repository root run `python -m http.server 8000 --bind 127.0.0.1` and open [the waterfront](http://127.0.0.1:8000/examples/instance-cells/). The [example](../examples/instance-cells/city.js) generates 2,856 buildings, their windows, the quays, lamps and three bridges. It runs directly in a WebGL 2 browser with no package installation.
+[![Port Meridian at sunset, with a suspension bridge spanning two illuminated quays](images/port-meridian.png)](../examples/instance-cells/)
 
-Choose **Harbor**, **District** or **Whole city**, then switch between **Full batches** and **Cells**. **Skipped** is the reduction in submitted triangles relative to the three original batches. **Compare pixels** renders both paths at the same size and compares every RGBA pixel. Readback blocks the GPU and only runs when requested.
+From the repository root run `python -m http.server 8000 --bind 127.0.0.1` and open [the waterfront](http://127.0.0.1:8000/examples/instance-cells/) in a WebGL 2 browser. To reproduce the README image, use [the clean harbor view](http://127.0.0.1:8000/examples/instance-cells/?still) at 1680 × 950 and a device pixel ratio of 1. The scene generates its own geometry, lighting, sky and water. No image files are loaded.
+
+Choose **Harbor**, **Bridge** or **Whole city**. Switch between **Full batches** and **Cells**. **Skipped** measures the reduction in submitted triangles across the complete frame. **Compare pixels** renders both paths at the same size and checks every RGBA pixel. GPU readback runs only when requested.
+
+### How the waterfront is drawn
+
+- The [city generator](../examples/instance-cells/city.js) places 1,892 buildings on two shores. Floor height, glass, blinds and lit rooms depend on the building transform. Their appearance stays stable when instance IDs change. Sorting both paths by the same cell key keeps the draw order stable where thin details tie in depth.
+- The [suspension bridge](../examples/instance-cells/bridge.js) includes hangers, a truss deck and traffic. Five [ferries](../examples/instance-cells/quays.js) sit among the landing stages. The three opaque batches share a unit box. Their material hooks move no vertices, so the example specifies `displacement: 0`.
+- A mirrored camera renders those batches at 72% of the drawing buffer dimensions. [Water](../examples/instance-cells/harbor.js) distorts the reflected city, mixes in the [sky](../examples/instance-cells/sky.js) through uncovered pixels and adds wakes near the two closest boats. The eye camera draws the same city, the sky and water, and one depth-tested batch for the glow of visible lamps.
+- The last pass combines four filtered samples per output pixel. `planPassResolution` caps the intermediate image at the device budget. It requests up to 1.25× on compact profiles and 1.75× otherwise. The renderer redraws on input, resize and context restoration. This example uses a static sunset and a level water plane.
 
 ## Prepare a large mesh across browser tasks
 
@@ -93,12 +102,13 @@ The first command needs only Node.js. The optional [browser setup](../BENCHMARKI
 
 ### Observed work per frame
 
-Desktop Edge and Firefox produced these results at 980 × 505 drawing pixels with eight-unit cells. WebKit also matched every pixel at its own canvas dimensions. The checks compare images within each browser. Toolbar wrapping, fonts and the resulting canvas aspect can change cell counts.
+At a 980 × 700 CSS viewport, Edge produced a 980 × 505 drawing buffer with six-unit cells. The totals include the mirror, main camera and final image pass. All three views matched pixel for pixel within Edge, Firefox and WebKit. Fonts and wrapping can change canvas dimensions and cell counts across browsers.
 
-| View | Original draws | Cell draws | Original triangles | Cell triangles | Pixels changed |
+| View | Full draws | Cell draws | Full triangles | Cell triangles | Pixels changed |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Harbor | 3 | 72 | 96,084 | 31,332 | 0 |
-| District | 3 | 126 | 96,084 | 55,080 | 0 |
-| Whole city | 3 | 215 | 96,084 | 96,084 | 0 |
+| Harbor | 9 | 490 | 303,904 | 213,268 | 0 |
+| Bridge | 9 | 373 | 303,904 | 180,688 | 0 |
+| Whole city | 9 | 901 | 303,904 | 303,904 | 0 |
+| Harbor at 390 × 544 | 9 | 303 | 303,904 | 176,584 | 0 |
 
-Harbor submitted 66.3% fewer triangles. Whole city kept all geometry and required 212 more calls. Use larger cells when submission overhead dominates. Keep the original batch when most instances are usually visible. Smaller cells can help when each instance contains expensive geometry and the camera sees a small region. Account for extra buffers, partition construction and each additional pass. Measure frame time on target hardware separately before drawing conclusions about speed.
+The harbor camera skipped 29.8% of the triangles on desktop and 41.9% at the smaller size. The bridge camera skipped 40.5%. The whole city retained every triangle and needed 892 extra calls. Prefer full batches when most of the city is visible or when submission cost dominates. A triangle count alone cannot predict frame time. Profile the camera paths on your target hardware before choosing a cell size.

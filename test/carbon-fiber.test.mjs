@@ -110,3 +110,30 @@ test('fixed ceilings preserve the original policy and tolerate a disconnected de
   assert(bad.monitor.begin(20),'the failed binding closed its timing scope');
   bad.monitor.end();bad.dispose();old.dispose();link.dispose();
 });
+
+test('a bare Carbon vector matches its compiled equivalent across promotions, overload and reset',()=>{
+  const options={targetMs:20,maxScale:1.45,minScale:.63};
+  const bare=createCarbonFiber(null,options);
+  const linked=createCarbonFiber(null,{...options,nodes:{quality:{op:'multiply',args:['tier',.5]}},
+    bindings:{quality:{cell:{value:0}}}});
+  for(const [interval,cpu,gpu] of [[20,4,5],[32,23,25],[20,3,null],[20,2,4]]){
+    for(let i=0;i<600;i++){
+      for(const q of [bare,linked])q.monitor.record(interval,cpu,gpu);
+      assert.equal(bare.sync(),linked.sync());
+      assert.deepEqual(bare.values,linked.values);
+    }
+  }
+  bare.values.fill(-1);
+  assert.equal(bare.sync(),false);
+  assert.equal(bare.sync(true),true);
+  assert.deepEqual(bare.values,linked.values);
+  bare.reset();linked.reset();
+  assert.deepEqual(bare.values,linked.values);
+  for(let i=0;i<28;i++)bare.monitor.record(20,2,3);
+  structuredClone(bare.values,{transfer:[bare.values.buffer]});
+  assert.throws(()=>bare.begin(0),/storage changed/);
+  assert(bare.monitor.begin(20));
+  bare.monitor.end();
+  bare.dispose();linked.dispose();
+  assert.throws(()=>createCarbonFiber(null,{nodes:{invalid:{op:'add',args:['missing',1]}}}),/Unknown/);
+});

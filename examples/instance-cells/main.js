@@ -6,25 +6,30 @@ const byId = id => document.getElementById(id);
 const format = value => value.toLocaleString('en-US');
 
 export function mountCity() {
-  const renderer = new AfterframeRenderer({canvas, limitPixels: true, antialias: true});
+  const renderer = new AfterframeRenderer({canvas, alpha:true, limitPixels: true, antialias: false});
   const city = createCity();
-  const {scene, camera, batch, cells} = city;
+  const {batch, cells} = city;
   const gl = renderer.getContext();
   const listeners = new AbortController();
   const options = {signal: listeners.signal};
-  let mode = 'cells', view = 'harbor', baseline;
+  const query = new URLSearchParams(location.search);
+  const initial = query.get('view');
+  let mode = 'cells', view = ['crossing', 'wide'].includes(initial) ? initial : 'harbor', baseline;
+  document.body.classList.toggle('still', query.has('still'));
 
   function draw(path) {
     batch.visible = path === 'batch';
     cells.visible = path === 'cells';
-    renderer.render(scene, camera);
-    const {calls, triangles} = renderer.info.render;
-    return {calls, triangles};
+    return city.draw(renderer);
   }
 
   function refresh() {
     if (renderer.lost) return;
     city.frame(view, gl.drawingBufferWidth / gl.drawingBufferHeight);
+    if (document.body.classList.contains('still')) {
+      draw(mode);
+      return;
+    }
     baseline ??= draw('batch');
     const current = draw(mode);
     byId('calls').textContent = format(current.calls);

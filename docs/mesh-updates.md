@@ -4,6 +4,30 @@ Use `renderer.updateInstances(first, matrices)` when a few copies of an
 [indexed mesh](../MESH_RENDERER.md) move. The renderer retains the vertex and
 index buffers, updates the affected transforms, and draws the batch together.
 
+## Edit a scene graph mesh
+
+For a scene graph `InstancedMesh`, use `createInstanceUpdates`. The packed setters accept one or more consecutive XYZ or RGB triples. Each call validates the whole input before writing its first row. Use `setPosition` and `setColor` for isolated changes.
+
+```js
+import {
+  BoxGeometry, Color, InstancedMesh, MeshStandardMaterial, createInstanceUpdates
+} from '../src/engine/index.js';
+
+const boxes = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 12);
+boxes.setColorAt(0, new Color(1, 1, 1)); // Allocate instance colors before linking.
+const edits = createInstanceUpdates(boxes);
+const positions = new Float32Array([2, 1, 0, 3, 1, 0]);
+const colors = new Float32Array([1, .3, .1, .1, .4, 1]);
+
+// Edit instances 4 and 5. Reuse the source arrays for the next frame.
+const changedComponents = edits.setPositions(4, positions).setColors(4, colors).flush();
+// Call edits.dispose() when the application releases the mesh.
+```
+
+The first argument is a zero-based row within allocated capacity. Pass a nonempty, non-shared `Float32Array` of finite values with three components per row. Subarrays work. Overlapping source and destination views use a snapshot so an in-place shift keeps its original values. Position edits retain rotation and scale. Color edits require a color buffer. Each setter returns the editor.
+
+Changes are immediately readable on the CPU. Call `flush()` before drawing to publish the changed scalar components and receive their count. Repeating a value or reverting an edit before flushing avoids unnecessary uploads. Storage changes require reconnecting the editor. See [CPU measurements and limitations](../benchmarks/mesh-updates/README.md).
+
 ## Move one of two objects
 
 Serve this example from a page beside the repository's `src/` directory.

@@ -1,5 +1,29 @@
 # Shared vector outputs and mesh updates
 
+## Propagate independent changes
+
+[Vector graphs](../../docs/vector-graphs.md) can connect a single timeline to multiple independent controls. The [paired recording](propagation.json) measures 16 branches. Each blends two directions, normalizes the result, reflects a ray and scales its color. One node fiber drives 32 three-component uniform cells through 64 operations.
+
+| Signals changing per sample | Revision `dbc56f7` | Updated | CPU time saved |
+| --- | ---: | ---: | ---: |
+| None | 1.281 µs | 1.173 µs | 8.4% |
+| One of 16 | 6.383 µs | 1.643 µs | 74.3% |
+| All 16 | 6.186 µs | 5.074 µs | 18.0% |
+
+The largest gain occurs when only one signal moves. A connection can run four operations and reuse the other 60. The timeline still samples all 16 tracks and the fiber still checks all 32 destinations. Continuous motion uses a sequential pass when every instruction is due.
+
+Run the following command at the repository root with Node 24, Git and revision `dbc56f7` available locally.
+
+```sh
+node benchmarks/node-fibers/propagation.mjs
+```
+
+The benchmark compares returned poses and every output for 128 samples, including external edits to the destination arrays. Both versions then warm up for 2,048 samples each. It alternates execution order through 12 paired blocks of 2,048 samples and checks all outputs after each pair. The table reports median block means on Node 24.22.3, Windows x64 and an Intel Core i7-8700K. Timings include timeline sampling, vector math and destination validation and repair. They exclude setup, output comparisons, rendering and GPU work. The small held-pose difference can vary with system load.
+
+## Shared mesh workload
+
+The [latest mesh update comparison](../mesh-updates/README.md) covers contiguous instance rows and sparse external edits. The earlier runs below use the same connected workload.
+
 This CPU benchmark measures one connected node fiber updating 1,024 instances. It uses 32 animated position groups, a common RGB tint and a custom scalar attribute. Each sample visits 3,072 destinations. The mesh starts with a bounding sphere so moving rows also exercise conservative bounds updates.
 
 ## Packed position and color updates

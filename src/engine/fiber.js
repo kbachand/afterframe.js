@@ -89,7 +89,7 @@ export function createFiber(timeline, slots) {
           c.scalar = values[c.track];
           if (!Number.isFinite(c.scalar)) throw new RangeError('Nonfinite fiber sample');
           const previous = c.cell.value;
-          c.changed = previous !== c.scalar;
+          c.changed = !Object.is(previous, c.scalar);
           if (c.changed && (!Object.hasOwn(c.cell, 'value') || typeof previous !== 'number' ||
               (!c.setter && Object.isFrozen(c.cell)))) throw new TypeError('Invalid scalar fiber destination');
           continue;
@@ -107,7 +107,7 @@ export function createFiber(timeline, slots) {
         const c = connections[i];
         if (c.target) {
           for (let j = 0; j < c.names.length; j++) {
-            if (c.target[j] !== c.pending[j]) c.target[j] = c.pending[j];
+            if (!Object.is(c.target[j], c.pending[j])) c.target[j] = c.pending[j];
           }
         } else if (c.changed) c.cell.value = c.scalar;
       }

@@ -173,7 +173,7 @@ if (root) test('Port Meridian preserves WebGL pixels, including after resize and
       await page.route('**/*', async route => {
         const {pathname, origin} = new URL(route.request().url());
         if (origin !== 'http://127.0.0.1:4180' ||
-            !/^\/(examples\/instance-cells\/(index\.html|main\.js|city\.js)|src\/(engine\/)?[\w-]+\.m?js)$/.test(pathname)) {
+            !/^\/(examples\/instance-cells\/(index\.html|main\.js|city\.js|bridge\.js|sky\.js|harbor\.js|quays\.js)|src\/(engine\/)?[\w-]+\.m?js)$/.test(pathname)) {
           return route.abort();
         }
         let body = await readFile(new URL('..' + pathname, import.meta.url), 'utf8');
@@ -195,7 +195,7 @@ if (root) test('Port Meridian preserves WebGL pixels, including after resize and
         assert.equal(stats.changed, 0);
         if(process.env.AFTERFRAME_REPORT_CELLS) console.log(view, JSON.stringify(stats));
         assert(stats.colors > 100);
-        assert.equal(stats.calls[0], 3);
+        assert.equal(stats.calls[0], 9);
         assert(stats.calls[1] > stats.calls[0]);
         if (view === 'wide') assert.equal(stats.triangles[0], stats.triangles[1]);
         else assert(stats.triangles[1] < stats.triangles[0] * .8);
@@ -205,7 +205,7 @@ if (root) test('Port Meridian preserves WebGL pixels, including after resize and
       await measure('crossing');
       await measure('wide');
       await page.click('[data-mode="batch"]');
-      assert.equal(await page.textContent('#calls'), '3');
+      assert.equal(await page.textContent('#calls'), '9');
       await page.click('#compare');
       assert.match(await page.textContent('#result'), /^0 of /);
       await page.click('[data-mode="cells"]');

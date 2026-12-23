@@ -2,6 +2,24 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
+## Vector and mesh updates
+
+[Session B](reference/edge-159-vector-b.json) and [session C](reference/edge-159-vector-c.json) used the same engine digest, Windows, Edge 159.0.4402.78 and a GTX 1080 Ti. Each engine drew 576 moving cubes at 960 × 540 in one call, submitting 6,912 triangles and uploading 36,864 bytes. Both validation frames matched across all 36 runs.
+
+| Engine | CPU submit | Pose + submit | GPU B | GPU C | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Afterframe.js | 0.1200 ms | 0.1725 ms | 0.1106 ms | 0.0660 ms | 16.7300 ms |
+| Three.js 0.188.0 | 0.1350 ms | 0.1850 ms | 0.1213 ms | 0.0717 ms | 16.7300 ms |
+| Babylon.js 9.40.0 | 0.2500 ms | 0.3075 ms | 0.1183 ms | 0.0686 ms | 16.7275 ms |
+
+Afterframe used **11.1% less median CPU submission time** than Three.js and **52.0% less** than Babylon.js. It had the lowest CPU submission median in all 12 paired rounds. Frame intervals were similar. The GPU median was lower in 9 of 12 rounds against Three.js and 11 of 12 against Babylon.js. GPU readings varied substantially between sessions, so the table keeps them separate.
+
+[Session A](reference/edge-159-vector-a.json) preceded the final texture and shader utility edits. Its CPU submission medians were 0.1100, 0.1325 and 0.2375 ms respectively. The corresponding GPU medians were 0.0594, 0.0538 and 0.1132 ms, with Three.js ahead. Some individual GPU medians were near 0.01 ms and others exceeded 0.1 ms. The spread is too large for a consistent GPU ranking.
+
+Each session rotated engine order across six rounds. Each run recorded 180 CPU samples after 45 warm-up frames, followed by 60 separate GPU queries. CPU and frame interval columns report medians of the 12 run medians or p95 values. Each GPU column reports the median of six run medians. Reproduce with the setup below and `--measure --runs 6 --warmup 45 --frames 180 --gpu 60`. Check a recording with `node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-vector-b.json`, changing the filename for A or C.
+
+This benchmark updates every matrix and uses matching custom shaders. See the separate [vector propagation](../node-fibers/README.md) and [mesh edit](../mesh-updates/README.md) measurements for workloads with shared inputs and sparse writes.
+
 ## Physical shading and render list reuse
 
 On [0089834](https://github.com/kbachand/afterframe.js/tree/00898348b876aa4946c82c8e65c985fc82eeb4ca), the single moving batch had the following medians. The test still uses the same custom shader workload. The [physical light comparison](../light-volumes/README.md) separately measures the effect of changes to the standard shader.

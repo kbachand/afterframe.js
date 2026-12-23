@@ -54,12 +54,16 @@ function write(c, index, column, value) {
 function include(c, start, end) {
   const spans = c.spans;
   // Consecutive rows commonly extend the last span without a search.
-  if (c.used && start >= spans[c.used - 2] && start <= spans[c.used - 1] + c.mergeGap) {
-    if (end > spans[c.used - 1]) spans[c.used - 1] = end;
-    return;
-  }
   let i = 0;
-  while (i < c.used && spans[i + 1] + c.mergeGap < start) i += 2;
+  if (c.used && start >= spans[c.used - 2]) {
+    if (start <= spans[c.used - 1] + c.mergeGap) {
+      if (end > spans[c.used - 1]) spans[c.used - 1] = end;
+      return;
+    }
+    i = c.used;
+  } else {
+    while (i < c.used && spans[i + 1] + c.mergeGap < start) i += 2;
+  }
   let j = i;
   while (j < c.used && spans[j] <= end + c.mergeGap) {
     start = Math.min(start, spans[j]);
@@ -96,17 +100,20 @@ function flushChannel(c) {
     // undoing our own edit still needs to reach the GPU.
     const intervening = version !== c.attribute.version;
     c.indices[index] = 0;
-    let start = -1;
-    for (let j = 0; j < c.width; j++) {
-      if ((mask & (1 << j)) && (intervening || !Object.is(before[j], c.array[offset + j]))) {
-        if (start < 0) start = offset + j;
-        count++;
-      } else if (start >= 0) {
-        include(c, start, offset + j);
-        start = -1;
+    // Visit only the written components. Translation edits typically touch
+    // three entries near the end of a sixteen-component matrix.
+    let start = -1, end = 0;
+    for (let pending = mask; pending; pending &= pending - 1) {
+      const j = 31 - Math.clz32(pending & -pending);
+      if (!intervening && Object.is(before[j], c.array[offset + j])) continue;
+      if (start < 0 || end !== j) {
+        if (start >= 0) include(c, offset + start, offset + end);
+        start = j;
       }
+      end = j + 1;
+      count++;
     }
-    if (start >= 0) include(c, start, offset + c.width);
+    if (start >= 0) include(c, offset + start, offset + end);
   }
   c.size = 0;
   if (!count) return 0;
@@ -140,12 +147,46 @@ function words(array) {
   return new Uint32Array(buffer, start, (end - start) / 4);
 }
 
+// The connector finishes collecting destinations after linking a writer.
+// Discover sequential groups once, on the first sample.
+function sequential(indices) {
+  return indices.length >= 8 && indices.every((v, i) => v === indices[0] + i);
+}
+
 function linkTriples(c, values, indices, invalidate) {
   const data = c.words ??= words(c.array), source = words(values);
   const stride = c.width, column = invalidate ? 12 : 0;
+  let dense;
   return () => {
+    dense ??= stride - 3 <= c.mergeGap && sequential(indices);
     const x = source[0], y = source[1], z = source[2];
-    for (let i = 0; i < indices.length; i++) {
+    let i = 0;
+    if (dense) {
+      const first = indices[0], stop = first + indices.length;
+      let index = first, base = first * stride + column;
+      while (index < stop && data[base] === x && data[base + 1] === y && data[base + 2] === z) {
+        index++; base += stride;
+      }
+      if (index === stop) return;
+      // Consecutive complete writes join without an intervening range.
+      // For insertions before the tail preserve the bounded union order.
+      if (!c.used || base >= c.spans[c.used - 2]) {
+        const start = base, at = index;
+        while (index < stop && data[base] !== x && data[base + 1] !== y && data[base + 2] !== z) {
+          data[base] = x;
+          data[base + 1] = y;
+          data[base + 2] = z;
+          if (invalidate) invalidate(index);
+          index++; base += stride;
+        }
+        if (index !== at) {
+          include(c, start, base - stride + 3);
+          c.size += (index - at) * 3;
+        }
+      }
+      i = index - first;
+    }
+    for (; i < indices.length; i++) {
       const index = indices[i], base = index * stride + column;
       const dx = data[base] !== x, dy = data[base + 1] !== y, dz = data[base + 2] !== z;
       if (!(dx || dy || dz)) continue;
@@ -168,8 +209,22 @@ function linkTriples(c, values, indices, invalidate) {
 // so record the final upload intervals directly instead of saving old rows.
 function linkRows(c, input, indices, invalidate) {
   const {array, width: stride} = c, width = input.width, column = invalidate ? 12 : 0;
+  let dense;
   if (width === 1) return () => {
     const value = Math.fround(input.value);
+    dense ??= sequential(indices);
+    if (dense && (!c.used || indices[0] >= c.spans[c.used - 2])) {
+      const end = indices[0] + indices.length;
+      let at = indices[0];
+      while (at < end) {
+        if (Object.is(array[at], value)) { at++; continue; }
+        const start = at;
+        do { array[at++] = value; } while (at < end && !Object.is(array[at], value));
+        c.size += at - start;
+        include(c, start, at);
+      }
+      return;
+    }
     for (let i = 0; i < indices.length; i++) {
       const at = indices[i];
       if (Object.is(array[at], value)) continue;
@@ -341,6 +396,31 @@ function instanceEdits(mesh, expandBounds, mergeGap, linked) {
     validate();
     if (!Number.isSafeInteger(index) || index < 0 || index >= capacity) throw new RangeError('Index outside instance capacity');
   }
+  // Validate every component before any writes, including when a range
+  // crosses the visible instance count. Overlapping source and destination
+  // views read the original vectors, even for a forward in-place shift.
+  function setTriples(target, first, values, column) {
+    validate();
+    if (!target) throw new TypeError('Initialize instanceColor before connecting');
+    const {buffer, start, end} = floatStorage(values);
+    const count = (end - start) / 12;
+    if (!Number.isSafeInteger(first) || first < 0 || !Number.isInteger(count) ||
+        count < 1 || first + count > capacity) throw new RangeError('Expected complete xyz or RGB rows within capacity');
+    const length = count * 3;
+    for (let i = 0; i < length; i++) {
+      if (!Number.isFinite(values[i])) throw new RangeError('Instance component must fit in a finite float32');
+    }
+    const dest = floatStorage(target.array);
+    const data = buffer === dest.buffer && start < dest.end && dest.start < end
+      ? new Float32Array(buffer, start, length).slice() : values;
+    for (let j = 0, index = first; j < length; j += 3, index++) {
+      let moved = write(target, index, column, data[j]);
+      moved = write(target, index, column + 1, data[j + 1]) || moved;
+      moved = write(target, index, column + 2, data[j + 2]) || moved;
+      if (column && moved) invalidate(index);
+    }
+    return api;
+  }
   function flush() {
     if (!linked) validate();
     if (mesh.count !== previousCount) {
@@ -368,6 +448,8 @@ function instanceEdits(mesh, expandBounds, mergeGap, linked) {
     }
   } : {
     validate, flush, dispose,
+    setPositions(first, xyz) { return setTriples(matrices, first, xyz, 12); },
+    setColors(first, rgb) { return setTriples(colors, first, rgb, 0); },
     setPosition(index, x, y, z) {
       check(index);
       x = component(x); y = component(y); z = component(z);

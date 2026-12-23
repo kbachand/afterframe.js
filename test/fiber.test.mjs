@@ -136,3 +136,21 @@ test('matrix arrays retain the full caller-owned stream and malformed single inp
     assert.throws(() => single.inputs[i].write(new Array(length + 1).fill(0)), RangeError);
   }
 });
+
+test('direct timeline cells preserve signed zero transitions at source and float32 precision', () => {
+  let writes = 0, value = 0;
+  const scalar = {get value(){ return value; }, set value(v){ writes++; value = v; }};
+  const vector = {value: new Float32Array(2)};
+  const link = createFiber({
+    trackNames: ['x','y'],
+    fibers: [{slot:'scalar',track:'x'},{slot:'vector',tracks:['x','y']}],
+    sample(x, out) { out.x = x; out.y = -x; return out; }
+  }, {scalar, vector});
+  for (const x of [0, -0, -0, 0, -Number.MIN_VALUE, Number.MIN_VALUE]) {
+    link.sample(x);
+    assert.equal(scalar.value, x);
+    assert.deepEqual(vector.value, Float32Array.of(x, -x));
+  }
+  assert.equal(writes, 4);
+  link.dispose();
+});

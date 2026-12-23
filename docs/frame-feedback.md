@@ -4,7 +4,7 @@ Use `createFrameFeedback(gl)` for a moving scene with a variable workload. Wrap 
 
 ## Carbon Fiber
 
-Use `createCarbonFiber` for a moving scene that can afford additional samples when the hardware is keeping up. It connects one timing source to a compiled vector graph and a node fiber. Each new window can update a blur target, a shader uniform and selected mesh attributes together. Between publications the connection skips the whole graph. An outside edit to a linked destination can be repaired with `sync(true)`.
+Use `createCarbonFiber` for a moving scene that can afford additional samples when the hardware is keeping up. When only the built-in four-float control vector is needed, Carbon Fiber copies the published scale, pressure, headroom and tier into its reusable `values` array directly. Adding nodes or bindings connects the same timing source to a compiled vector graph and a node fiber. See [measured feedback and mesh costs](../benchmarks/mesh-updates/README.md). Each new window can update a blur target, a shader uniform and selected mesh attributes together. Between publications the connection skips the whole graph. An outside edit to a linked destination can be repaired with `sync(true)`.
 
 The starting size is the author's baseline. With `maxScale: 1.25`, a 960 × 540 pass starts at 960 × 540, can advance to 1080 × 608 after rounding, then reach 1200 × 675. Each step adds pixels to the same scene. A selected tier can also choose a prepared material or mesh. Keep expensive setup and shader compilation outside the timing loop.
 

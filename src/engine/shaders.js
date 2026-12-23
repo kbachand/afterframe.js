@@ -217,7 +217,54 @@ export const ShaderLib={
   background:{vertexShader:screenVertex,fragmentShader:'in vec2 afScreen;uniform sampler2D t2D;void main(){gl_FragColor=texture(t2D,afScreen);\n#include <colorspace_fragment>\n}',uniforms:{t2D:{value:null}}}
 };
 
+// Encode a direction on a square in [-1,1]. Both poles and the signed
+// axes use the same zero convention on CPU and GPU.
+const floatView=Object.getPrototypeOf(Float32Array.prototype);
+const outputType=Object.getOwnPropertyDescriptor(floatView,Symbol.toStringTag).get;
+const outputLength=Object.getOwnPropertyDescriptor(floatView,'length').get;
+function requireDirectionOutput(out,size) {
+  if(Array.isArray(out)){
+    if(out.length>=size)return;
+  }else if(ArrayBuffer.isView(out)){
+    const kind=outputType.call(out);
+    if((kind==='Float32Array'||kind==='Float64Array')&&outputLength.call(out)>=size)return;
+  }
+  throw new TypeError('Expected '+size+' writable output components');
+}
+export function encodeOctahedral(x,y,z,out) {
+  if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))throw new TypeError('Expected finite coordinates');
+  requireDirectionOutput(out,2);
+  const sum=Math.abs(x)+Math.abs(y)+Math.abs(z);
+  if(!(sum>0&&Number.isFinite(sum)))throw new RangeError('Expected a finite nonzero direction');
+  const u=x/sum,v=y/sum;
+  out[0]=z<0?(x<0?-1:1)*(1-Math.abs(v)):u;
+  out[1]=z<0?(y<0?-1:1)*(1-Math.abs(u)):v;
+  return out;
+}
+export function decodeOctahedral(u,v,out) {
+  if(!Number.isFinite(u)||!Number.isFinite(v))throw new TypeError('Expected finite coordinates');
+  if(Math.abs(u)>1||Math.abs(v)>1)throw new RangeError('Expected coordinates in [-1, 1]');
+  requireDirectionOutput(out,3);
+  const z=1-Math.abs(u)-Math.abs(v);
+  const x=z<0?(u<0?-1:1)*(1-Math.abs(v)):u;
+  const y=z<0?(v<0?-1:1)*(1-Math.abs(u)):v;
+  const invLength=1/Math.sqrt(x*x+y*y+z*z);
+  out[0]=x*invLength;out[1]=y*invLength;out[2]=z*invLength;
+  return out;
+}
 export const ShaderChunk={
+  octahedral:`
+    vec2 afOctEncode(vec3 d){
+      float norm=dot(abs(d),vec3(1.));
+      vec2 p=d.xy/(norm>0.?norm:1.);
+      return d.z<0.?(1.-abs(p.yx))*mix(vec2(-1.),vec2(1.),step(vec2(0.),d.xy)):p;
+    }
+    vec3 afOctDecode(vec2 p){
+      vec3 n=vec3(p,1.-abs(p.x)-abs(p.y));
+      n.xy-=mix(vec2(-1.),vec2(1.),step(vec2(0.),n.xy))*max(-n.z,0.);
+      return normalize(n);
+    }
+  `,
   irradiance_fragment:'',common:'',packing:`
     // Inverse of the perspective depth mapping, with -Z pointing forward.
     float perspectiveDepthToViewZ(float depth, float nearPlane, float farPlane) {

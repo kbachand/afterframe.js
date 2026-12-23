@@ -28,14 +28,23 @@ The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the 
 
 [Carbon Fiber](docs/frame-feedback.md#carbon-fiber) uses frame cadence, CPU time and asynchronous GPU readings to raise a pass from LITE through BALANCED to HIGH when the device has room. A single vector graph can feed sampling decisions into shader controls and individual mesh instances. You choose the starting quality, allocation ceiling and which visual details can change.
 
-In a [1,024-instance animation test](benchmarks/node-fibers/README.md), updating 3,072 connected values took **77 µs per moving pose**, down from 146 µs on the previous revision. The [1080p lighting study](benchmarks/light-volumes/README.md) measured a **40.2% reduction in GPU time** between two earlier revisions with identical reference frames. Each report includes the workload, machine and reproduction steps.
+A [vector graph](docs/vector-graphs.md) tracks which inputs changed. In a [16-branch test](benchmarks/node-fibers/README.md), changing one input took **1.64 µs** of CPU time per sample, down from 6.38 µs. With all inputs moving, it took 5.07 µs, down from 6.19 µs. [Updating 1,024 moving instances](benchmarks/mesh-updates/README.md) through connected nodes took **55.36 µs** per pose, down from 78.40 µs. These are paired Node.js measurements on one desktop CPU, before GPU submission.
 
 ## More examples
 
-| [Port Meridian](docs/instance-cells.md) | [Phase Field](docs/node-fibers.md) |
-| --- | --- |
-| [![Harbor bridges and the lights of Port Meridian](docs/images/port-meridian.png)](docs/instance-cells.md) | [![Forty-nine opal lamps moving in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md) |
-| [Explore the city](http://127.0.0.1:8000/examples/instance-cells/) with the same server. Compare full batches and spatial cells across 2,856 buildings. Check the draw counts and compare the rendered pixels. | [Play the sculpture](http://127.0.0.1:8000/examples/node-fibers/). Pause the wave and move the sun. A [vector graph](docs/vector-graphs.md) connects the direction, color and strength of the light. |
+### Port Meridian
+
+[![Sunset across Port Meridian, with ferries under a suspension bridge and high-rise windows reflected in the harbor](docs/images/port-meridian.png)](docs/instance-cells.md)
+
+[Open the harbor](http://127.0.0.1:8000/examples/instance-cells/) on the same server. Look across the water, move up to the [bridge](http://127.0.0.1:8000/examples/instance-cells/?view=crossing) or pull back to see the whole city. A second camera below the waterline captures the skyline and bridge. The water shader breaks up that reflection with ripples and fills the gaps with the evening sky.
+
+The [city](examples/instance-cells/city.js) has 1,892 buildings. Switch between **Full batches** and **Cells** to see how much geometry each camera can skip. **Compare pixels** checks the two images at your current resolution. [See the measurements and source](docs/instance-cells.md#observed-work-per-frame).
+
+### Phase Field
+
+[![Forty-nine opal lamps moving in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md)
+
+[Play the sculpture](http://127.0.0.1:8000/examples/node-fibers/). Pause the wave and move the sun. A [vector graph](docs/vector-graphs.md) connects the direction, color and strength of the light.
 
 ### Penumbra
 
@@ -64,6 +73,7 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 - [Opaque surface depth options](SCENE_GRAPH.md#reduce-shading-on-overlapping-opaque-triangles) reduce hidden shading and expose the cost of an optional depth pass.
 - [Instance cells](docs/instance-cells.md) let the camera skip entire regions of a large static layout. [Incremental mesh preparation](docs/instance-cells.md#prepare-a-large-mesh-across-browser-tasks) spreads normals and spatial partitioning across browser tasks. [Instance batches](docs/instance-batches.md) combine adjacent groups of moving copies while preserving transparent order.
 - [Independent transform batches](SCENE_GRAPH.md#batch-meshes-with-independent-transforms) let compatible moving parts with different geometry share a draw.
+- [Texture regions and octahedral directions](docs/texture-regions.md) let you update rectangular parts of a texture and share compact directions between JavaScript and shaders.
 - [Material fibers](FIBERS.md) connect scalar tracks and packed vectors to shader inputs and explain how linked draws reuse driver state.
 - [Scene language](FORMAT.md) covers keyframes, easing, surface versions and pass policies.
 - [Capabilities](CAPABILITIES.md) explains how to fit a drawing buffer to the current device. [Frame budgets](FRAME_BUDGET.md) adapt resolution during playback.
