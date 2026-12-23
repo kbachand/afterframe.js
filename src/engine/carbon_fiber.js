@@ -1,0 +1,60 @@
+import {createFrameFeedback} from './frame_feedback.js';
+import {compileVectorGraph} from './vector_graph.js';
+import {createNodeFiber} from './node_fiber.js';
+
+// Extend plain records without executing accessors or masking invalid
+// prototypes before the vector compiler validates its inputs.
+function withControl(record, control) {
+  if (!record || typeof record !== 'object' ||
+      ![null,Object.prototype].includes(Object.getPrototypeOf(record))) {
+    throw new TypeError('Expected a plain Carbon Fiber record');
+  }
+  if (Object.hasOwn(record,'carbon')) throw new TypeError('The carbon control vector is reserved');
+  const out = Object.create(null);
+  for (const key of Object.keys(record)) {
+    const descriptor = Object.getOwnPropertyDescriptor(record,key);
+    if (!Object.hasOwn(descriptor,'value')) throw new TypeError('Expected a data property');
+    out[key] = descriptor.value;
+  }
+  out.carbon = control;
+  return out;
+}
+
+// A single timing source and a single graph for an entire pass chain. The
+// host chooses which prepared resources a new tier can select. No render
+// callbacks, asynchronous work or allocations are scheduled by this link.
+export function createCarbonFiber(gl, {
+  maxScale = 1.25, nodes = {}, bindings = {}, ...options
+} = {}) {
+  const monitor = createFrameFeedback(gl, {...options, maxScale});
+  const values = new Float32Array([1, 0, 0, 0]);
+  const graph = compileVectorGraph(monitor.signals, withControl(nodes,
+    {op:'vec', args:['scale','pressure','headroom','tier']}));
+  const link = createNodeFiber(graph, withControl(bindings, {cell:{value:values}}));
+  let revision = -1, disposed = false;
+  // A clock tick alone does not dirty hundreds of held instance rows.
+  // Explicit sync(true) also repairs destinations edited by the host.
+  function sync(force = false) {
+    if (disposed || (!force && monitor.revision === revision)) return false;
+    link.sample(0);
+    revision = monitor.revision;
+    return true;
+  }
+  return Object.freeze({
+    monitor, values, sync,
+    begin(time) {
+      if (!monitor.begin(time)) return false;
+      try { sync(); }
+      catch (error) { monitor.end(); throw error; }
+      return true;
+    },
+    end: monitor.end,
+    reset() { if (!disposed) { monitor.reset(); sync(); } },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      link.dispose();
+      monitor.dispose();
+    }
+  });
+}
