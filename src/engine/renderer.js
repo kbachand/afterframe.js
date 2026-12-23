@@ -14,10 +14,10 @@ import { ShaderLib } from './shaders.js';
 import { SRGBColorSpace,HalfFloatType } from './constants.js';
 
 const identity=new Matrix3(),origin=new Vector3();
-const renderStats=()=>({frame:0,calls:0,triangles:0,points:0,lines:0});
+const renderStats=()=>({frame:0,calls:0,triangles:0,points:0,lines:0,prepassCalls:0,prepassTriangles:0});
 function info(){
   return {programs:[],autoReset:true,memory:{textures:0,geometries:0},render:renderStats(),
-    reset(){const r=this.render;r.calls=r.triangles=r.points=r.lines=0;}};
+    reset(){const r=this.render;r.calls=r.triangles=r.points=r.lines=r.prepassCalls=r.prepassTriangles=0;}};
 }
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
 function frameList(scene,camera,shadow=false){
@@ -157,7 +157,7 @@ export class AfterframeRenderer {
     u.modelViewMatrix=o.modelViewMatrix;u.modelMatrix=o.matrixWorld;u.normalMatrix=o.normalMatrix;
     u.afReceive=o.receiveShadow;u.diffuse=m.color;u.emissive=this.emissive.copy(m.emissive).multiplyScalar(m.emissiveIntensity);
     u.afMapMatrix=matrix(m.map??m.roughnessMap);u.afBumpMatrix=matrix(m.bumpMap);u.afPointScale=m.sizeAttenuation?this.height*this.ratio*.5:1;
-    variant.submit ??= linkDrawFiber(this,program,inputs,variant.custom,m,u,depth);
+    variant.submit ??= linkDrawFiber(this,program,inputs,variant.custom,m,u,depth,variant.opaque);
     variant.submit(frame,o,mode,start*stride,end-start,indexType,instances);
     if(!depth)o.onAfterRender?.(this,scene,camera,o.geometry,m,group);
   }
