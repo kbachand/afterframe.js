@@ -17,7 +17,7 @@ function PassInputs(ground,sky,ambient,fog,output,renderer,camera){
 }
 PassInputs.prototype=Object.create(null);
 
-export function collectLighting(scene,camera,renderer){
+export function collectLighting(scene,camera,renderer,visit){
   const directional=[],local=[],ground=new Color().setScalar(0),sky=new Color().setScalar(0),ambient=new Color().setScalar(0);
   const view=camera.matrixWorldInverse;
   const probe=scene.environment?.userData?.irradiance;
@@ -26,6 +26,7 @@ export function collectLighting(scene,camera,renderer){
     ground.copy(probe.base).multiplyScalar(energy);sky.copy(probe.top).multiplyScalar(energy);
   }
   scene.traverseVisible(o=>{
+    if(visit)visit(o);
     if(!o.isLight||!o.layers.test(camera.layers))return;
     if(o.isAmbientLight)ambient.add(lightColor(new Color(),o));
     else if(o.isHemisphereLight){ground.add(o.groundColor.clone().multiplyScalar(o.intensity));sky.add(lightColor(new Color(),o));}

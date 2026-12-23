@@ -1,5 +1,5 @@
 import {bindVector, createFiber, floatStorage} from './fiber.js';
-import {createAttributeUpdates, createInstanceUpdates} from './instance_updates.js';
+import {createFiberUpdates} from './instance_updates.js';
 import {connectVectorGraph} from './vector_graph.js';
 
 // Compile a closed set of scene destinations once. Programs supply numbers,
@@ -72,7 +72,7 @@ function sceneTarget(target, input, claims) {
   };
 }
 
-function meshTarget(target, input, claims, meshes) {
+function meshTarget(target, input, claims, meshes, row) {
   const {mesh, property, instance} = target;
   expectWidth(input.width, 3);
   if (!mesh?.isInstancedMesh || !Number.isSafeInteger(instance) || instance < 0 ||
@@ -83,10 +83,8 @@ function meshTarget(target, input, claims, meshes) {
   if (!buffer || instance >= buffer.count) throw new RangeError('Allocate instance colors before binding');
   reserve(claims, buffer, instance);
   let updates = meshes.get(mesh);
-  if (!updates) meshes.set(mesh, updates = createInstanceUpdates(mesh, {expandBounds: true, mergeGap: 15}));
-  const v = input.value;
-  return color ? () => updates.setColor(instance, v[0], v[1], v[2])
-    : () => updates.setPosition(instance, v[0], v[1], v[2]);
+  if (!updates) meshes.set(mesh, updates = createFiberUpdates(mesh, true));
+  row(updates, property, instance);
 }
 
 function timelineInputs(timeline) {
@@ -125,13 +123,23 @@ export function createNodeFiber(timeline, bindings) {
       const input = inputs[slot], selected = bindings[slot];
       const targets = Array.isArray(selected) ? selected : [selected];
       if (!targets.length) throw new TypeError('Empty node fiber destination list');
+      // A shared value can feed many rows. Keep a single writer per owner
+      // and property, preserving the original order within each channel.
+      const groups = new Map();
+      let checkFloat = false;
+      function row(owner, property, index) {
+        let group = groups.get(owner);
+        if (!group) groups.set(owner, group = Object.create(null));
+        if (!group[property]) writes.push(owner.link(input, group[property] = [], property));
+        group[property].push(index);
+      }
       for (const target of targets) {
         if (target == null || typeof target !== 'object' ||
             ['node', 'material', 'mesh', 'cell', 'attribute'].filter(key => Object.hasOwn(target, key)).length !== 1) {
           throw new TypeError('Expected one node, material, mesh, attribute or input cell');
         }
         if (Object.hasOwn(target, 'mesh')) {
-          writes.push(meshTarget(target, input, claims, meshes));
+          meshTarget(target, input, claims, meshes, row);
         } else if (Object.hasOwn(target, 'attribute')) {
           const {attribute, index} = target;
           expectWidth(input.width, attribute?.itemSize);
@@ -140,12 +148,11 @@ export function createNodeFiber(timeline, bindings) {
           }
           reserve(claims, attribute, index);
           let edits = attributes.get(attribute);
-          if (!edits) attributes.set(attribute, edits = createAttributeUpdates(attribute));
-          if (input.width === 1) checks.push(() => {
-            if (!Number.isFinite(Math.fround(input.value))) throw new RangeError('Nonfinite attribute sample');
-          });
-          writes.push(() => edits.set(index, input.value));
+          if (!edits) attributes.set(attribute, edits = createFiberUpdates(attribute));
+          if (input.width === 1) checkFloat = true;
+          row(edits, 'attribute', index);
         } else if (Object.hasOwn(target, 'cell')) {
+          groups.clear();
           const {cell} = target;
           if (input.width === 1) writes.push(scalar(cell, 'value', input, claims));
           else {
@@ -158,8 +165,14 @@ export function createNodeFiber(timeline, bindings) {
               for (let i = 0; i < input.width; i++) if (vector[i] !== input.value[i]) vector[i] = input.value[i];
             });
           }
-        } else writes.push(sceneTarget(target, input, claims));
+        } else {
+          groups.clear();
+          writes.push(sceneTarget(target, input, claims));
+        }
       }
+      if (checkFloat) checks.push(() => {
+        if (!Number.isFinite(Math.fround(input.value))) throw new RangeError('Nonfinite attribute sample');
+      });
     }
     // Reject competing upload owners even if they currently write different
     // rows. A second view of a dirty buffer has its own version and ranges.

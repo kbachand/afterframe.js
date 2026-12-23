@@ -237,3 +237,41 @@ test('cancelled or stale warmups cannot draw, keep running across a context rese
   assert.equal(calls, 1);
   assert.equal(stats.draws.length, 2);
 });
+
+test('one traversal gathers unshadowed lights and draws, retaining the late shadow path', t => {
+  const {scene, renderer, draw, stats} = setup(t);
+  const visit = t.mock.method(scene, 'traverseVisible');
+  scene.add(new AmbientLight());
+  draw();
+  assert.equal(visit.mock.callCount(), 1);
+  renderer.shadowMap.enabled = true;
+  draw();
+  assert.equal(visit.mock.callCount(), 3);
+  assert.equal(stats.draws.length, 2);
+});
+
+test('a retained layout observes array type changes in both programs sharing one attribute', t => {
+  const {gl, mesh, draw} = setup(t);
+  gl.BYTE = 27;
+  const pointer = t.mock.method(gl, 'vertexAttribPointer');
+  const position = mesh.geometry.attributes.position;
+  const original = mesh.material;
+  const second = new ShaderMaterial({vertexShader: original.vertexShader + '\n ', fragmentShader: original.fragmentShader});
+  draw();
+  mesh.material = second;
+  draw();
+  position.array = new Int8Array(position.array.length);
+  position.normalized = true;
+  draw();
+  mesh.material = original;
+  draw();
+  const bindings = () => pointer.mock.calls.filter(c => c.arguments[0] === 0).map(c => c.arguments[2]);
+  assert.deepEqual(bindings(), [gl.FLOAT, gl.FLOAT, gl.BYTE, gl.BYTE]);
+  position.array = new Float32Array(position.array.length);
+  draw();
+  mesh.material = second;
+  draw();
+  assert.deepEqual(bindings(), [gl.FLOAT, gl.FLOAT, gl.BYTE, gl.BYTE, gl.FLOAT, gl.FLOAT]);
+  position.itemSize = 5;
+  assert.throws(draw, /Invalid vertex layout/);
+});

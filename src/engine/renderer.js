@@ -24,10 +24,10 @@ function info(){
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
 function orderOpaque(a,b){return a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
 function orderAlpha(a,b){return a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id;}
-function frameList(scene,camera,shadow=false,batches=null){
+function frameList(scene,camera,shadow=false,batches=null,renderer=null){
   const opaque=[],glass=[],alpha=[];
   let planes;
-  scene.traverseVisible(o=>{
+  function visit(o){
     if(!o.geometry||!o.material||!o.layers.test(camera.layers)||(shadow&&!o.castShadow))return;
     if(o.frustumCulled&&culled(o,planes??=clipPlanes(camera)))return;
     const z=-origin.setFromMatrixPosition(o.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
@@ -39,10 +39,13 @@ function frameList(scene,camera,shadow=false,batches=null){
     };
     if(Array.isArray(o.material))for(const g of o.geometry.groups)push(o.material[g.materialIndex],g);
     else push(o.material,null);
-  });
+  }
+  let frame;
+  if(renderer)frame=collectLighting(scene,camera,renderer,visit);
+  else scene.traverseVisible(visit);
   if(opaque.length>1)opaque.sort(orderOpaque);
   if(alpha.length>1)alpha.sort(orderAlpha);
-  return {opaque,alpha,glass};
+  return {opaque,alpha,glass,frame};
 }
 function depthOf(o,m,cache){
   if(o.customDepthMaterial)return o.customDepthMaterial;
@@ -264,13 +267,17 @@ export class AfterframeRenderer {
     if(this.info.autoReset)this.info.reset();this.info.render.frame++;
     if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
     if(!camera.parent)camera.updateMatrixWorld();
-    const frame=collectLighting(scene,camera,this);
+    // With shadows disabled the light and visibility walks see the same
+    // world state. Shadow callbacks can edit that state, so keep a late
+    // visibility walk when shadow rendering is enabled.
+    const visible=this.shadowMap.enabled?null:frameList(scene,camera,false,this.batches,this);
+    const frame=visible?visible.frame:collectLighting(scene,camera,this);
     if(frame.shadow)drawShadow(this,frame,shadowCamera=>{
       const shadowFrame={key:0,local:[],directional:[],token:{},u:{viewMatrix:shadowCamera.matrixWorldInverse,
         projectionMatrix:shadowCamera.projectionMatrix,cameraPosition:shadowCamera.position}};
       for(const item of frameList(scene,shadowCamera,true).opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
     });
-    const {opaque,glass,alpha}=frameList(scene,camera,false,this.batches);
+    const {opaque,glass,alpha}=visible??frameList(scene,camera,false,this.batches);
     const drawList=(list,f,transforms)=>{
       for(let i=0;i<list.length;){
         let item=list[i],count=0;

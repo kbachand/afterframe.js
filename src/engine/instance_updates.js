@@ -12,12 +12,12 @@ function valid(a, width, capacity) {
     a.array.length === capacity * width && Array.isArray(a.updateRanges);
 }
 
-function channel(attribute, mergeGap) {
+function channel(attribute, mergeGap, linked) {
   return {
     attribute, array: attribute.array, width: attribute.itemSize, mergeGap,
     // One small lookup per instance. Allocate and reuse snapshots only for
     // the high-water mark of rows touched between two flushes.
-    indices: new Uint32Array(attribute.count), rows: [], size: 0,
+    indices: linked ? null : new Uint32Array(attribute.count), rows: [], size: 0,
     spans: new Float64Array(2 * (limit + 1)), used: 0
   };
 }
@@ -53,6 +53,11 @@ function write(c, index, column, value) {
 // separate regions, fill the cheapest gap to bound the number of GPU calls.
 function include(c, start, end) {
   const spans = c.spans;
+  // Consecutive rows commonly extend the last span without a search.
+  if (c.used && start >= spans[c.used - 2] && start <= spans[c.used - 1] + c.mergeGap) {
+    if (end > spans[c.used - 1]) spans[c.used - 1] = end;
+    return;
+  }
   let i = 0;
   while (i < c.used && spans[i + 1] + c.mergeGap < start) i += 2;
   let j = i;
@@ -77,6 +82,12 @@ function include(c, start, end) {
 
 function flushChannel(c) {
   if (!c?.size) return 0;
+  if (!c.indices) {
+    const count = c.size;
+    queueRanges(c);
+    c.used = c.size = 0;
+    return count;
+  }
   c.used = 0;
   let count = 0;
   for (let i = 0; i < c.size; i++) {
@@ -99,6 +110,11 @@ function flushChannel(c) {
   }
   c.size = 0;
   if (!count) return 0;
+  queueRanges(c);
+  return count;
+}
+
+function queueRanges(c) {
   const a = c.attribute, ranges = a.updateRanges;
   let state = queued.get(a);
   if (!state) queued.set(a, state = {version: 0, pool: []});
@@ -115,12 +131,59 @@ function flushChannel(c) {
   ranges.length = c.used / 2;
   a.needsUpdate = true;
   state.version = a.version;
-  return count;
+}
+
+// A node fiber validates all owners and inputs before writing. It also
+// reserves each row exactly once. No row can be reverted later in a sample,
+// so record the final upload intervals directly instead of saving old rows.
+function linkRows(c, input, indices, invalidate) {
+  const {array, width: stride} = c, width = input.width, column = invalidate ? 12 : 0;
+  if (width === 1) return () => {
+    const value = Math.fround(input.value);
+    for (let i = 0; i < indices.length; i++) {
+      const at = indices[i];
+      if (Object.is(array[at], value)) continue;
+      array[at] = value;
+      c.size++;
+      include(c, at, at + 1);
+    }
+  };
+  const values = input.value;
+  return () => {
+    for (let i = 0; i < indices.length; i++) {
+      const index = indices[i], base = index * stride + column;
+      let start = -1, changed = false;
+      for (let j = 0; j < width; j++) {
+        const value = values[j];
+        if (!Object.is(array[base + j], value)) {
+          array[base + j] = value;
+          changed = true;
+          c.size++;
+          if (start < 0) start = base + j;
+        } else if (start >= 0) {
+          include(c, start, base + j);
+          start = -1;
+        }
+      }
+      if (start >= 0) include(c, start, base + width);
+      if (changed && invalidate) invalidate(index);
+    }
+  };
+}
+
+// Internal to the scene connector. Standalone editors retain validation on
+// each call and continue to support arbitrary write order and reversions.
+export function createFiberUpdates(owner, mesh = false) {
+  return mesh ? instanceEdits(owner, true, 15, true) : attributeEdits(owner, 0, true);
 }
 
 // Custom shader channels use the same deferred range union as mesh matrices.
 // Keep a stable view until disposal. Values are checked before changing a row.
 export function createAttributeUpdates(attribute, {mergeGap = 0} = {}) {
+  return attributeEdits(attribute, mergeGap, false);
+}
+
+function attributeEdits(attribute, mergeGap, linked) {
   const width = attribute?.itemSize, count = attribute?.count;
   function validLayout() {
     return attribute?.isBufferAttribute && attribute.itemSize === width && attribute.count === count &&
@@ -133,14 +196,22 @@ export function createAttributeUpdates(attribute, {mergeGap = 0} = {}) {
   }
   const {start, end} = floatStorage(attribute.array);
   if (end - start !== count * width * 4) throw new TypeError('Invalid attribute storage');
-  let slots = channel(attribute, mergeGap);
-  const scratch = new Float32Array(width);
+  let slots = channel(attribute, mergeGap, linked);
+  const scratch = linked ? null : new Float32Array(width);
   function validate() {
     if (!slots) throw new Error('Attribute updates are disposed');
     if (!validLayout() || slots.array !== attribute.array) throw new Error('Attribute storage changed. Reconnect the updater');
     return api;
   }
-  const api = {
+  function dispose() {
+    if (slots?.size && validLayout() && slots.array === attribute.array) flushChannel(slots);
+    slots = attribute = null;
+  }
+  const api = linked ? {
+    validate, dispose,
+    link(input, indices) { return linkRows(slots, input, indices); },
+    flush() { return flushChannel(slots); }
+  } : {
     validate,
     set(index, value) {
       validate();
@@ -154,10 +225,7 @@ export function createAttributeUpdates(attribute, {mergeGap = 0} = {}) {
       return api;
     },
     flush() { validate(); return flushChannel(slots); },
-    dispose() {
-      if (slots?.size && validLayout() && slots.array === attribute.array) flushChannel(slots);
-      slots = attribute = null;
-    }
+    dispose
   };
   return api;
 }
@@ -165,6 +233,10 @@ export function createAttributeUpdates(attribute, {mergeGap = 0} = {}) {
 // Writes are immediately readable on the mesh. Flush before rendering.
 // Indices address allocated capacity, including the temporarily hidden suffix.
 export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0} = {}) {
+  return instanceEdits(mesh, expandBounds, mergeGap, false);
+}
+
+function instanceEdits(mesh, expandBounds, mergeGap, linked) {
   if (!Number.isSafeInteger(mergeGap) || mergeGap < 0 || typeof expandBounds !== 'boolean') {
     throw new TypeError('Expected a nonnegative component gap and boolean expandBounds');
   }
@@ -175,14 +247,14 @@ export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0}
   }
   floatStorage(mesh.instanceMatrix.array);
   if (mesh.instanceColor) floatStorage(mesh.instanceColor.array);
-  let matrices = channel(mesh.instanceMatrix, mergeGap);
-  let colors = mesh.instanceColor ? channel(mesh.instanceColor, mergeGap) : null;
+  let matrices = channel(mesh.instanceMatrix, mergeGap, linked);
+  let colors = mesh.instanceColor ? channel(mesh.instanceColor, mergeGap, linked) : null;
   if (colors && colors.array.buffer === matrices.array.buffer &&
       colors.array.byteOffset < matrices.array.byteOffset + matrices.array.byteLength &&
       matrices.array.byteOffset < colors.array.byteOffset + colors.array.byteLength) {
     throw new TypeError('Instance colors and matrices must not overlap');
   }
-  const scratch = new Float32Array(16);
+  const scratch = linked ? null : new Float32Array(16);
   const transform = expandBounds ? new Matrix4() : null;
   const extent = expandBounds ? new Sphere() : null;
   let previousCount = mesh.count;
@@ -217,7 +289,7 @@ export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0}
     if (!Number.isSafeInteger(index) || index < 0 || index >= capacity) throw new RangeError('Index outside instance capacity');
   }
   function flush() {
-    validate();
+    if (!linked) validate();
     if (mesh.count !== previousCount) {
       mesh.boundingBox = mesh.boundingSphere = null;
       previousCount = mesh.count;
@@ -236,7 +308,12 @@ export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0}
       mesh = matrices = colors = null;
     }
   }
-  const api = {
+  const api = linked ? {
+    validate, flush, dispose,
+    link(input, indices, property) {
+      return property === 'color' ? linkRows(colors, input, indices) : linkRows(matrices, input, indices, invalidate);
+    }
+  } : {
     validate, flush, dispose,
     setPosition(index, x, y, z) {
       check(index);

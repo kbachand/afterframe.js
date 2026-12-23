@@ -10,6 +10,7 @@ export * from './controls.js';
 export * from './shaders.js';
 export * from './passes.js';
 export * from './renderer.js';
+export {createFrameFeedback} from './frame_feedback.js';
 export {createFiber} from './fiber.js';
 export {createNodeFiber} from './node_fiber.js';
 export {compileVectorGraph} from './vector_graph.js';

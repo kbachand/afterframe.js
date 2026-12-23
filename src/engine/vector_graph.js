@@ -186,7 +186,8 @@ export function connectVectorGraph(graph, bindings) {
   const plan = VectorGraph.plan(graph);
   if (!plan) return null;
   const {timeline, nodes} = plan;
-  const inputs = Object.create(null), cells = new Map(), steps = [], scratch = {};
+  const inputs = Object.create(null), cells = new Map(), readers = [], steps = [], scratch = {};
+  let ready = false;
   const slots = Object.keys(bindings);
   if (!slots.length) throw new TypeError('Expected at least one vector graph destination');
   function link(node) {
@@ -196,11 +197,23 @@ export function connectVectorGraph(graph, bindings) {
     const cell = {width, value: width === 1 ? 0 : new Float32Array(width)};
     cells.set(node, cell);
     if (tracks) {
-      if (width === 1) steps.push(pose => { cell.value = finite(pose[tracks[0]]); });
-      else steps.push(pose => {
-        for (let i = 0; i < width; i++) cell.value[i] = finite(pose[tracks[i]]);
+      if (width === 1) readers.push(pose => {
+        const value = finite(pose[tracks[0]]), changed = !Object.is(cell.value, value);
+        cell.value = value;
+        return changed;
       });
-    } else steps.push(operation(node.op, node.args.map(link), cell));
+      else readers.push(pose => {
+        let changed = false;
+        for (let i = 0; i < width; i++) {
+          const value = finite(Math.fround(finite(pose[tracks[i]])));
+          if (!Object.is(cell.value[i], value)) changed = true;
+          cell.value[i] = value;
+        }
+        return changed;
+      });
+      return cell;
+    }
+    steps.push(operation(node.op, node.args.map(link), cell));
     if (width > 1) steps.push(() => {
       for (let i = 0; i < width; i++) finite(cell.value[i]);
     });
@@ -214,9 +227,15 @@ export function connectVectorGraph(graph, bindings) {
     inputs, bindings: slots.map(slot => ({slot})),
     sample(time) {
       const pose = timeline.sample(time, scratch);
-      for (let i = 0; i < steps.length; i++) steps[i](pose);
+      // A live source may change without advancing time. Always read it,
+      // and only reuse derived cells from a complete, successful evaluation.
+      let changed = !ready;
+      ready = false;
+      for (let i = 0; i < readers.length; i++) if (readers[i](pose)) changed = true;
+      if (changed) for (let i = 0; i < steps.length; i++) steps[i]();
+      ready = true;
       return pose;
     },
-    dispose() { steps.length = 0; }
+    dispose() { readers.length = steps.length = 0; }
   };
 }

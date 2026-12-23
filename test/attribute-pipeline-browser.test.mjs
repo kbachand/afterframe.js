@@ -92,16 +92,33 @@ if (root) test('prepared custom vectors and composed cameras match independent m
         }
         results.push({ms, different, lit, changes, error: gl.getError()});
       }
+      const monitor = A.createFrameFeedback(gl, {sampleEvery: 4, targetMs: 20});
+      // Use real RAF timestamps for the driver. Supply elapsed time to the
+      // controller independently of the monitor's wall-clock CPU sample.
+      for (let i = 0; i < 41; i++) {
+        const time = await new Promise(requestAnimationFrame);
+        monitor.begin(time);
+        try { renderer.render(scene, camera); } finally { monitor.end(); }
+      }
+      const readings = monitor.signals.sample(0);
+      monitor.dispose();
+      const error = gl.getError();
+      const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      const idle = !ext || !gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY);
       link.dispose();
       renderer.dispose();
-      return results;
+      return {results, readings, error, idle};
     });
     t.diagnostic(JSON.stringify(rows));
-    for (const [i, row] of rows.entries()) {
+    assert.equal(rows.error, 0);
+    assert.equal(rows.idle, true);
+    assert(rows.readings.frameMs >= 0 && rows.readings.cpuMs >= 0);
+    if (rows.readings.gpuValid) assert(rows.readings.gpuMs > 0);
+    for (const [i, row] of rows.results.entries()) {
       assert.equal(row.error, 0);
       assert.equal(row.different, 0);
       assert(row.lit > 4000);
-      if (row.ms === rows[i - 1]?.ms) assert.deepEqual(row.changes, []);
+      if (row.ms === rows.results[i - 1]?.ms) assert.deepEqual(row.changes, []);
       else assert.deepEqual(row.changes, [[24, i === 0 ? 3 : 2]]);
     }
     assert.deepEqual(errors, []);
