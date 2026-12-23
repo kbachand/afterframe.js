@@ -1,3 +1,5 @@
+import { createDrawStream } from './draw-stream.mjs';
+
 function compileShader(gl, type, source, label) {
   const shader = gl.createShader(type);
   if (!shader) throw new Error(`Unable to allocate ${label} shader`);
@@ -67,6 +69,7 @@ function resourceScope(gl) {
 
   return {
     api: Object.freeze({
+      stream: createDrawStream(gl),
       program(vertex, fragment) {
         assertOpen();
         return track(linkProgram(gl, vertex, fragment), 'deleteProgram', 'shader program');

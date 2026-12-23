@@ -62,7 +62,7 @@ export function createSceneRenderer(canvas, { program, fragment, onState, invali
           if (name === 'uResolution') gl.uniform2f(location, width, height);
           else gl.uniform1f(location, values[name]);
         }
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        resources.stream.draw(gl.TRIANGLES, 0, 3);
       };
     }
   });

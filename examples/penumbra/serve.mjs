@@ -9,7 +9,7 @@ const program = execFileSync(process.env.AFTERFRAME_RUBY ?? 'ruby',
   [file('../../bin/compile-timeline'), file('orbit.scene')]);
 const routes = new Map([['/orbit.json', [program, 'application/json']]]);
 for (const source of ['index.html', 'demo.mjs', 'orbit.scene', 'planet.frag',
-  ...['animation','frame-budget','webgl2','scene-renderer','capabilities'].map(name => 'src/' + name + '.mjs')]) {
+  ...['animation','frame-budget','draw-stream','webgl2','scene-renderer','capabilities'].map(name => 'src/' + name + '.mjs')]) {
   const path = source.startsWith('src/') ? '../../' + source : source;
   const type = source.endsWith('.mjs') ? 'text/javascript' : source.endsWith('.html') ? 'text/html' : 'text/plain';
   routes.set(source === 'index.html' ? '/' : '/' + source, [await readFile(file(path)), type]);

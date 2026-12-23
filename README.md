@@ -31,9 +31,10 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 | --- | --- | --- |
 | Draw a 3D object or many copies of it | [`createMeshRenderer`](MESH_RENDERER.md) | Indexed geometry, instance transforms, perspective camera, lighting and metallic-roughness shading |
 | Animate a fullscreen effect | [`createSceneRenderer`](SCENE_RENDERER.md) | Timeline sampling, uniform binding, a fullscreen triangle and optional adaptive resolution |
+| Submit geometry and measure GPU time | [Draw streams and timers](DRAW_STREAMS.md) | Indexed and instanced draws, optional multi-draw batching and nonblocking samples |
 | Build custom passes | [`createWebGL2Renderer`](ARCHITECTURE.md#build-custom-gpu-passes) | Shader compilation, scoped GPU objects, cleanup and context restoration |
 
-Start with [a working mesh and an animated scene](GETTING_STARTED.md). Ruby is needed to compile `.scene` source. Meshes, custom passes and precompiled timelines run directly in the browser.
+Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mesh instances efficiently](docs/mesh-updates.md) when only part of the scene changes. Ruby is needed to compile `.scene` source. Meshes, custom passes and precompiled timelines run directly in the browser.
 
 ## Guides
 
