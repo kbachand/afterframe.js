@@ -1,0 +1,309 @@
+// These anchors form the application shader ABI. Material extensions patch
+// source before expansion, so a depth pass can share the animated silhouette.
+const vertexShader = `
+#include <common>
+out vec3 vViewPosition;
+out vec3 afNormal;
+out vec3 afWorld;
+out vec3 vColor;
+out vec2 vUv;
+out float vFogDepth;
+uniform float size;
+uniform float afPointScale;
+void main(){
+  #include <uv_vertex>
+  #include <beginnormal_vertex>
+  #include <begin_vertex>
+    vec3 afLocalNormal=objectNormal;
+    #ifdef USE_INSTANCING
+      mat3 afAxes=mat3(instanceMatrix);
+      afLocalNormal=afAxes*(afLocalNormal/max(vec3(.0000001),vec3(dot(afAxes[0],afAxes[0]),dot(afAxes[1],afAxes[1]),dot(afAxes[2],afAxes[2]))));
+    #endif
+  #include <project_vertex>
+  #include <worldpos_vertex>
+  afWorld=worldPosition.xyz;
+  vViewPosition=-mvPosition.xyz;
+  vFogDepth=-mvPosition.z;
+  afNormal=normalize(normalMatrix*afLocalNormal);
+  vColor=vec3(1.);
+  #ifdef USE_COLOR
+    vColor=color.rgb;
+  #endif
+  #ifdef AF_INSTANCE_COLOR
+    vColor*=instanceColor;
+  #endif
+  #ifdef AF_POINTS
+    gl_PointSize=clamp(size*afPointScale/max(.001,-mvPosition.z),1.,256.);
+  #endif
+}`;
+
+const lightLoop = `
+#if NUM_DIR_LIGHTS > 0
+  for(int afLightIndex=0;afLightIndex<NUM_DIR_LIGHTS;++afLightIndex){
+    AfLight directionalLight=directionalLights[afLightIndex],directLight;
+    getDirectionalLightInfo( directionalLight, directLight );
+    #ifdef USE_SHADOWMAP
+      if(afLightIndex==0&&afReceive) directLight.color*=getShadow( directionalShadowMap, afWorld, dot(geometryNormal,directLight.direction) );
+    #endif
+    RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  }
+#endif
+#if AF_LOCAL > 0
+  for(int j=0;j<AF_LOCAL;j++){
+    vec3 delta=afLamps[j].xyz-geometryPosition;
+    float d=max(length(delta),.045),radius=afLamps[j].w;
+    float atten=1./max(.03,pow(d,afEmission[j].w));
+    if(radius>0.)atten*=pow(clamp(1.-pow(d/radius,4.),0.,1.),2.);
+    if(afCone[j].w>-.999)atten*=smoothstep(afCone[j].w,afSpread[j],dot(-delta/d,afCone[j].xyz));
+    AfLight source=AfLight(delta/d,afEmission[j].rgb*atten);
+    RE_Direct(source,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
+  }
+#endif`;
+
+const surface = `
+#include <common>
+in vec3 vViewPosition,afNormal,afWorld,vColor;
+in vec2 vUv;
+in float vFogDepth;
+uniform vec3 diffuse,emissive;
+uniform float opacity,alphaTest,roughness,metalness,clearcoat,sheen,transmission,ior,envMapIntensity;
+uniform vec3 sheenColor,specularColor;uniform float sheenRoughness,clearcoatRoughness,specularIntensity;
+uniform sampler2D map,bumpMap,normalMap,roughnessMap,emissiveMap,metalnessMap,alphaMap,aoMap;
+uniform mat3 afMapMatrix,afBumpMatrix;
+uniform vec2 normalScale;
+uniform float bumpScale;
+uniform vec3 afGround,afSky,afAmbient;
+uniform vec3 fogColor;
+uniform float fogDensity,fogNear,fogFar;
+struct AfLight {vec3 direction;vec3 color;};
+struct AfResponse {vec3 directDiffuse;vec3 directSpecular;vec3 indirectDiffuse;vec3 indirectSpecular;};
+struct AfSurface {vec3 base;vec3 f0;float rough;vec3 sheenColor;float sheenRoughness;float clearcoat;float clearcoatRoughness;};
+#if NUM_DIR_LIGHTS > 0
+uniform AfLight directionalLights[NUM_DIR_LIGHTS];
+#endif
+#if AF_LOCAL > 0
+uniform vec4 afLamps[AF_LOCAL],afEmission[AF_LOCAL],afCone[AF_LOCAL];
+uniform float afSpread[AF_LOCAL];
+#endif
+#ifdef USE_SHADOWMAP
+uniform sampler2DShadow directionalShadowMap;
+uniform mat4 afShadowClip;
+uniform vec3 afShadowSettings;
+uniform bool afReceive;
+float getShadow(sampler2DShadow atlas,vec3 world,float NoL){
+  vec4 clip=afShadowClip*vec4(world,1.);
+  vec3 p=clip.xyz/clip.w*.5+.5;
+  if(any(lessThan(p,vec3(0.)))||any(greaterThan(p,vec3(1.))))return 1.;
+  p.z+=afShadowSettings.y-max(0.,1.-NoL)*afShadowSettings.z;
+  vec2 o=afShadowSettings.xx*.55;
+  return .25*(texture(atlas,p+vec3(o,0.))+texture(atlas,p-vec3(o,0.))+
+    texture(atlas,p+vec3(o.x,-o.y,0.))+texture(atlas,p+vec3(-o.x,o.y,0.)));
+}
+#endif
+#ifdef USE_TRANSMISSION
+uniform sampler2D afOpaque;
+uniform vec2 afViewport;
+#endif
+void getDirectionalLightInfo(AfLight source,out AfLight light){light=source;}
+// GGX with a correlated Smith masking term and Schlick Fresnel.
+void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout AfResponse sum){
+  vec3 l=light.direction,h=normalize(l+v);
+  float nv=max(.0005,dot(n,v)),nl=clamp(dot(n,l),0.,1.);
+  float nh=clamp(dot(n,h),0.,1.),vh=clamp(dot(v,h),0.,1.);
+  float a=max(.003,s.rough*s.rough),a2=a*a,k=(nh*a2-nh)*nh+1.;
+  float d=a2/max(.0000001,PI*k*k);
+  float g=.5/max(.0001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
+  vec3 f=mix(s.f0,vec3(1.),pow(1.-vh,5.));
+  vec3 incoming=light.color*nl;
+  sum.directDiffuse+=incoming*s.base*(1.-f)/PI;
+  sum.directSpecular+=incoming*f*d*g;
+}
+void main(){
+  vec2 vMapUv=(afMapMatrix*vec3(vUv,1.)).xy;
+  vec2 vBumpMapUv=(afBumpMatrix*vec3(vUv,1.)).xy;
+  vec2 vRoughnessMapUv=vMapUv;
+  vec4 diffuseColor=vec4(diffuse,opacity);
+  vec3 totalEmissiveRadiance=emissive;
+  #include <map_fragment>
+  #include <color_fragment>
+  #include <alphamap_fragment>
+  if(diffuseColor.a<alphaTest)discard;
+  #include <roughnessmap_fragment>
+  #include <metalnessmap_fragment>
+  vec3 normal=normalize(afNormal);
+  #ifdef AF_FLAT
+    normal=normalize(cross(dFdx(-vViewPosition),dFdy(-vViewPosition)));
+  #elif defined(DOUBLE_SIDED)
+    normal*=gl_FrontFacing?1.:-1.;
+  #elif defined(FLIP_SIDED)
+    normal=-normal;
+  #endif
+  #include <normal_fragment_maps>
+  #include <emissivemap_fragment>
+  vec3 geometryNormal=normal,geometryViewDir=normalize(vViewPosition),geometryPosition=-vViewPosition,geometryClearcoatNormal=normal;
+  AfResponse reflectedLight=AfResponse(vec3(0.),vec3(0.),vec3(0.),vec3(0.));
+  AfSurface material;
+  #include <lights_physical_fragment>
+  vec3 nWorld=normal*mat3(viewMatrix),rWorld=reflect(-geometryViewDir,normal)*mat3(viewMatrix);
+  float facing=clamp(dot(normal,geometryViewDir),0.,1.);
+  vec3 afIrradiance=afAmbient+mix(afGround,afSky,clamp(nWorld.y*.5+.5,0.,1.));
+  #include <irradiance_fragment>
+  reflectedLight.indirectDiffuse=material.base*afIrradiance/PI;
+  vec3 afReflection=mix(afGround,afSky,smoothstep(-.45,.67,rWorld.y))/PI;
+  float afSoftbox=pow(max(dot(rWorld,normalize(vec3(-.48,.86,.22))),0.),mix(180.,2.,material.rough));
+  afReflection+=vec3(1.6,1.5,1.42)*afSoftbox;
+  vec3 afF=mix(material.f0,vec3(1.),pow(1.-facing,5.));
+  reflectedLight.indirectSpecular=afReflection*afF*(1.-material.rough*.65)*envMapIntensity;
+  vec3 sheenSpecularIndirect=sheen*material.sheenColor*pow(1.-facing,mix(4.,2.,material.sheenRoughness))*.32;
+  vec3 clearcoatSpecularIndirect=material.clearcoat*afReflection*(1.-.52*material.clearcoatRoughness)*mix(.04,1.,pow(1.-facing,5.));
+  #include <lights_fragment_begin>
+  #include <lights_fragment_end>
+  #include <aomap_fragment>
+  vec3 totalDiffuse=reflectedLight.directDiffuse+reflectedLight.indirectDiffuse;
+  vec3 totalSpecular=reflectedLight.directSpecular+reflectedLight.indirectSpecular;
+  vec3 outgoingLight=totalDiffuse+totalSpecular+totalEmissiveRadiance+sheenSpecularIndirect+clearcoatSpecularIndirect;
+  #ifdef AF_UNLIT
+    outgoingLight=diffuseColor.rgb;
+  #elif defined(AF_NORMAL)
+    outgoingLight=normal*.5+.5;
+  #elif defined(USE_TRANSMISSION)
+    vec2 afRefract=normal.xy*(1.-1./max(1.,ior))*.055;
+    vec3 afBehind=texture(afOpaque,clamp(gl_FragCoord.xy/afViewport+afRefract,.001,.999)).rgb;
+    outgoingLight=mix(outgoingLight,afBehind*diffuseColor.rgb+totalSpecular,transmission);
+  #endif
+  #include <opaque_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+  #include <premultiplied_alpha_fragment>
+}`;
+
+const depth = `
+#include <common>
+in vec2 vUv;
+in vec3 vViewPosition;
+uniform float opacity,alphaTest;
+uniform sampler2D map,alphaMap;
+void main(){
+  vec4 diffuseColor=vec4(1.,1.,1.,opacity);
+  vec2 vMapUv=vUv;
+  #include <map_fragment>
+  #include <alphamap_fragment>
+  if(diffuseColor.a<alphaTest)discard;
+  gl_FragColor=vec4(vec3(gl_FragCoord.z),1.);
+}`;
+export const screenVertex='out vec2 afScreen;void main(){afScreen=uv;gl_Position=vec4(position.xy,0.,1.);}';
+export const ShaderLib={
+  standard:{vertexShader,fragmentShader:surface,uniforms:{}},
+  physical:{vertexShader,fragmentShader:surface,uniforms:{}},
+  normal:{vertexShader,fragmentShader:surface,uniforms:{}},
+  depth:{vertexShader,fragmentShader:depth,uniforms:{}},
+  background:{vertexShader:screenVertex,fragmentShader:'in vec2 afScreen;uniform sampler2D t2D;void main(){gl_FragColor=texture(t2D,afScreen);\n#include <colorspace_fragment>\n}',uniforms:{t2D:{value:null}}}
+};
+
+export const ShaderChunk={
+  irradiance_fragment:'',common:'',packing:'',uv_vertex:'vUv=uv;',
+  beginnormal_vertex:'vec3 objectNormal=normal;',
+  begin_vertex:'vec3 transformed=position;',
+  project_vertex:`
+    vec4 afLocal=vec4(transformed,1.);
+    #ifdef USE_INSTANCING
+      afLocal=instanceMatrix*afLocal;
+    #endif
+    vec4 mvPosition=modelViewMatrix*afLocal;
+    gl_Position=projectionMatrix*mvPosition;`,
+  worldpos_vertex:'vec4 worldPosition=modelMatrix*afLocal;',
+  map_fragment:'#ifdef USE_MAP\n diffuseColor*=texture(map,vMapUv);\n#endif',
+  color_fragment:'diffuseColor.rgb*=vColor;',
+  alphamap_fragment:'#ifdef USE_ALPHAMAP\n diffuseColor.a*=texture(alphaMap,vMapUv).g;\n#endif',
+  roughnessmap_fragment:'float roughnessFactor=roughness;\n#ifdef USE_ROUGHNESSMAP\n roughnessFactor*=texture(roughnessMap,vRoughnessMapUv).g;\n#endif',
+  metalnessmap_fragment:'float metalnessFactor=metalness;\n#ifdef USE_METALNESSMAP\n metalnessFactor*=texture(metalnessMap,vMapUv).b;\n#endif',
+  normal_fragment_maps:`
+    #if defined(USE_NORMALMAP)||defined(USE_BUMPMAP)
+      vec3 afX=dFdx(-vViewPosition),afY=dFdy(-vViewPosition);
+      vec3 afDx=cross(afY,normal),afDy=cross(normal,afX);
+      #ifdef USE_NORMALMAP
+        vec2 du=dFdx(vMapUv),dv=dFdy(vMapUv);
+        vec3 tx=afDx*du.x+afDy*dv.x,ty=afDx*du.y+afDy*dv.y;
+        vec3 texNormal=texture(normalMap,vMapUv).xyz*2.-1.;
+        normal=normalize(normal*texNormal.z+(tx*normalScale.x*texNormal.x+ty*normalScale.y*texNormal.y)*inversesqrt(max(1e-20,max(dot(tx,tx),dot(ty,ty)))));
+      #else
+        float h=texture(bumpMap,vBumpMapUv).r*bumpScale;
+        float afDet=dot(afX,afDx);
+        normal=normalize(normal-sign(afDet)*(dFdx(h)*afDx+dFdy(h)*afDy)/max(abs(afDet),1e-12));
+      #endif
+    #endif`,
+  emissivemap_fragment:'#ifdef USE_EMISSIVEMAP\n totalEmissiveRadiance*=texture(emissiveMap,vMapUv).rgb;\n#endif',
+  lights_physical_fragment:`
+    material.sheenColor=sheenColor;material.sheenRoughness=sheenRoughness;
+    material.clearcoat=clearcoat;material.clearcoatRoughness=clearcoatRoughness;
+    material.rough=clamp(roughnessFactor,.045,1.);
+    material.base=diffuseColor.rgb*(1.-metalnessFactor);
+    material.f0=mix(specularColor*specularIntensity*pow((ior-1.)/(ior+1.),2.),diffuseColor.rgb,metalnessFactor);`,
+  lights_fragment_begin:lightLoop,lights_fragment_end:'',
+  aomap_fragment:'#ifdef USE_AOMAP\n reflectedLight.indirectDiffuse*=texture(aoMap,vMapUv).r;\n#endif',
+  opaque_fragment:'gl_FragColor=vec4(outgoingLight,diffuseColor.a);',
+  fog_fragment:`
+    #ifdef USE_FOG
+      #ifdef FOG_EXP2
+        float afFog=1.-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth);
+      #else
+        float afFog=smoothstep(fogNear,fogFar,vFogDepth);
+      #endif
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,afFog);
+    #endif`,
+  tonemapping_fragment:'#ifdef AF_TONEMAP\n gl_FragColor.rgb=afFilmic(gl_FragColor.rgb);\n#endif',
+  colorspace_fragment:'#ifdef AF_OUTPUT\n gl_FragColor.rgb=afEncode(gl_FragColor.rgb);\n#endif',
+  premultiplied_alpha_fragment:'#ifdef PREMULTIPLIED_ALPHA\n gl_FragColor.rgb*=gl_FragColor.a;\n#endif'
+};
+const shared=`
+precision highp float;
+precision highp int;
+precision highp sampler2DShadow;
+#define PI 3.141592653589793
+#define PI2 6.283185307179586
+#define saturate(x) clamp(x,0.,1.)
+#define texture2D texture
+uniform mat4 viewMatrix,projectionMatrix,modelMatrix,modelViewMatrix;
+uniform mat3 normalMatrix;
+uniform vec3 cameraPosition;
+float pow2(float x){return x*x;}
+float pow4(float x){return x*x*x*x;}
+vec3 inverseTransformDirection(vec3 d,mat4 m){return normalize(d*mat3(m));}
+vec3 transformDirection(vec3 d,mat4 m){return normalize(mat3(m)*d);}
+`;
+const vs=`
+#define attribute in
+#define varying out
+in vec3 position,normal;
+in vec2 uv;
+#ifdef USE_COLOR
+in vec3 color;
+#endif
+#ifdef USE_INSTANCING
+in mat4 instanceMatrix;
+#endif
+#ifdef AF_INSTANCE_COLOR
+in vec3 instanceColor;
+#endif
+`;
+const fs=`
+#define varying in
+out vec4 afResult;
+#define gl_FragColor afResult
+uniform float toneMappingExposure;
+float luminance(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+vec3 afFilmic(vec3 x){
+  x=max(vec3(0.),x*toneMappingExposure*.81);
+  return clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);
+}
+vec3 afEncode(vec3 c){return mix(1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,12.92*c,lessThanEqual(c,vec3(.0031308)));}
+vec4 linearToOutputTexel(vec4 c){return vec4(afEncode(c.rgb),c.a);}
+`;
+export function stageSource(src,defines,vertex){
+  const expanded=src.replace(/#include\s*<([A-Za-z0-9_]+)>/g,(_,key)=>{
+    if(!Object.hasOwn(ShaderChunk,key))throw Error('Unknown shader extension '+key);
+    return '\n'+ShaderChunk[key]+'\n';
+  });
+  return '#version 300 es\n'+defines+shared+(vertex?vs:fs)+expanded;
+}

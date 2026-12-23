@@ -52,3 +52,9 @@ The compact profile uses **1,440,000 pixels** when any reported CPU count or mem
 Use positive finite dimensions and ratio, and positive integer limits. To share memory among several targets, pass a lower budget using `{ ...profile, pixelBudget: Math.min(profile.pixelBudget, 960000) }`. The helper sizes one target at a time. Account separately for multisampling, depth, textures and other canvases.
 
 For the [scene renderer](SCENE_RENDERER.md), pass the fitted dimensions to `resize` as the full size. Pass measured intervals to `draw` during playback. Reusing an already scaled width as the next full size would compound reductions.
+
+## Budget for offscreen targets
+
+Import `planPassResolution` from `src/capabilities.mjs`. Supply the capability profile, CSS width, CSS height, pixel ratio and options such as `{hdr: true, samples: 4, glow: true}`. The result includes `width`, `height`, `bytesPerPixel`, `attachmentBytes` and `budgetBytes`. The planner accounts for resolved color, depth, sample storage and an allowance for downsampled glow. It caps the estimate at 48 MiB for a compact profile and 192 MiB otherwise, subject to the drawing limits above. These budgets leave room for other resources but cannot measure available VRAM, driver overhead or other tabs.
+
+For the [scene graph](SCENE_GRAPH.md), construct `new AfterframeRenderer({canvas, limitPixels: true})` to apply the device pixel budget. Use `renderer.getDrawingBufferSize(new Vector2())` to observe the resulting dimensions after a resize. Leave the option off for exact-size rendering within the device limits. Re-read the profile after context recovery. Measure sustained frame times on physical devices before choosing a quality preset.

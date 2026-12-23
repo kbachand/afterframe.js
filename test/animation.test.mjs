@@ -111,6 +111,40 @@ test("rejects invalid versions, record shapes, keys, and endpoints", () => {
   }
 });
 
+test("fibers are frozen, independent declarations and do not change sampling", () => {
+  const baseline = loadTimeline(program());
+  assert.deepEqual(baseline.fibers, []);
+  assert(Object.isFrozen(baseline.fibers));
+  const declarations = [{track: "opens", slot: "uWidth"}, {track: "opens", slot: "_gain2"}];
+  const source = {...program(), fibers: structuredClone(declarations), budget: {frame_ms: 20, min_scale: 0.7}};
+  const timeline = loadTimeline(source);
+  source.fibers[0].slot = "elsewhere";
+  source.fibers.pop();
+  assert.deepEqual(timeline.fibers, declarations);
+  assert(Object.isFrozen(timeline.fibers));
+  assert(timeline.fibers.every(Object.isFrozen));
+  assert.deepEqual(timeline.sample(250), baseline.sample(250));
+  assert.throws(() => { timeline.fibers[0].track = "turns"; }, TypeError);
+});
+
+test("validates fiber counts, exact records, track references and safe slot names", () => {
+  const max = Array.from({length: 64}, (_, i) => ({track: "turns", slot: "u" + i}));
+  max[0].slot = "x".repeat(64);
+  assert.deepEqual(loadTimeline({...program(), fibers: max}).fibers, max);
+  const valid = {track: "opens", slot: "uWidth"};
+  for (const fibers of [
+    null, undefined, {}, [], new Array(1), [...max, valid], [null], [[valid]], [Object.create(valid)],
+    [valid, {track: "turns", slot: valid.slot}], [{track: "missing", slot: "value"}],
+    [{track: "toString", slot: "value"}], [{track: 1, slot: "value"}], [{track: "opens"}],
+    [{...valid, path: "material.opacity"}]
+  ]) assert.throws(() => loadTimeline({...program(), fibers}), TimelineError);
+
+  for (const slot of [1, null, [], "", "1value", "u-value", "u.value", "u[0]", "u()", "u\n", "gl_Position",
+    "gl_", "u__value", "__proto__", "constructor", "prototype", "x".repeat(65)]) {
+    assert.throws(() => loadTimeline({...program(), fibers: [{...valid, slot}]}), TimelineError);
+  }
+});
+
 test("rejects invalid sample inputs", () => {
   const timeline = loadTimeline(program());
   for (const time of [NaN, Infinity, -Infinity, "250", null]) {

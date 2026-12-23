@@ -40,3 +40,20 @@ test('clamps area, dimensions and extreme aspect ratios before allocation', () =
   }
   for (const n of [0, -1, NaN, Infinity]) assert.throws(() => fitDrawingBuffer(p, 30, n), RangeError);
 });
+
+test('bounds HDR multi-pass surfaces by both working memory and hardware limits', async () => {
+  const {planPassResolution} = await import('../src/capabilities.mjs');
+  const small = inspectCapabilities(gl,{navigator:{hardwareConcurrency:2}});
+  const large = inspectCapabilities(gl,{navigator:{hardwareConcurrency:12}});
+  const a=planPassResolution(small,1920,1080,3,{samples:4});
+  const b=planPassResolution(large,1920,1080,3,{samples:4});
+  assert(a.width<b.width && a.height<b.height);
+  for(const p of [a,b]){
+    assert(p.attachmentBytes<=p.budgetBytes);
+    assert(Math.abs(p.width/p.height-16/9)<.005);
+  }
+  assert.deepEqual(planPassResolution(small,375,640,1,{samples:0,glow:false}),{
+    width:375,height:640,bytesPerPixel:12,attachmentBytes:2880000,budgetBytes:48*1024*1024
+  });
+  assert.throws(()=>planPassResolution(small,300,300,1,{samples:-1}),RangeError);
+});

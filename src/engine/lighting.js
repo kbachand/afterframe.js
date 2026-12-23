@@ -1,0 +1,95 @@
+import {Color,Vector3,Matrix4} from './math.js';
+import {DepthTexture,WebGLRenderTarget} from './appearance.js';
+
+const world=(o,p)=>p.setFromMatrixPosition(o.matrixWorld);
+const at=new Vector3(),aim=new Vector3();
+function lightColor(out,light){return out.copy(light.color).multiplyScalar(light.intensity);}
+export function collectLighting(scene,camera,renderer){
+  const directional=[],local=[],ground=new Color(0),sky=new Color(0),ambient=new Color(0);
+  const u=Object.create(null),view=camera.matrixWorldInverse;
+  const probe=scene.environment?.userData?.irradiance;
+  if(probe){
+    const energy=2.30*(scene.environmentIntensity??1);
+    ground.copy(probe.base).multiplyScalar(energy);sky.copy(probe.top).multiplyScalar(energy);
+  }
+  scene.traverseVisible(o=>{
+    if(!o.isLight||!o.layers.test(camera.layers))return;
+    if(o.isAmbientLight)ambient.add(lightColor(new Color(),o));
+    else if(o.isHemisphereLight){ground.add(o.groundColor.clone().multiplyScalar(o.intensity));sky.add(lightColor(new Color(),o));}
+    else if(o.isDirectionalLight)directional.push(o);
+    else if(o.isSpotLight||o.isPointLight||o.isRectAreaLight)local.push(o);
+  });
+  directional.sort((a,b)=>Number(b.castShadow)-Number(a.castShadow));
+  if(directional.length>6)directional.length=6;
+  if(local.length>12){
+    local.sort((a,b)=>b.intensity-a.intensity);local.length=12;
+  }
+  for(let i=0;i<directional.length;i++){
+    const l=directional[i],prefix='directionalLights['+i+'].';
+    u[prefix+'direction']=world(l,new Vector3()).sub(l.target.getWorldPosition(aim)).transformDirection(view);
+    u[prefix+'color']=lightColor(new Color(),l);
+  }
+  if(local.length){
+    const n=4*local.length;
+    const pos=u.afLamps=new Float32Array(n),color=u.afEmission=new Float32Array(n),cone=u.afCone=new Float32Array(n),spread=u.afSpread=new Float32Array(local.length);
+    local.forEach((l,i)=>{
+      const k=4*i;
+      world(l,at).applyMatrix4(view).toArray(pos,k);pos[k+3]=l.distance??0;
+      lightColor(new Color(),l).multiplyScalar(l.isRectAreaLight?l.width*l.height*.35:1).toArray(color,k);
+      color[k+3]=l.decay??2;cone[k+3]=-1;
+      if(l.isSpotLight){
+        l.target.getWorldPosition(aim).applyMatrix4(view).sub(at).normalize().toArray(cone,k);
+        cone[k+3]=Math.cos(l.angle);spread[i]=Math.max(cone[k+3]+.00001,Math.cos(l.angle*(1-l.penumbra)));
+      }
+    });
+  }
+  const fog=scene.fog;
+  const output=!renderer.getRenderTarget(),tone=!!renderer.toneMapping&&output;
+  const shadow=renderer.shadowMap.enabled&&directional[0]?.castShadow?directional[0]:null;
+  Object.assign(u,{afGround:ground,afSky:sky,afAmbient:ambient,fogColor:output?fog?.color.clone().convertLinearToSRGB():fog?.color,fogNear:fog?.near,fogFar:fog?.far,fogDensity:fog?.density,
+    toneMappingExposure:renderer.toneMappingExposure,viewMatrix:view,projectionMatrix:camera.projectionMatrix,cameraPosition:world(camera,new Vector3())});
+  const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0));
+  return {u,key,token:{},output,tone,shadow,directional,local,fog};
+}
+export function drawShadow(renderer,f,draw){
+  const gl=renderer.getContext(),light=f.shadow,shadow=light.shadow,camera=shadow.camera;
+  const max=renderer.maxShadow;
+  const w=Math.min(max,shadow.mapSize.x),h=Math.min(max,shadow.mapSize.y);
+  if(!shadow.map){
+    const depthTexture=new DepthTexture(w,h);depthTexture.compareFunction=gl.LEQUAL;
+    shadow.map=new WebGLRenderTarget(w,h,{depthTexture});shadow.map.depthOnly=true;shadow.needsUpdate=true;
+  }
+  if(shadow.map.width!==w||shadow.map.height!==h){shadow.map.setSize(w,h);shadow.needsUpdate=true;}
+  if(shadow.needsUpdate||renderer.shadowMap.needsUpdate||(renderer.shadowMap.autoUpdate&&shadow.autoUpdate)){
+    camera.position.setFromMatrixPosition(light.matrixWorld);
+    camera.lookAt(light.target.getWorldPosition(aim));camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    const before=renderer.getRenderTarget();
+    try{
+      renderer.setRenderTarget(shadow.map);gl.colorMask(false,false,false,false);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);
+      draw(camera);
+    }finally{gl.colorMask(true,true,true,true);renderer.setRenderTarget(before);}
+    shadow.needsUpdate=renderer.shadowMap.needsUpdate=false;
+  }
+  f.u.directionalShadowMap=shadow.map.depthTexture;
+  f.u.afShadowClip=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  f.u.afShadowSettings=[shadow.radius/w,shadow.bias,shadow.normalBias/(camera.far-camera.near)];
+}
+
+// Homogeneous clip planes. Absolute plane length is retained so the inner
+// test needs only one world radius per mesh, even with non-uniform scaling.
+export function clipPlanes(camera){
+  const a=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).elements,planes=[];
+  for(const s of [1,-1])for(let j=0;j<3;j++){
+    const x=a[3]+s*a[j],y=a[7]+s*a[j+4],z=a[11]+s*a[j+8];
+    planes.push([x,y,z,a[15]+s*a[j+12],Math.hypot(x,y,z)]);
+  }return planes;
+}
+export function culled(object,planes){
+  if(!object.frustumCulled)return false;
+  const bounds=object.isInstancedMesh?object:object.geometry;
+  if(!bounds.boundingSphere)bounds.computeBoundingSphere();
+  const {center,radius}=bounds.boundingSphere;
+  const p=at.copy(center).applyMatrix4(object.matrixWorld),r=radius*object.matrixWorld.getMaxScaleOnAxis();
+  for(const plane of planes)if(plane[0]*p.x+plane[1]*p.y+plane[2]*p.z+plane[3]<-r*plane[4])return true;
+  return false;
+}

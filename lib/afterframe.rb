@@ -5,9 +5,11 @@ module Afterframe
   MAX_SOURCE_BYTES = 1_048_576
   MAX_DURATION_MS = 3_600_000
   MAX_TRACKS = 64
+  MAX_FIBERS = 64
   MAX_KEYS = 1_024
   MAX_ABS_VALUE = 1_000_000
   IDENTIFIER = /\A[A-Za-z_][A-Za-z0-9_-]{0,63}\z/
+  SLOT = /\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   INTEGER = /\A(?:0|[1-9][0-9]{0,6})\z/
   DECIMAL = /\A[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/
   TRACK_RESERVED = %w[__proto__ constructor prototype].freeze
@@ -46,11 +48,17 @@ module Afterframe
       duration_ms = parse_duration(duration, duration_line)
       surface = parse_surface(*statements.shift) if statements.first&.first&.first == "surface"
       budget = parse_budget(*statements.shift) if statements.first&.first&.first == "budget"
+      declarations = []
+      while statements.first&.first&.first == "fiber"
+        fail_at(statements.first.last, "scene exceeds #{MAX_FIBERS} fibers") if declarations.length >= MAX_FIBERS
+        declarations << statements.shift
+      end
       tracks = parse_tracks(statements, duration_ms, duration_line)
 
       program = { "version" => VERSION, "scene" => scene.freeze, "duration_ms" => duration_ms, "tracks" => tracks }
       program["surface"] = surface if surface
       program["budget"] = budget if budget
+      program["fibers"] = parse_fibers(declarations, tracks) unless declarations.empty?
       program.freeze
     end
 
@@ -113,6 +121,24 @@ module Afterframe
       Float(value, exception: false) if value.bytesize <= 32 && DECIMAL.match?(value)
     end
 
+    def parse_fibers(declarations, tracks)
+      targets = {}
+      declarations.map do |words, line|
+        _, track, arrow, slot = words
+        unless words.length == 4 && arrow == "->"
+          fail_at(line, "expected 'fiber <track> -> <slot>'")
+        end
+        fail_at(line, "unknown fiber track #{track.inspect}") unless tracks.key?(track)
+        unless SLOT.match?(slot) && !slot.start_with?("gl_") && !slot.include?("__") && !TRACK_RESERVED.include?(slot)
+          fail_at(line, "invalid fiber slot #{slot.inspect}")
+        end
+        fail_at(line, "duplicate fiber slot #{slot.inspect}") if targets.key?(slot)
+
+        targets[slot] = true
+        { "track" => track.freeze, "slot" => slot.freeze }.freeze
+      end.freeze
+    end
+
     def parse_tracks(statements, duration_ms, duration_line)
       fail_at(duration_line, "expected at least one animation track") if statements.empty?
 
@@ -167,6 +193,6 @@ module Afterframe
     end
   end
 
-  private_constant :Compiler, :MAX_SOURCE_BYTES, :MAX_DURATION_MS, :MAX_TRACKS, :MAX_KEYS, :MAX_ABS_VALUE,
-    :IDENTIFIER, :INTEGER, :DECIMAL, :TRACK_RESERVED, :EASING
+  private_constant :Compiler, :MAX_SOURCE_BYTES, :MAX_DURATION_MS, :MAX_TRACKS, :MAX_FIBERS, :MAX_KEYS, :MAX_ABS_VALUE,
+    :IDENTIFIER, :SLOT, :INTEGER, :DECIMAL, :TRACK_RESERVED, :EASING
 end

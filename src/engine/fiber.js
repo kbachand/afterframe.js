@@ -1,0 +1,202 @@
+import {AdditiveBlending,BackSide,DoubleSide} from './constants.js';
+
+// A fiber is a retained connection. Timeline slots are explicit references
+// to numeric uniform cells. No property paths, evaluation or global registry.
+export function createFiber(timeline, slots) {
+  const bindings = timeline?.fibers;
+  if (!Array.isArray(bindings) || !bindings.length || bindings.length > 64 ||
+      typeof timeline.sample !== 'function' || !Array.isArray(timeline.trackNames) ||
+      !slots || typeof slots !== 'object') throw new TypeError('Expected a timeline with fiber bindings and an input table');
+  const seen = new Set();
+  const connections = bindings.map(({track, slot}) => {
+    if (!timeline.trackNames.includes(track) || !Object.hasOwn(slots, slot)) throw new RangeError('Unbound fiber input ' + slot);
+    const cell = slots[slot];
+    if (!cell || !Object.hasOwn(cell, 'value') || !Number.isFinite(cell.value) || seen.has(cell)) {
+      throw new TypeError('Expected a distinct scalar cell for ' + slot);
+    }
+    seen.add(cell);
+    return {track, cell};
+  });
+  let disposed = false;
+  const scratch = {};
+  return {
+    sample(time, output = scratch) {
+      if (disposed) throw new Error('Fiber is disconnected');
+      const values = timeline.sample(time, output);
+      // Validate the complete sample before exposing a partial update.
+      for (let i = 0; i < connections.length; i++) {
+        if (!Number.isFinite(values[connections[i].track])) throw new RangeError('Nonfinite fiber sample');
+      }
+      for (let i = 0; i < connections.length; i++) {
+        const {track, cell} = connections[i], value = values[track];
+        if (cell.value !== value) cell.value = value;
+      }
+      return values;
+    },
+    dispose() { disposed = true; connections.length = 0; }
+  };
+}
+
+// Resolve source ownership once for a linked program/material variant.
+// Locations, vector snapshots and texture units are shared by the program.
+// Each variant holds its own cells. Per-pass uniforms remember which pass
+// last supplied them, even if an intervening material overrides one.
+export function linkProgramInputs(uniforms, custom, material, initial) {
+  const pass = [], draw = [], local = [], cells = [], samplers = [];
+  for (const input of uniforms) {
+    const {name, texture, perFrame} = input;
+    const supplied = Object.hasOwn(custom, name);
+    if (texture) {
+      samplers.push({name, write:input.write, source:supplied ? custom : Object.hasOwn(initial, name) ? null : material, supplied});
+    } else if (supplied) cells.push(input);
+    else if (perFrame) pass.push(input);
+    else if (Object.hasOwn(initial, name)) draw.push(input);
+    else local.push(input);
+  }
+  return (values, token) => {
+    for (let i = 0; i < pass.length; i++) {
+      const field = pass[i];
+      if (field.token === token) continue;
+      const value = values[field.name];
+      if (value != null) { field.write(value); field.token = token; }
+    }
+    for (let i = 0; i < draw.length; i++) {
+      const field = draw[i], value = values[field.name];
+      if (value != null) field.write(value);
+    }
+    for (let i = 0; i < local.length; i++) {
+      const field = local[i], value = material[field.name];
+      if (value != null) field.write(value);
+    }
+    for (let i = 0; i < cells.length; i++) {
+      const field = cells[i], name = field.name;
+      // A surface may replace the entire uniform cell between draws.
+      const value = custom[name]?.value ?? values[name] ?? material[name];
+      if (field.perFrame) field.token = null;
+      if (value != null) field.write(value);
+    }
+    for (let i = 0; i < samplers.length; i++) {
+      const {name, write, source, supplied} = samplers[i];
+      write(supplied ? source[name]?.value : (source ?? values)[name], i);
+    }
+  };
+}
+
+// Select a native WebGL setter once per active input. Never query a
+// uniform location on a hot draw. All snapshots belong to the linked
+// program and are discarded with its WebGL context.
+export function reflectGPUInputs(gl,p,tex){
+  const total=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS),output=[];
+  for(let i=0;i<total;i++){
+    const {name:full,type,size}=gl.getActiveUniform(p,i);
+    const name=full.replace(/\[0\]$/,''),l=gl.getUniformLocation(p,full);
+    if(l==null)continue;
+    let write;
+    switch(type){
+      case gl.INT:case gl.BOOL:write=v=>gl.uniform1i(l,v);break;
+      case gl.FLOAT:write=size>1?v=>gl.uniform1fv(l,v):v=>gl.uniform1f(l,typeof v==='number'?v:v[0]);break;
+      case gl.FLOAT_VEC2:write=v=>v.x!==undefined?gl.uniform2f(l,v.x,v.y):gl.uniform2fv(l,v);break;
+      case gl.FLOAT_VEC3:write=v=>v.r!==undefined?gl.uniform3f(l,v.r,v.g,v.b):v.x!==undefined?gl.uniform3f(l,v.x,v.y,v.z):gl.uniform3fv(l,v);break;
+      case gl.FLOAT_VEC4:write=v=>v.x!==undefined?gl.uniform4f(l,v.x,v.y,v.z,v.w):gl.uniform4fv(l,v);break;
+      case gl.FLOAT_MAT3:write=v=>gl.uniformMatrix3fv(l,false,v.elements??v);break;
+      case gl.FLOAT_MAT4:write=v=>gl.uniformMatrix4fv(l,false,v.elements??v);break;
+      case gl.SAMPLER_2D:case gl.SAMPLER_2D_SHADOW:break;
+      default:throw Error('Unsupported active uniform '+name+' ('+type+')');
+    }
+    if(size>1&&[gl.FLOAT,gl.FLOAT_VEC2,gl.FLOAT_VEC3,gl.FLOAT_VEC4].includes(type)){
+      const width=type===gl.FLOAT?1:type===gl.FLOAT_VEC2?2:type===gl.FLOAT_VEC3?3:4;
+      const scratch=new Float32Array(size*width),upload=gl['uniform'+width+'fv'].bind(gl,l);
+      // Cache only small arrays. For large streams the comparison can cost
+      // more than the upload. Copy the supplied precision to avoid rounding
+      // a JS number when comparing subsequent frames.
+      const prior=scratch.length<=64?new Float64Array(scratch.length).fill(NaN):null;
+      write=values=>{
+        if(typeof values[0]!=='number'){
+          for(let j=0;j<size;j++)values[j].toArray(scratch,j*width);
+          values=scratch;
+        }
+        if(prior&&values.length===prior.length){
+          let j=0;
+          while(j<prior.length&&prior[j]===values[j])j++;
+          if(j===prior.length)return;
+          prior.set(values);
+        }else prior?.fill(NaN);
+        upload(values);
+      };
+    }
+    // Uniforms persist on a linked program, even across other program binds.
+    // Cache components rather than object identity: scene values mutate in place.
+    if(type===gl.SAMPLER_2D||type===gl.SAMPLER_2D_SHADOW){
+      let assigned=-1;
+      write=(v,slot)=>{tex.bind(v,slot);if(slot!==assigned){gl.uniform1i(l,slot);assigned=slot;}};
+    }else if(size===1){
+      const upload=write;
+      if(type===gl.FLOAT||type===gl.BOOL||type===gl.INT){
+        let prev;
+        write=v=>{if(typeof v==='object'||prev!==v){upload(v);prev=v;}};
+      }else if(type===gl.FLOAT_VEC2||type===gl.FLOAT_VEC3||type===gl.FLOAT_VEC4){
+        let a,b,c,d;
+        write=v=>{
+          const x=v.x??v.r??v[0],y=v.y??v.g??v[1],z=v.z??v.b??v[2],w=v.w??v[3];
+          if(a===x&&b===y&&c===z&&d===w)return;
+          a=x;b=y;c=z;d=w;upload(v);
+        };
+      }else if(type===gl.FLOAT_MAT3||type===gl.FLOAT_MAT4){
+        const snapshot=new Float64Array(type===gl.FLOAT_MAT3?9:16).fill(NaN);
+        write=v=>{const values=v.elements??v;
+          for(let j=0;j<snapshot.length;j++)if(snapshot[j]!==values[j]){snapshot.set(values);upload(v);break;}
+        };
+      }
+    }
+    const perFrame=/^(directionalLights\[|afLamps$|afEmission$|afCone$|afSpread$|afGround$|afSky$|afAmbient$|viewMatrix$|projectionMatrix$|cameraPosition$|afShadowClip$|afShadowSettings$|toneMappingExposure$|fog(?:Density|Color|Near|Far)$)/.test(name);
+    output.push({name,write,perFrame,texture:type===gl.SAMPLER_2D||type===gl.SAMPLER_2D_SHADOW});
+  }
+  return output;
+}
+
+function bindMaterial(gl,m,o,depth,state){
+  const test=depth||m.depthTest,write=depth||m.depthWrite;
+  if(state.test!==test){state.test=test;if(test)gl.enable(gl.DEPTH_TEST);else gl.disable(gl.DEPTH_TEST);}
+  if(state.write!==write){state.write=write;gl.depthMask(write);}
+  if(!depth&&state.color!==m.colorWrite){state.color=m.colorWrite;gl.colorMask(m.colorWrite,m.colorWrite,m.colorWrite,m.colorWrite);}
+  const blend=depth||!(m.transparent||m.blending===AdditiveBlending)?0:(m.blending===AdditiveBlending?2:1)+(m.premultipliedAlpha?2:0);
+  if(blend!==state.blend){
+    state.blend=blend;
+    if(blend){
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(m.premultipliedAlpha?gl.ONE:gl.SRC_ALPHA,m.blending===AdditiveBlending?gl.ONE:gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    }else gl.disable(gl.BLEND);
+  }
+  const side=depth?(m.shadowSide??m.side):m.side;
+  if(side!==state.side){
+    state.side=side;
+    if(side===DoubleSide)gl.disable(gl.CULL_FACE);
+    else {gl.enable(gl.CULL_FACE);gl.cullFace(side===BackSide?gl.FRONT:gl.BACK);}
+  }
+  if(side!==DoubleSide){
+    const flip=o.matrixWorld.determinant()<0;
+    if(state.flip!==flip){state.flip=flip;gl.frontFace(flip?gl.CW:gl.CCW);}
+  }
+  if(state.offset!==m.polygonOffset){
+    state.offset=m.polygonOffset;
+    if(m.polygonOffset)gl.enable(gl.POLYGON_OFFSET_FILL);else gl.disable(gl.POLYGON_OFFSET_FILL);
+  }
+  if(m.polygonOffset)gl.polygonOffset(m.polygonOffsetFactor,m.polygonOffsetUnits);
+}
+
+// A submission belongs to one context, linked variant and material. VAOs,
+// targets and texture storage remain owned by their corresponding stores.
+export function linkDrawFiber(renderer, program, inputs, custom, material, initial, depth) {
+  const gl = renderer.getContext();
+  const bind = linkProgramInputs(inputs, custom, material, initial);
+  return (frame, object, mode, offset, count, indexType, instances) => {
+    const state = renderer.state;
+    if (state.program !== program) {
+      gl.useProgram(program.program);
+      state.program = program;
+    }
+    bindMaterial(gl, material, object, depth, state);
+    bind(frame.u, frame.token);
+    renderer.stream.draw(mode, offset, count, indexType, instances);
+  };
+}

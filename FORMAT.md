@@ -36,13 +36,14 @@ The `zero` operator skips a named pass only when the adapter provides numeric ze
 
 ## Version 2 timelines
 
-A timeline uses the same scene header, with `version 2`, then a `duration <milliseconds>` line, an optional surface declaration, an optional frame budget, and one or more `key <track> <milliseconds> <value> <easing>` lines. Each track starts at zero and ends at the duration. Key times increase strictly within that track. Timelines accept up to 64 tracks, 1,024 keys per track, and a total duration of 3,600,000 ms. Source is limited to 1 MiB. Scalar values are finite and bounded by an absolute value of 1,000,000.
+A timeline uses the same scene header, with `version 2`, then a `duration <milliseconds>` line, an optional surface declaration, an optional frame budget, optional fiber declarations, and one or more `key <track> <milliseconds> <value> <easing>` lines. Each track starts at zero and ends at the duration. Key times increase strictly within that track. Timelines accept up to 64 tracks, 1,024 keys per track, and a total duration of 3,600,000 ms. Source is limited to 1 MiB. Scalar values are finite and bounded by an absolute value of 1,000,000.
 
 ```text
 scene preview version 2
 duration 1000
 surface brushed-metal version 1
 budget frame 24 min-scale 0.8
+fiber radius -> uRadius
 key radius 0 0 smooth
 key radius 1000 1 linear
 ```
@@ -53,6 +54,16 @@ As in version 1, blank lines and `#` comments are permitted. Identifiers are cas
 
 `budget frame <milliseconds> min-scale <fraction>` declares a target interval of 8 to 100 whole milliseconds and a minimum resolution scale of 0.5 to 1 inclusive. The fraction uses the scalar syntax. Specify this line once at most, after the surface if present and before all keys. The compiler omits `budget` when absent. The loader returns a frozen copy in `timeline.budget` or `null`. An application can feed measured intervals to the [frame budget controller](FRAME_BUDGET.md) and apply its scale during motion. The declaration has no effect on track values or timing.
 
+### Fiber declarations
+
+A fiber connects a sampled scalar track to a scalar input that the application explicitly exposes. For example, `fiber radius -> uRadius` routes the current value of `radius` to the `uRadius` slot. A second declaration such as `fiber radius -> uHalo` can drive a separate input from the same track. Each slot has one writer. The binding persists across samples. Playback and frame requests remain under application control.
+
+Put all `fiber <track> -> <slot>` lines after the optional surface and budget and before the first key. Every referenced track must have keys in the same scene. Slot names match `[A-Za-z_][A-Za-z0-9_]{0,63}`. The `gl_` prefix, any double underscore, and the names `constructor`, `prototype`, and `__proto__` are reserved. Slots are literal names. The binding layer never evaluates an expression or follows an object path.
+
+The compiler emits `fibers` in declaration order as an array of 1 to 64 exact `{"track":"radius","slot":"uRadius"}` records. It omits the field when the scene has no fibers. A declared empty array is invalid. The loader exposes a frozen `timeline.fibers` array of frozen records, or a frozen empty array when absent. Sampling still returns values by track name.
+
+### Keys and compiled example
+
 `linear` interpolates to the next value at a constant rate. `smooth` uses cubic smoothstep. `hold` uses the current value until the next key. At the next key's exact time, sampling returns the new value. Sampling takes finite times, accepts fractional milliseconds, and clamps outside the authored interval.
 
 ```json
@@ -62,6 +73,7 @@ As in version 1, blank lines and `#` comments are permitted. Identifiers are cas
   "duration_ms": 1000,
   "surface": { "name": "brushed-metal", "version": 1 },
   "budget": { "frame_ms": 24, "min_scale": 0.8 },
+  "fibers": [{ "track": "radius", "slot": "uRadius" }],
   "tracks": {
     "radius": [
       { "at": 0, "value": 0, "ease": "smooth" },
@@ -71,6 +83,6 @@ As in version 1, blank lines and `#` comments are permitted. Identifiers are cas
 }
 ```
 
-Load the parsed JSON with `loadTimeline(program)`. It validates the exact fields and track bounds, saves a copy of its inputs, and throws `TimelineError` when the program is invalid. The returned timeline exposes `scene`, `durationMs`, `surface`, `budget`, `trackNames`, and `sample(timeMs, out)`. The optional output argument is a plain or null-prototype object the caller can reuse.
+Load the parsed JSON with `loadTimeline(program)`. It validates the exact fields and track bounds, saves a copy of its inputs, and throws `TimelineError` when the program is invalid. The returned timeline exposes `scene`, `durationMs`, `surface`, `budget`, `fibers`, `trackNames`, and `sample(timeMs, out)`. The optional output argument is a plain or null-prototype object the caller can reuse.
 
 Track values are data. Application code binds them to GPU uniforms, lights, or other scene state. The caller owns coordinate conventions, animation playback, and GPU resources.

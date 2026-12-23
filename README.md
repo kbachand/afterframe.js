@@ -29,6 +29,7 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 
 | Task | Entry point | What Afterframe handles |
 | --- | --- | --- |
+| Build interactive 3D scenes | [`AfterframeRenderer`](SCENE_GRAPH.md) | Hierarchies, cameras, controls, materials, lights, shadows, textures, postprocessing and context recovery |
 | Draw a 3D object or many copies of it | [`createMeshRenderer`](MESH_RENDERER.md) | Indexed geometry, instance transforms, perspective camera, lighting and metallic-roughness shading |
 | Animate a fullscreen effect | [`createSceneRenderer`](SCENE_RENDERER.md) | Timeline sampling, uniform binding, a fullscreen triangle and optional adaptive resolution |
 | Submit geometry and measure GPU time | [Draw streams and timers](DRAW_STREAMS.md) | Indexed and instanced draws, optional multi-draw batching and nonblocking samples |
@@ -38,10 +39,11 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 
 ## Guides
 
+- [Material fibers](FIBERS.md) connect scene tracks to shader inputs and explain how linked draws reuse driver state.
 - [Scene language](FORMAT.md) covers keyframes, easing, surface versions and pass policies.
 - [Capabilities](CAPABILITIES.md) explains how to fit a drawing buffer to the current device. [Frame budgets](FRAME_BUDGET.md) adapt resolution during playback.
 - [Architecture](ARCHITECTURE.md) covers frame scheduling, reusable passes, resource lifetime and optional WebGPU compute.
-- [Testing and performance](BENCHMARKING.md) includes the Penumbra browser verifier and a cross-device measurement protocol.
+- [Testing and performance](BENCHMARKING.md) includes the Penumbra browser verifier and a cross-device measurement protocol. [Transform timings](benchmarks/transforms/README.md) cover static, partly animated and fully animated hierarchies. [Matched instancing results](benchmarks/instancing/README.md) include the workload, frame samples and competing engine versions.
 - [Security](SECURITY.md) covers validation and resource ownership.
 
 Released under the [MIT License](LICENSE).

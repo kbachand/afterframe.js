@@ -1,0 +1,245 @@
+// Vertex arrays capture attribute pointers and the element binding. The data
+// buffers are shared by identity across programs, shadow passes and instances.
+function componentType(gl, array) {
+  if (array instanceof Float32Array) return gl.FLOAT;
+  if (array instanceof Uint16Array) return gl.UNSIGNED_SHORT;
+  if (array instanceof Uint32Array) return gl.UNSIGNED_INT;
+  if (array instanceof Uint8Array || array instanceof Uint8ClampedArray) return gl.UNSIGNED_BYTE;
+  if (array instanceof Int8Array) return gl.BYTE;
+  if (array instanceof Int16Array) return gl.SHORT;
+  if (array instanceof Int32Array) return gl.INT;
+  throw new TypeError('Unsupported WebGL vertex array type');
+}
+
+function reflect(gl, program) {
+  const inputs = [];
+  const count = gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES);
+  const signed = [gl.INT, gl.INT_VEC2, gl.INT_VEC3, gl.INT_VEC4];
+  const unsigned = [gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4];
+  for (let i = 0; i < count; i++) {
+    const {name, size, type} = gl.getActiveAttrib(program, i);
+    const location = gl.getAttribLocation(program, name);
+    if (location < 0) continue;
+    const key = name.replace(/\[0\]$/, '');
+    const columns = type === gl.FLOAT_MAT4 ? 4 : type === gl.FLOAT_MAT3 ? 3 : type === gl.FLOAT_MAT2 ? 2 : 1;
+    const integer = signed.includes(type) ? -1 : unsigned.includes(type) ? 1 : 0;
+    const morph = /^morph(Target|Normal|Color)(\d+)$/.exec(key);
+    const family = morph && (morph[1] === 'Target' ? 'position' : morph[1].toLowerCase());
+    inputs.push({key, location, slots:columns * size, integer, family, target:morph && Number(morph[2])});
+  }
+  return inputs;
+}
+
+function resolve(object, input) {
+  const {geometry} = object;
+  if (input.key === 'instanceMatrix' || input.key === 'instanceColor') return object[input.key] || geometry.attributes[input.key];
+  if (input.family) return geometry.morphAttributes?.[input.family]?.[input.target];
+  return geometry.attributes[input.key];
+}
+
+function edgeIndex(source, count) {
+  const size = 6 * Math.floor(count / 3);
+  const wide = source ? source.array instanceof Uint32Array : count > 65535;
+  const array = wide ? new Uint32Array(size) : new Uint16Array(size);
+  for (let i = 0, j = 0; j < size; i += 3) {
+    const a = source ? source.array[i] : i, b = source ? source.array[i + 1] : i + 1, c = source ? source.array[i + 2] : i + 2;
+    array[j++] = a; array[j++] = b; array[j++] = b;
+    array[j++] = c; array[j++] = c; array[j++] = a;
+  }
+  return {array, count:size, itemSize:1, usage:35044, version:0};
+}
+
+function wireIndex(record, source, count) {
+  const previous = record.edges;
+  if (!previous || previous.source !== source || previous.array !== source?.array ||
+      previous.version !== source?.version || previous.count !== count) {
+    record.edges = {source, array:source?.array, version:source?.version, count, index:edgeIndex(source, count)};
+  }
+  return record.edges.index;
+}
+
+function setDefault(gl, input) {
+  // Generic attribute values are context state, not part of a VAO.
+  const white = input.key === 'color' || input.key === 'instanceColor';
+  const z = white || input.key === 'normal' ? 1 : 0;
+  for (let c = 0; c < input.slots; c++) {
+    const slot = input.location + c;
+    if (input.integer < 0) gl.vertexAttribI4i(slot, 0, 0, 0, 1);
+    else if (input.integer > 0) gl.vertexAttribI4ui(slot, 0, 0, 0, 1);
+    else gl.vertexAttrib4f(slot, white ? 1 : 0, white ? 1 : 0, z, 1);
+  }
+}
+
+export function createVertexStore(gl, info) {
+  const layouts = new WeakMap(), buffers = new Map(), geometries = new Map(), instances = new Map();
+
+  function acquire(attribute) {
+    let data = buffers.get(attribute);
+    if (!data) {
+      const handle = gl.createBuffer();
+      if (!handle) throw new Error('Unable to allocate a WebGL vertex buffer');
+      data = {handle, attribute, users:0};
+      buffers.set(attribute, data);
+    }
+    data.users++;
+    return data;
+  }
+
+  function release(data) {
+    if (!data || --data.users) return;
+    buffers.delete(data.attribute);
+    gl.deleteBuffer(data.handle);
+  }
+
+  function upload(data, target, attach) {
+    const a = data.attribute, array = a.array, usage = a.usage ?? gl.STATIC_DRAW;
+    const changed = data.version !== a.version || data.array !== array || data.usage !== usage;
+    if (!changed && !attach) return;
+    gl.bindBuffer(target, data.handle);
+    if (!changed) return;
+    if (data.bytes !== array.byteLength || data.usage !== usage) {
+      gl.bufferData(target, array, usage);
+    } else if (data.array === array && a.updateRanges?.length) {
+      for (const {start, count} of a.updateRanges) {
+        if (count > 0) gl.bufferSubData(target, start * array.BYTES_PER_ELEMENT, array, start, count);
+      }
+    } else gl.bufferSubData(target, 0, array);
+    a.clearUpdateRanges?.();
+    data.bytes = array.byteLength;
+    data.array = array;
+    data.version = a.version;
+    data.usage = usage;
+    a.onUploadCallback?.();
+  }
+
+  function close(entry) {
+    gl.deleteVertexArray(entry.vao);
+    for (const field of entry.fields) release(field?.data);
+    release(entry.index);
+  }
+
+  function clearBucket(bucket) {
+    for (const map of [bucket.solid, bucket.wire]) {
+      for (const entry of map.values()) close(entry);
+      map.clear();
+    }
+  }
+
+  function removeInstance(object) {
+    const owner = instances.get(object);
+    if (!owner) return;
+    object.removeEventListener('dispose', owner.dispose);
+    owner.record.instances.delete(object);
+    instances.delete(object);
+    clearBucket(owner);
+  }
+
+  function removeGeometry(geometry) {
+    const record = geometries.get(geometry);
+    if (!record) return;
+    geometry.removeEventListener('dispose', record.dispose);
+    for (const object of record.instances) removeInstance(object);
+    clearBucket(record);
+    geometries.delete(geometry);
+    info.memory.geometries--;
+  }
+
+  function getRecord(geometry) {
+    let record = geometries.get(geometry);
+    if (!record) {
+      record = {solid:new Map(), wire:new Map(), instances:new Set(), dispose:() => removeGeometry(geometry)};
+      geometry.addEventListener('dispose', record.dispose);
+      geometries.set(geometry, record);
+      info.memory.geometries++;
+    }
+    return record;
+  }
+
+  function instanceBucket(record, object) {
+    let owner = instances.get(object);
+    if (owner && owner.record !== record) {
+      removeInstance(object);
+      owner = undefined;
+    }
+    if (!owner) {
+      owner = {record, solid:new Map(), wire:new Map(), dispose:() => removeInstance(object)};
+      object.addEventListener('dispose', owner.dispose);
+      instances.set(object, owner);
+      record.instances.add(object);
+    }
+    return owner;
+  }
+
+  function bind(object, program, wireframe = false) {
+    const geometry = object.geometry, position = geometry?.attributes.position;
+    if (!position) return null;
+    const record = getRecord(geometry), instanced = !!object.isInstancedMesh;
+    const bucket = instanced ? instanceBucket(record, object) : record;
+    const lines = wireframe && !object.isPoints && !object.isLine;
+    const cache = lines ? bucket.wire : bucket.solid;
+    let entry = cache.get(program);
+    if (!entry) {
+      if (!layouts.has(program)) layouts.set(program, reflect(gl, program));
+      const vao = gl.createVertexArray();
+      if (!vao) throw new Error('Unable to allocate a WebGL vertex array');
+      entry = {vao, inputs:layouts.get(program), fields:[], index:null};
+      cache.set(program, entry);
+    }
+    gl.bindVertexArray(entry.vao);
+    let limit = instanced ? Math.max(0, Math.floor(object.count)) : null;
+    for (let i = 0; i < entry.inputs.length; i++) {
+      const input = entry.inputs[i], attribute = resolve(object, input), old = entry.fields[i];
+      if (!attribute) {
+        if (old) {
+          for (let k = 0; k < input.slots; k++) gl.disableVertexAttribArray(input.location + k);
+          release(old.data);
+          entry.fields[i] = null;
+        }
+        setDefault(gl, input);
+        continue;
+      }
+      const divisor = attribute.isInstancedBufferAttribute ? attribute.meshPerAttribute : 0;
+      if (divisor) limit = Math.min(limit ?? Infinity, attribute.count * divisor);
+      const type = componentType(gl, attribute.array);
+      const width = attribute.itemSize / input.slots;
+      if (!Number.isInteger(width) || width < 1 || width > 4) throw new RangeError('Invalid vertex layout for ' + input.key);
+      const changed = !old || old.data.attribute !== attribute || old.type !== type || old.width !== width ||
+        old.normalized !== attribute.normalized || old.divisor !== divisor;
+      if (!changed) {
+        upload(old.data, gl.ARRAY_BUFFER, false);
+        continue;
+      }
+      const data = acquire(attribute);
+      release(old?.data);
+      entry.fields[i] = {data, type, width, normalized:attribute.normalized, divisor};
+      upload(data, gl.ARRAY_BUFFER, true);
+      const bytes = width * attribute.array.BYTES_PER_ELEMENT, stride = input.slots > 1 ? input.slots * bytes : 0;
+      for (let k = 0; k < input.slots; k++) {
+        const slot = input.location + k;
+        gl.enableVertexAttribArray(slot);
+        if (input.integer) gl.vertexAttribIPointer(slot, width, type, stride, k * bytes);
+        else gl.vertexAttribPointer(slot, width, type, attribute.normalized, stride, k * bytes);
+        gl.vertexAttribDivisor(slot, divisor);
+      }
+    }
+
+    const source = geometry.index, count = source?.count ?? position.count;
+    const index = lines ? wireIndex(record, source, count) : source;
+    const changed = entry.index?.attribute !== (index ?? undefined);
+    if (changed) {
+      release(entry.index);
+      entry.index = index ? acquire(index) : null;
+      if (!index) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    }
+    if (entry.index) upload(entry.index, gl.ELEMENT_ARRAY_BUFFER, changed);
+    const mode = object.isPoints ? gl.POINTS : lines ? gl.LINES : object.isLine ? gl.LINE_STRIP : gl.TRIANGLES;
+    return {indexType:index ? componentType(gl, index.array) : 0, stride:index?.array.BYTES_PER_ELEMENT ?? 1,
+      count:index?.count ?? position.count, mode, instances:limit};
+  }
+
+  function dispose() {
+    for (const geometry of geometries.keys()) removeGeometry(geometry);
+  }
+
+  return {bind, dispose};
+}
