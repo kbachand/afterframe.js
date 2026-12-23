@@ -45,13 +45,13 @@ The accompanying [raw results](result.json) were measured on Windows x64 with an
 
 | Nodes | Workload | Afterframe µs | Three.js µs |
 | ---: | --- | ---: | ---: |
-| 1,057 | Setup | 1,385.95 | 5,102.25 |
-| 1,057 | Static | 28.01 | 58.97 |
-| 1,057 | Mixed | 38.33 | 64.93 |
-| 1,057 | Moving | 261.73 | 207.27 |
-| 4,161 | Setup | 13,905.70 | 19,227.95 |
-| 4,161 | Static | 179.99 | 429.84 |
-| 4,161 | Mixed | 232.68 | 352.44 |
-| 4,161 | Moving | 946.65 | 1,124.85 |
+| 1,057 | Setup | 1,321.90 | 5,457.70 |
+| 1,057 | Static | 30.29 | 55.26 |
+| 1,057 | Mixed | 37.19 | 63.24 |
+| 1,057 | Moving | 175.83 | 160.34 |
+| 4,161 | Setup | 13,092.80 | 17,683.00 |
+| 4,161 | Static | 146.15 | 326.64 |
+| 4,161 | Mixed | 196.91 | 299.15 |
+| 4,161 | Moving | 749.09 | 823.25 |
 
-On this run, Afterframe took less time for setup, static updates and mixed updates at both sizes. The fully moving results changed direction with tree size. Unchanged transforms can reuse cached matrices, while fully animated nodes also pay for the change checks. These measurements cover one CPU and runtime. Manually frozen trees, different hierarchies, browser rendering and mobile GPU performance require separate measurements.
+On this run Afterframe took 45–55% less CPU time for static updates and 34–41% less for mixed updates. With every node changing it took about 10% more time at 1,057 nodes and 9% less at 4,161. Fully animated timings varied across repetitions. Setup and update costs are separate. Manually frozen trees, browser workloads and physical mobile devices require separate measurements.

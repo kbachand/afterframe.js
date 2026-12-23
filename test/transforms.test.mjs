@@ -156,3 +156,18 @@ test('non-affine manual matrices use the full homogeneous product', () => {
   root.updateMatrixWorld();
   assert.deepEqual(node.matrixWorld.elements, new Matrix4().multiplyMatrices(root.matrix, node.matrix).elements);
 });
+
+test('4x4 column products preserve projective terms with either operand in place',()=>{
+  for (let n=1; n<=20; n++) {
+    const a=new Matrix4().fromArray(Array.from({length:16},(_,i)=>Math.cos(i*17+n)));
+    const b=new Matrix4().fromArray(Array.from({length:16},(_,i)=>Math.sin(i*19-n)));
+    const expected=Array.from({length:16},(_,i)=>{
+      const r=i%4, c=i-r;
+      const x=a.elements,y=b.elements;
+      return x[r]*y[c]+x[r+4]*y[c+1]+x[r+8]*y[c+2]+x[r+12]*y[c+3];
+    });
+    assert.deepEqual(Array.from(new Matrix4().multiplyMatrices(a,b).elements),expected);
+    assert.deepEqual(Array.from(a.clone().multiply(b).elements),expected);
+    assert.deepEqual(Array.from(b.clone().premultiply(a).elements),expected);
+  }
+});

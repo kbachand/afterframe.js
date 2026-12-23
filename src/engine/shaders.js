@@ -202,7 +202,12 @@ export const ShaderLib={
 };
 
 export const ShaderChunk={
-  irradiance_fragment:'',common:'',packing:'',uv_vertex:'vUv=uv;',
+  irradiance_fragment:'',common:'',packing:`
+    // Inverse of the perspective depth mapping, with -Z pointing forward.
+    float perspectiveDepthToViewZ(float depth, float nearPlane, float farPlane) {
+      return -(nearPlane * farPlane) / mix(farPlane, nearPlane, depth);
+    }
+  `,uv_vertex:'vUv=uv;',
   beginnormal_vertex:'vec3 objectNormal=normal;',
   begin_vertex:'vec3 transformed=position;',
   project_vertex:`

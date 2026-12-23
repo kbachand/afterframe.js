@@ -14,7 +14,7 @@ On this desktop, the median time to submit the batch was 0.0075 ms lower with Af
 
 These are medians of six per-run statistics. Each engine contributed 1,080 timed frames. The run used headless Microsoft Edge 159.0.4402.55 with ANGLE on an NVIDIA GeForce GTX 1080 Ti and Direct3D 11. GPU timer samples varied between rounds, so this result does not establish a GPU ranking. It also cannot predict results on phones, with built-in material systems, or in complex scenes.
 
-[Raw measurements](reference/edge-159.json) include every sampled duration, draw checks, browser version and engine source digest. Run `node summary.mjs` from this folder with Node 24 to check and recompute the recorded statistics. This step needs no external packages or GPU.
+The measured source is [revision d81299d](https://github.com/kbachand/afterframe.js/tree/d81299d0ed717b867f7baa555a77a19be3105046). It precedes the follow-up matrix multiplication, depth conversion and shadow preparation changes. [Raw measurements](reference/edge-159.json) include every sampled duration, draw checks, browser version and engine source digest. Run `node summary.mjs` from this folder with Node 24 to check and recompute the recorded statistics. This step needs no external packages or GPU.
 
 ## Repeat the benchmark
 

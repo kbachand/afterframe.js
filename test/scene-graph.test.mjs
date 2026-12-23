@@ -167,7 +167,12 @@ if (root) test('documented gyroscope renders, responds to input, recovers and re
       const ink = new AF.ShaderMaterial({
         uniforms:{levels:{value:levels}},
         vertexShader:'void main(){gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);}',
-        fragmentShader:'uniform float levels[2]; void main(){gl_FragColor = vec4(levels[0],levels[1],.5,1.);}'
+        fragmentShader:`#include <packing>
+          uniform float levels[2];
+          void main(){
+            float depth = -perspectiveDepthToViewZ(.5,1.,3.);
+            gl_FragColor = vec4(levels[0],levels[1],depth / 3.,1.);
+          }`
       });
       probe.add(new AF.Mesh(rotor.children[1].geometry,ink));
       const callsToGL = ['uniform1fv','uniformMatrix4fv','getUniformLocation','useProgram'];
@@ -185,7 +190,7 @@ if (root) test('documented gyroscope renders, responds to input, recovers and re
           renderer.render(probe,camera);
           const pixel = new Uint8Array(4);
           gl.readPixels(gl.drawingBufferWidth>>1,gl.drawingBufferHeight>>1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
-          uploads.push({...events,red:pixel[0]});
+          uploads.push({...events,red:pixel[0],depth:pixel[2]});
         }
       } finally {
         for(const [name,fn] of originals) gl[name] = fn;
@@ -279,6 +284,7 @@ if (root) test('documented gyroscope renders, responds to input, recovers and re
       assert.equal(row.getUniformLocation,0);
       assert.equal(row.useProgram,0);
     }
+    assert(Math.abs(cold.depth-128)<=1);
     assert.equal(cold.red,still.red);
     assert(edited.red > still.red + 60);
     assert.equal(result.geometries, 2);
@@ -295,5 +301,26 @@ if (root) test('documented gyroscope renders, responds to input, recovers and re
     assert(Number.isInteger(result.maxSamples) && result.maxSamples >= 0);
   } finally {
     await browser.close();
+  }
+});
+
+test('shadow preparation retains the actual caster and its custom deformation', () => {
+  const renderer = Object.create(AfterframeRenderer.prototype);
+  const mesh = new Mesh(new SphereGeometry(), new MeshPhysicalMaterial());
+  renderer.depthMaterials = new WeakMap();
+  const calls = [];
+  renderer.programs = {prepare(material, object, frame, depth) {
+    calls.push({material,object,frame,depth});
+    return {program:material};
+  }};
+  const standard = renderer.prepareShadow(mesh, mesh.material);
+  assert(standard.isMeshDepthMaterial);
+  assert.equal(standard, renderer.prepareShadow(mesh, mesh.material));
+  mesh.customDepthMaterial = {name:'deformed'};
+  assert.equal(renderer.prepareShadow(mesh, mesh.material), mesh.customDepthMaterial);
+  for (const call of calls) {
+    assert.equal(call.object,mesh);
+    assert.equal(call.frame.key,0);
+    assert.equal(call.depth,true);
   }
 });

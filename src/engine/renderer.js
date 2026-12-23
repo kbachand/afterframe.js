@@ -96,6 +96,11 @@ export class AfterframeRenderer {
   getActiveCubeFace(){return 0;}
   getActiveMipmapLevel(){return 0;}
   setRenderTarget(t){this.textures.target(t??null);this.activeTarget=t??null;}
+  // Use the same material and variant as the actual shadow pass. Callers
+  // can warm individual casters without changing the scene or framebuffer.
+  prepareShadow(object,material){
+    return this.programs.prepare(depthOf(object,material,this.depthMaterials),object,{key:0},true).program;
+  }
   compile(root,camera,scene=root){
     const frame=collectLighting(scene,camera,this),materials=new Set();
     root.traverse(o=>{
@@ -104,7 +109,7 @@ export class AfterframeRenderer {
         if(!m)continue;
         const depth=m.isMeshDepthMaterial||m.isMeshDistanceMaterial;
         this.programs.prepare(m,o,frame,depth);
-        if(o.castShadow&&frame.shadow)this.programs.prepare(depthOf(o,m,this.depthMaterials),o,frame,true);
+        if(o.castShadow&&frame.shadow)this.prepareShadow(o,m);
         materials.add(m);
       }
     });return materials;

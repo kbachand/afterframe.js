@@ -174,3 +174,9 @@ The standard lighting path handles up to six directional and twelve local lights
 Run the CPU checks with `node --test test/scene-graph.test.mjs`. To include the browser check, set `AFTERFRAME_PLAYWRIGHT_ROOT` to a project directory containing a local Playwright installation and run the same command. Set `AFTERFRAME_BROWSER` to `chromium` (default), `edge`, `firefox` or `webkit`. Install the corresponding browser locally first.
 
 The browser test serves the example from this document through intercepted local requests. It verifies pixel changes after motion, lighting and zoom, checks resource counts and tests recovery when the browser exposes `WEBGL_lose_context`. Cross-device comparisons use coverage and color differences because antialiasing and shader precision can vary.
+
+### Prepare shadows and read depth
+
+`renderer.compile(scene, camera)` submits color variants and active directional shadow variants. To prewarm a specific caster before enabling shadows, call `renderer.prepareShadow(mesh, mesh.material)` for a single material or call once per material in the geometry groups. This uses the caster’s actual vertex attributes and custom depth deformation. The returned program record can be polled with `isReady()` when parallel compilation is available.
+
+For a perspective camera, add `#include <packing>` on its own line in a custom fragment shader. `perspectiveDepthToViewZ(depth, nearPlane, farPlane)` converts a sampled depth from [0, 1] into a negative view-space Z coordinate. Negate the result for positive distance along the camera axis.

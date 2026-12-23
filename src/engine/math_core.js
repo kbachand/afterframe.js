@@ -487,6 +487,20 @@ let normalizedFrame;
 export class Matrix4 extends Matrix {
   constructor(...values) { super(4, values); }
   get isMatrix4() { return true; }
+  // Hoist the matrix width and compute a whole column at a time. Read
+  // each input column before writing; only a left alias needs scratch.
+  multiplyMatrices(left, right) {
+    if (this === left) return super.multiplyMatrices(left, right);
+    const a = left.elements, b = right.elements, out = this.elements;
+    for (let j = 0; j < 16; j += 4) {
+      const x = b[j], y = b[j + 1], z = b[j + 2], w = b[j + 3];
+      out[j]     = a[0]*x + a[4]*y + a[8]*z  + a[12]*w;
+      out[j + 1] = a[1]*x + a[5]*y + a[9]*z  + a[13]*w;
+      out[j + 2] = a[2]*x + a[6]*y + a[10]*z + a[14]*w;
+      out[j + 3] = a[3]*x + a[7]*y + a[11]*z + a[15]*w;
+    }
+    return this;
+  }
   determinant() {
     const a = this.elements;
     return a[0] * cofactor(a, 0, 0) + a[1] * cofactor(a, 1, 0) + a[2] * cofactor(a, 2, 0) + a[3] * cofactor(a, 3, 0);
