@@ -162,15 +162,15 @@ void main(){
   afReflection+=vec3(1.6,1.5,1.42)*afSoftbox;
   vec3 afF=mix(material.f0,vec3(1.),pow(1.-facing,5.));
   reflectedLight.indirectSpecular=afReflection*afF*(1.-material.rough*.65)*envMapIntensity;
-  #ifdef AF_SKIP_SHEEN
-  vec3 sheenSpecularIndirect=vec3(0.);
-  #else
+  #ifndef AF_SKIP_SHEEN
   vec3 sheenSpecularIndirect=sheen*material.sheenColor*pow(1.-facing,mix(4.,2.,material.sheenRoughness))*.32;
-  #endif
-  #ifdef AF_SKIP_COAT
-  vec3 clearcoatSpecularIndirect=vec3(0.);
   #else
+  vec3 sheenSpecularIndirect=vec3(0.);
+  #endif
+  #ifndef AF_SKIP_COAT
   vec3 clearcoatSpecularIndirect=material.clearcoat*afReflection*(1.-.52*material.clearcoatRoughness)*mix(.04,1.,pow(1.-facing,5.));
+  #else
+  vec3 clearcoatSpecularIndirect=vec3(0.);
   #endif
   #include <lights_fragment_begin>
   #include <lights_fragment_end>

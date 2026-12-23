@@ -281,3 +281,19 @@ test('physical variants follow live sheen and coat and retain custom lighting ho
   assert.doesNotMatch(source(),/#define AF_(?:SKIP_COAT|SKIP_SHEEN|BOUNDED_LIGHTS) 1/);
   assert.equal(submit().length,1);
 });
+
+test('first-match extensions still patch the active sheen and clearcoat expressions', () => {
+  const material = new MeshPhysicalMaterial({sheen:.5,clearcoat:.4});
+  material.onBeforeCompile = recipe => {
+    for (const name of ['sheenSpecularIndirect','clearcoatSpecularIndirect']) {
+      const declaration = 'vec3 ' + name + '=';
+      recipe.fragmentShader = recipe.fragmentShader.replace(declaration, declaration + '2.*');
+    }
+  };
+  const {renderer, submit} = fixture(material);
+  submit();
+  const fragment = renderer.info.programs[0].fragmentShader.source;
+  assert.match(fragment, /vec3 sheenSpecularIndirect=2\.\*sheen\*/);
+  assert.match(fragment, /vec3 clearcoatSpecularIndirect=2\.\*material\.clearcoat\*/);
+  assert.doesNotMatch(fragment, /#define AF_SKIP_/);
+});
