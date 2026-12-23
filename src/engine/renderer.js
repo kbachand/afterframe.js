@@ -123,6 +123,14 @@ export class AfterframeRenderer {
   getSize(out){return out.set(this.width,this.height);}
   getPixelRatio(){return this.ratio;}
   setPixelRatio(r){if(r>0&&r!==this.ratio){this.ratio=r;this.setSize(this.width,this.height,false);}}
+  // Commit CSS-space dimensions and scale in a single sizing pass. This
+  // leaves CSS layout alone and avoids allocating a scaled old viewport.
+  setDrawingBufferSize(width,height,ratio){
+    if(![width,height,ratio,width*height].every(v=>Number.isFinite(v)&&v>0))
+      throw new RangeError('Expected positive drawing dimensions and pixel ratio');
+    this.ratio=ratio;
+    this.setSize(width,height,false);
+  }
   setSize(w,h,style=true){
     this.width=w;this.height=h;
     const c=this.domElement,scale=Math.min(this.ratio,this.profile.maxWidth/w,this.profile.maxHeight/h);
