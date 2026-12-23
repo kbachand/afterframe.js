@@ -1,43 +1,65 @@
-# Testing performance and image quality
+# Test rendering and measure performance
 
-## Reproduce the frame budget example
+## Verify Penumbra
 
-Run `node examples/budget/serve.mjs` and open [the local preview](http://127.0.0.1:4176/). The same [scene](examples/budget/signal.scene) drives every run. It defines a 12-second loop with a target of 22 ms and a minimum scale of 0.7.
+Run `node examples/penumbra/serve.mjs` and open [Penumbra](http://127.0.0.1:4174/) to inspect the scene interactively. The [browser verifier](examples/penumbra/verify-browser.mjs) starts its own temporary loopback server and closes it on completion.
 
-| Input | What to check |
-| --- | --- |
-| Live | Frame intervals come from the browser. A stable cadence below the target keeps the buffer at its original size. |
-| Slow | Simulated 40 ms intervals cause the controller to step down to 70% after sustained misses. |
-| Fast | Simulated 16 ms intervals let the controller recover in steps. Recovery is deliberately slower than reduction. |
-| Pause or seek | The controller restores native resolution and the selected pose stays still. |
-
-A 1,000 × 600 buffer has 600,000 pixels. At 70% in each dimension it has 294,000 pixels, a 51% reduction. This is the change in pixel count. Total frame time also includes animation, draw submission, geometry processing, resizing and presentation. A CPU-bound renderer can see little benefit from a smaller target.
-
-## Automated checks
-
-The controller tests feed fixed intervals to the same code used by the browser. They cover mixed workloads, cooldown, invalid input, recovery, separate scenes and floors between steps.
-
-```sh
-node --test test/frame-budget.test.mjs test/animation.test.mjs
-ruby test/animation_test.rb
-```
-
-The optional browser verifier starts an ephemeral loopback server and closes it on completion. With Playwright installed locally, run the commands below from the repository root.
+From the repository root, use Node.js, Ruby and Playwright. The browser runtime itself requires no Playwright installation.
 
 ```sh
 npm install --no-save --no-package-lock playwright
 npx playwright install chromium
-AFTERFRAME_BROWSER=chromium node examples/budget/verify-browser.mjs
+AFTERFRAME_BROWSER=chromium node examples/penumbra/verify-browser.mjs
 ```
 
-On PowerShell, set `$env:AFTERFRAME_BROWSER = 'chromium'`, then run `node examples/budget/verify-browser.mjs`. Set `AFTERFRAME_PLAYWRIGHT_ROOT` to an existing project directory to reuse its Playwright installation. The accepted browser names are `chromium`, `edge`, `firefox` and `webkit`.
+On PowerShell, use the following commands after installing the browser.
 
-The Windows verification run covered Edge 159, Firefox 155 and Playwright WebKit 26.6. The checks start at 390 CSS pixels with reduced motion, compare paused and scrubbed pixels, force the minimum buffer width, observe recovery, pause at full size and resize to 320 and 1,280 pixels. These are desktop browser checks. The simulated intervals are inputs to the controller and cannot establish performance on a specific phone.
+```powershell
+$env:AFTERFRAME_BROWSER = "chromium"
+node examples/penumbra/verify-browser.mjs
+```
 
-## Measure your own application
+| Environment variable | Purpose |
+| --- | --- |
+| `AFTERFRAME_BROWSER` | Choose `chromium`, `firefox`, `webkit` or the default `edge`. Edge uses an installed Microsoft Edge browser. |
+| `AFTERFRAME_PLAYWRIGHT_ROOT` | Reuse Playwright installed in another project directory |
+| `AFTERFRAME_OUTPUT` | Set the capture directory, which defaults to `tmp/penumbra` |
+| `AFTERFRAME_RUBY` | Select the Ruby executable for the Penumbra server |
 
-1. Fix the inputs, viewport, device pixel ratio, camera, timeline and power mode. Record the browser, GPU, operating system, display refresh rate and device temperature where available.
-2. Compare a fixed-resolution target with the same target under the controller. Warm shaders and textures first. Alternate the order of runs and keep startup timings separate.
-3. Collect median and p95 frame gaps, CPU submission time, draw count, target dimensions and each scale transition. Use asynchronous GPU timer queries if supported. Exclude disjoint timings and avoid synchronous readback during the run.
-4. Inspect high-frequency edges and text in motion. Compare the final full-resolution poses at matching times. Verify resize, interruption, visibility changes, context recovery and reduced motion.
-5. Repeat on physical devices under sustained load. A narrow desktop viewport or a CPU throttle can reproduce a layout or workload, while GPU bandwidth, thermal behavior and browser scheduling remain hardware-dependent.
+**Edge 159, Firefox 155 and Playwright WebKit 26.6 passed the Penumbra verifier.** It starts with reduced motion, captures the drawing buffer at 0, 15,500 and 24,600 milliseconds, and checks that seeking back to zero reproduces the same image within that run. It then checks playback, pause, resize to a 390 × 844 CSS viewport, browser errors and WebGL error state.
+
+These desktop checks cover behavior and rendering. They establish neither a frame rate nor a device ranking. Capturing PNGs forces readback, so collect timing data in a separate run without the verifier.
+
+## Reproduce the frame budget example
+
+Run `node examples/budget/serve.mjs` and open [the budget demo](http://127.0.0.1:4176/). The [12-second timeline](examples/budget/signal.scene) targets 22 ms with a minimum scale of 0.7.
+
+| Input | Expected behavior |
+| --- | --- |
+| Live | The controller samples actual browser frame intervals. |
+| Slow | Simulated 40 ms intervals cause a stepwise reduction to 70% after sustained misses. |
+| Fast | Simulated 16 ms intervals let the controller recover more gradually. |
+| Pause or seek | The controller restores full resolution and holds the selected pose. |
+
+At 70% on each axis, a 1,000 × 600 buffer becomes 700 × 420. That reduces pixel count from 600,000 to 294,000, a 51% saving. Geometry, CPU submission and resize costs can still dominate frame time.
+
+With the same Playwright setup, run `node examples/budget/verify-browser.mjs` to exercise simulated load, recovery, pause, seeking and resize.
+
+## Run the source tests
+
+The repository’s continuous integration uses Node.js 24 and Ruby 3.3 with Minitest.
+
+```sh
+node --test test/*.test.mjs
+ruby test/compiler_test.rb
+ruby test/cli_test.rb
+ruby test/animation_test.rb
+```
+
+## Measure an application
+
+1. Fix the scene inputs, shader features, viewport, device pixel ratio, camera and timeline. Record browser, operating system, GPU, display refresh rate and power mode.
+2. Record first-frame cost separately from steady playback. Warm up the same resources, then alternate fixed-resolution and adaptive runs with the same [fitted starting dimensions](CAPABILITIES.md).
+3. Collect median and p95 frame gaps, CPU submission time, draw count, buffer dimensions and scale transitions. If asynchronous GPU timing is available, exclude disjoint samples and keep GPU timings separate from CPU submission.
+4. Inspect fine edges in motion and compare stills at matching timestamps and full resolution. Test resize, context recovery, reduced motion and visibility changes.
+5. Repeat under sustained load on physical devices. Record thermal conditions where available. Narrow desktop windows test layout. Hardware bandwidth, scheduling and heat require testing on the target device.

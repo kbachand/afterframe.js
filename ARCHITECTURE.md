@@ -1,41 +1,75 @@
-# Architecture
+# Afterframe rendering architecture
 
-The compiler validates the names and rules an adapter understands, the evaluator decides whether to skip a pass, and the optional scheduler coalesces frame requests. Applications own animation, materials, geometry, canvas lifecycle, and the meaning of each signal. The same program format can be used by Canvas 2D, WebGL and any future adapter that can express the same pass semantics.
+Afterframe’s WebGL 2 engine exposes two ready-to-use renderers and a lower-level API for custom passes. All three share [context and resource management](src/webgl2.mjs). The application owns the canvas, chooses when to draw and supplies the scene data.
 
-| Boundary | Responsibility |
-| --- | --- |
-| Authoring | Versioned `.scene` source plus an app-owned registry of passes and signals |
-| Build | Deterministic, portable JSON with errors tied to file and line |
-| Runtime | Exact pass checks against the renderer's contract |
-| Scheduler | One pending frame, invalidation during drawing, suspension, resumption and disposal |
-| Timeline | Deterministic sampling of camera, light, material and other scene tracks |
-| [Frame budget](FRAME_BUDGET.md) | Measure sustained misses, recommend a buffer scale and recover gradually |
-| Visual clock | Bounded animation progress per presented frame, with explicit pause and resume |
-| Render plan | Stable pass dependencies and explicit reuse of persistent outputs |
-| GPU backends | Scoped WebGL 2 shaders and objects, plus WebGPU compute on a feature-detected device |
-| Adapter | Signal calculation, wake-ups, drawing and resource recovery |
+| Entry point | Setup | Per frame |
+| --- | --- | --- |
+| [`createMeshRenderer`](MESH_RENDERER.md) | Validate indexed triangles, pack instance transforms and normal matrices, upload geometry | Apply camera, material and light settings, then draw all instances of the mesh together |
+| [`createSceneRenderer`](SCENE_RENDERER.md) | Validate a compiled timeline, link a fragment shader and bind its active track uniforms | Sample the timeline, adapt the buffer if requested and draw a fullscreen triangle |
+| [`createWebGL2Renderer`](src/webgl2.mjs) | Run application setup with a live context and scoped resource factories | Pass the application’s frame record to its draw callback |
 
-## Saved appearances and live animation
+## Follow a frame through Penumbra
 
-Version policy separately from appearance. A new model, camera path or material recipe can coexist with saved designs. Use the same policy for old and new scenes when its pass condition holds in both. Assign a visual enhancement its own presentation revision when the output changes. Retain each saved design's seed, settings and fallback.
+1. The [server](examples/penumbra/serve.mjs) compiles [`orbit.scene`](examples/penumbra/orbit.scene) to JSON at startup. The browser loads that program and the [planet shader](examples/penumbra/planet.frag).
+2. The [demo](examples/penumbra/demo.mjs) reads [context capabilities](CAPABILITIES.md) and fits a full-size drawing buffer to the canvas.
+3. On playback, the browser supplies a timestamp. The application advances its playhead and passes elapsed time and the measured frame interval to `draw`, both in milliseconds.
+4. The renderer samples `angle`, `tilt`, `sunlight` and `zoom`. It binds those values, the actual buffer resolution and time in seconds. The shader computes the planet, rings, moon and shadows in one pass.
+5. A seek supplies a new playhead time without an interval. The [frame budget](FRAME_BUDGET.md) resets to full fitted resolution and the application stops requesting frames until the next input.
 
-Update motion and draw the visible state before deciding whether another frame is needed. When suspending, let the adapter pause or rebase its clock and retain any pending repaint. Invalidate after input, resize, async resource completion or graphics restoration. Provide a reduced-motion still with input and replay controls appropriate to the application.
-
-For user-triggered animation, a visual clock can limit how far a pose moves in the first frame after a stall. A 50 ms cap preserves the timing of steady 30 Hz and 60 Hz playback. When a frame takes longer, playback extends to show the intervening poses. Use this for purely visual progress. Audio and state deadlines use their own real-time clocks. [Visual clock integration](GETTING_STARTED.md#pace-an-interactive-timeline)
-
-## Scale from measured bottlenecks
-
-1. **Startup and editing.** Measure geometry preparation, transfer, shader warmup and first draw separately. Move deterministic preparation behind bounded worker messages where profiling justifies it. Cache geometry by version, seed, capability profile and all inputs that alter the buffers.
-2. **Animation.** Profile scene update, shadows and effects independently. Reuse immutable calculations first. Permit cross-frame resource reuse only when every relevant dependency has an invalidation path. Keep camera, growth and lighting tracks separately measurable.
-3. **GPU resources.** Account for render targets, textures, contexts and their lifetimes. Compare output before reusing resources. Rebuild invalid resources after context loss and show the fallback while recovery runs.
-4. **New backends.** Compare WebGPU or worker rendering using the same complete scene, shader features, quality, effect order and output. Record CPU and GPU timings separately.
-
-Measure desktop engines, narrow browser viewports, software rendering and physical iOS and Android separately. Use the [comparison protocol](BENCHMARKING.md) to check frame cadence and quality in motion before making cross-device or comparative performance claims.
+Other renderers can sample the same [version 2 timeline](FORMAT.md#version-2-timelines) using `loadTimeline(program).sample(timeMs, output)`. Reuse the output record during playback. For a mesh, a track can drive a camera field or a material override. Application code interprets optional versioned surface identifiers.
 
 ## Build custom GPU passes
 
-`createWebGL2Renderer(canvas, { setup, onState, invalidate })` lets an application compile GLSL and allocate buffers, vertex arrays, textures, framebuffers and renderbuffers in `setup(gl, resources)`. Return a draw callback from setup and feed it scene state through `renderer.draw(frame)`. Resources belong to one context generation. The adapter reconstructs that generation after context restoration and invalidates the presentation when the canvas size changes. Keep CPU-side scene parameters available for rebuild. [MDN context restoration](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/webglcontextrestored_event)
+Use [`createWebGL2Renderer`](src/webgl2.mjs) for multiple meshes, offscreen buffers, custom vertex shaders or a sequence of effects. The simplest pass clears the canvas to a color supplied by the application.
 
-If a pass produces persistent output such as a shadow map, a render plan can reuse it when all its input revisions match. Pass dependencies are sorted at setup and propagate a revision when they draw again. Call `invalidate()` when retained storage changes outside the plan. Draw the presentation pass into the canvas each time a frame is requested. Its framebuffer can be discarded by the browser.
+```js
+import { createWebGL2Renderer } from "./src/webgl2.mjs";
 
-`createWebGPUCompute()` handles adapter and device selection, WGSL validation, tracked buffers, compute encoding, and device loss. An app can encode compute and a render pass on the same device and read the compute output as a vertex buffer without copying it back to JavaScript. The loopback WebGPU fixture verifies this with compute-generated vertices. WebGPU capability depends on the browser and hardware, and requires a secure context or a trusted loopback origin. [MDN WebGPU adapter selection](https://developer.mozilla.org/en-US/docs/Web/API/GPU/requestAdapter)
+const canvas = document.querySelector("canvas");
+const renderer = createWebGL2Renderer(canvas, {
+  setup(gl, resources) {
+    return ({ color }) => {
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      gl.clearColor(...color, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    };
+  },
+  invalidate() { paint(); }
+});
+function paint() {
+  renderer.draw({ color: [.08, .14, .22] });
+}
+paint();
+```
+
+Inside `setup(gl, resources)`, compile trusted GLSL with `resources.program(vertexSource, fragmentSource)`. Allocate tracked objects with `buffer()`, `vertexArray()`, `texture()`, `framebuffer()` and `renderbuffer()` on the same resource scope. Keep CPU-side inputs available for rebuilding the pass.
+
+Use a [render plan](src/render-plan.mjs) to order synchronous passes and reuse persistent outputs. For example, a camera orbit can reuse a shadow map when the light, geometry, caster poses and target all stay unchanged.
+
+```js
+import { createRenderPlan } from "./src/render-plan.mjs";
+
+function makePlan(drawShadow, drawView) {
+  return createRenderPlan([
+    { name: "shadow", cacheKey: frame => frame.shadowRevision, draw: drawShadow },
+    { name: "view", after: ["shadow"], draw: drawView }
+  ]);
+}
+```
+
+Call `plan.execute(frame)` inside the draw callback. Change `shadowRevision` whenever a shadow input changes. A pass can reuse its stored result only when its defined key and all dependency revisions match. Call `plan.invalidate()` when storage changes outside the plan. Leave the presentation pass uncached because the browser can discard the canvas buffer.
+
+An optional [version 1 policy](GETTING_STARTED.md#skip-work-with-a-pass-policy) can skip work when a registered input is exactly zero. The application remains responsible for the validity of downstream inputs.
+
+## Scheduling and recovery
+
+- [`createFrameScheduler`](src/scheduler.mjs) coalesces invalidations into one pending frame. Suspend it when hidden and resume on visibility changes. A [visual clock](GETTING_STARTED.md#pace-an-interactive-timeline) can cap the motion shown after a stall.
+- `onState(state, error)` may run during construction. Handle `unavailable` or `error` with a fallback. Draws outside `ready` return `false`.
+- On context loss, the renderer drops invalid handles. After restoration it runs setup again and requests a repaint through `invalidate`. Refresh the capability snapshot, reset the time anchor and rebuild any application-owned resources.
+- On removal, cancel pending frames, disconnect event handlers and call `dispose()`. The engine releases scoped objects and detaches its context listeners.
+
+## Optional WebGPU compute
+
+[`createWebGPUCompute`](src/webgpu.mjs) manages a separate compute device, WGSL compilation, buffers and device loss. The [WebGPU example](examples/webgpu/) uses compute output as vertex data in a render pass on that same device. Run `node examples/webgpu/serve.mjs` and open [the local example](http://127.0.0.1:4175/). Check for a ready device before dispatching work.
+
+Use the [measurement guide](BENCHMARKING.md) to separate initialization, CPU submission, GPU work and visible frame intervals.

@@ -1,197 +1,136 @@
-# Use Afterframe.js in your app
+# Get started with Afterframe.js
 
-Use Ruby to compile scene source and native JavaScript modules to render it. Compile during your build or server boot. Browsers only receive the JSON and the modules your app imports.
+[Draw an indexed mesh](#draw-an-indexed-mesh) with the browser modules alone, or [animate a fullscreen shader](#animate-a-fullscreen-shader) with a compiled timeline. For multiple render targets or custom GLSL stages, start with [custom GPU passes](ARCHITECTURE.md#build-custom-gpu-passes).
 
-## Build a first scene
+## Draw an indexed mesh
 
-From the repository root, save this as `opening.scene`. The `radius` and `opacity` names belong to this scene. The runtime will sample them without knowing how the app displays them.
-
-```text
-scene opening version 2
-duration 1600
-key radius 0 6 smooth
-key radius 1600 56 linear
-key opacity 0 0.2 linear
-key opacity 1600 1 linear
-```
-
-```sh
-ruby bin/compile-timeline opening.scene > opening.json
-```
-
-Create `opening.html` beside those files. This page starts in a still state, plays on demand, and sleeps after drawing its last frame. It honors reduced motion at replay time.
+Save this as `tile.html` beside the repository’s `src/` directory. The mesh uses four positions, four normals and two triangles. Move the slider to change the surface roughness. The page draws on demand.
 
 ```html
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Afterframe opening</title>
-<canvas id="preview" width="240" height="180" aria-label="An animated green circle">
-  An animated green circle
-</canvas>
-<button id="play" type="button" disabled>Replay</button>
+<title>Afterframe material sample</title>
+<canvas width="640" height="400" aria-label="A copper tile"></canvas>
+<label>Roughness <input type="range" min="0" max="1" step=".01" value=".35"></label>
+<output></output>
 <script type="module">
-  import { loadTimeline } from "./src/animation.mjs";
-  import { createFrameScheduler } from "./src/scheduler.mjs";
+  import { createMeshRenderer } from "./src/mesh-renderer.mjs";
 
-  const response = await fetch("./opening.json");
-  if (!response.ok) throw new Error("Could not load opening.json");
-  const timeline = loadTimeline(await response.json());
-  const canvas = document.querySelector("#preview");
-  const context = canvas.getContext("2d");
-  const play = document.querySelector("#play");
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const tracks = {};
-  let start = null;
-  let playing = false;
-
-  const frames = createFrameScheduler({
-    requestFrame: callback => requestAnimationFrame(callback),
-    cancelFrame: handle => cancelAnimationFrame(handle),
-    draw(timestamp) {
-      if (playing) start ??= timestamp;
-      const time = playing ? Math.min(timestamp - start, timeline.durationMs) : timeline.durationMs;
-      timeline.sample(time, tracks);
-      context.clearRect(0, 0, canvas.width, canvas.height);
-      context.fillStyle = `rgba(33, 123, 91, ${tracks.opacity})`;
-      context.beginPath();
-      context.arc(canvas.width / 2, canvas.height / 2, tracks.radius, 0, 2 * Math.PI);
-      context.fill();
-      playing = time < timeline.durationMs;
+  const canvas = document.querySelector("canvas");
+  const slider = document.querySelector("input");
+  const status = document.querySelector("output");
+  const renderer = createMeshRenderer(canvas, {
+    positions: Float32Array.of(-1,-1,0, 1,-1,0, 1,1,0, -1,1,0),
+    normals: Float32Array.of(0,0,1, 0,0,1, 0,0,1, 0,0,1),
+    indices: Uint16Array.of(0,1,2, 0,2,3),
+    light: { direction: [.12, .1, 1] },
+    material: { baseColor: [.91, .42, .21], metallic: .85 },
+    onState(state) {
+      slider.disabled = state !== "ready";
+      status.value = state === "ready" ? "" : "Graphics " + state;
     },
-    shouldContinue: () => playing
+    invalidate: paint
   });
-
-  play.disabled = false;
-  play.addEventListener("click", () => {
-    start = null;
-    playing = !reducedMotion.matches;
-    frames.invalidate();
-  });
-  frames.invalidate();
+  function paint() {
+    renderer.draw({ material: { roughness: slider.valueAsNumber } });
+  }
+  slider.addEventListener("input", paint);
+  paint();
 </script>
 </html>
 ```
 
-Serve the directory over HTTP. For example, run `python -m http.server --bind 127.0.0.1 4176` with Python 3, then open [opening.html](http://127.0.0.1:4176/opening.html). Use the usual local server for your framework if you already have one. The [frame budget demo](examples/budget/) runs with Node and Ruby.
+Serve the repository root over HTTP, for example with `python -m http.server --bind 127.0.0.1 4176` using Python 3. Open [the tile](http://127.0.0.1:4176/tile.html). A low roughness concentrates the highlight and a higher value spreads it across the tile.
 
-In a bundled frontend, place the modules you use under your source tree and adjust the imports. For a static build, place the compiled JSON and the modules under its served directory. To bring the same timeline into a larger scene, bind sampled values to uniforms, a transform, camera, or material settings. Call `invalidate()` on input, resize, or resource changes, and `dispose()` when the host removes its scene. The host owns playback time and visibility behavior.
+Keep the source arrays available for context restoration. In a component, disconnect input handlers and call `renderer.dispose()` on removal. See [mesh rendering](MESH_RENDERER.md) for camera controls, lighting and instancing and [capabilities](CAPABILITIES.md) for responsive sizing.
+
+## Animate a fullscreen shader
+
+From the repository root, run `node examples/penumbra/serve.mjs` with Ruby on your path. Open [Penumbra](http://127.0.0.1:4174/) and scrub to 15.5 seconds.
+
+![A closer view of Penumbra with a bright rim and the ring shadow across the planet](docs/images/eclipse.png)
+
+The server compiles [`orbit.scene`](examples/penumbra/orbit.scene) at startup. The following excerpt controls how close the planet appears during the orbit.
+
+```text
+key zoom 0 1 smooth
+key zoom 16500 1.48 smooth
+key zoom 32000 1 linear
+```
+
+Try changing `1.48` to `1.15`, then restart the server and reload. At 16.5 seconds the planet will occupy less of the frame. The [fragment shader](examples/penumbra/planet.frag) receives `zoom` as a float uniform. The [scene renderer](SCENE_RENDERER.md) supplies `uResolution` in pixels and `uTime` in seconds.
+
+To publish the original example as static files, compile its timeline from the repository root.
+
+```sh
+ruby bin/compile-timeline examples/penumbra/orbit.scene > orbit.json
+```
+
+Serve `orbit.json` and `src/` at the site root. From [the demo directory](examples/penumbra/), publish `index.html`, `demo.mjs`, `planet.frag` and `orbit.scene` alongside them.
 
 ## Pace an interactive timeline
 
-To keep a camera move or reveal readable after a dropped frame, calculate the sampling time in your existing draw callback with a visual clock. Create one clock per active animation and reuse the output record.
+Call `scene.draw(elapsedMs, intervalMs)` on each frame of continuous motion. On pause or seek, call `scene.draw(elapsedMs)` to reset adaptive resolution and restore the full fitted size. For reduced motion, draw a still and let the viewer start playback. The [Penumbra controller](examples/penumbra/demo.mjs) shows playback, visibility and resize handling.
+
+For a transition that should remain readable after a stall, use a [visual clock](src/visual-clock.mjs) to limit the change in pose per frame. Keep the actual frame interval as the second argument for the budget.
 
 ```js
 import { createVisualClock } from "./src/visual-clock.mjs";
 
 const clock = createVisualClock({ maxStepMs: 50 });
-const tracks = {};
-
-// Call reset() when playback starts. Call draw() with the frame timestamp.
-function draw(timestamp) {
-  const time = Math.min(clock.advance(timestamp), timeline.durationMs);
-  timeline.sample(time, tracks);
-  // Apply tracks to the renderer and continue until time reaches durationMs.
+function drawTransition(timestamp, intervalMs) {
+  const time = Math.min(clock.advance(timestamp), scene.durationMs);
+  return scene.draw(time, intervalMs);
 }
 ```
 
-The first frame anchors the clock at zero. A later frame can add up to 50 ms and any excess gap is discarded. Steady playback at 30 or 60 frames per second retains its authored duration. Call `pause()` when the surface is hidden and `resume()` when it returns. The next frame then keeps the previous pose and becomes the new anchor. For reduced motion, sample the final pose directly. Keep real-time media and deadlines on a separate clock.
+The first timestamp anchors the clock at zero. Call `clock.pause()` and `clock.resume()` across hidden periods, then pass a zero interval on the first resumed draw. Call `clock.reset()` for replay. Use the [frame scheduler](src/scheduler.mjs) to coalesce requests and stop when the scene is still.
 
 ## Rails integration
 
-Copy `lib/afterframe.rb` to your application's `lib/` and `src/animation.mjs` to `app/javascript/afterframe/`. Record the source commit in your app. Put the authored `opening.scene` under `config/afterframe/`.
-
-Compile the scene once at boot in `config/initializers/afterframe.rb`.
+For server-side compilation, copy `lib/afterframe.rb` into your application’s `lib/` and place `orbit.scene` in `config/afterframe/`. In `config/initializers/afterframe.rb`, compile once at boot.
 
 ```ruby
 require "json"
 require Rails.root.join("lib/afterframe").to_s
 
-path = Rails.root.join("config/afterframe/opening.scene")
-source = path.read(encoding: "UTF-8")
-program = Afterframe.compile(source, filename: path.to_s)
-Rails.application.config.x.afterframe_opening = JSON.generate(program)
+path = Rails.root.join("config/afterframe/orbit.scene")
+program = Afterframe.compile(path.read(encoding: "UTF-8"), filename: path.to_s)
+Rails.application.config.x.orbit_json = JSON.generate(program)
 ```
 
-Use a Rails tag helper to escape the serialized data when adding it to your view.
+Use the tag helper to escape the JSON in your view.
 
 ```erb
-<%= tag.canvas width: 240, height: 180, data: {
-  controller: "opening",
-  opening_timeline_value: Rails.application.config.x.afterframe_opening
-} %>
+<%= tag.canvas width: 800, height: 450, data: { orbit: Rails.application.config.x.orbit_json } %>
 ```
 
-Read it in `app/javascript/controllers/opening_controller.js`. This simple connector draws the final pose. Use the browser example's frame scheduler if your canvas should play the tracks.
-
-```js
-import { Controller } from "@hotwired/stimulus";
-import { loadTimeline } from "../afterframe/animation.mjs";
-
-export default class extends Controller {
-  static values = { timeline: Object };
-
-  connect() {
-    const timeline = loadTimeline(this.timelineValue);
-    const { radius, opacity } = timeline.sample(timeline.durationMs);
-    const context = this.element.getContext("2d");
-    context.clearRect(0, 0, this.element.width, this.element.height);
-    context.fillStyle = `rgba(33, 123, 91, ${opacity})`;
-    context.beginPath();
-    context.arc(this.element.width / 2, this.element.height / 2, radius, 0, 2 * Math.PI);
-    context.fill();
-  }
-}
-```
-
-The import above uses a bundler with relative source module resolution. An import map can pin the shipped module by its asset path and import it by that pin instead. Register `opening` in Stimulus if your host app uses explicit registration. Keep user content outside the scene program.
+Serve the runtime modules and trusted shader with your assets. In a browser module, pass `JSON.parse(canvas.dataset.orbit)` as the scene renderer’s `program` and the shader source as its `fragment`. Dispose the renderer when the component disconnects.
 
 ## Skip work with a pass policy
 
-A version 1 policy stays separate from the version 2 timeline. Declare the application-approved pass and input in `contracts.json`.
+A version 1 policy can enable a fast path for an optional custom pass. Declare its trusted contract in `contracts.json` and save the rule in a separate `preview.scene`.
 
 ```json
 { "preview": { "glow": "glow_strength" } }
 ```
-
-Save the following as `preview.scene`.
 
 ```text
 scene preview version 1
 skip glow when glow_strength is zero
 ```
 
-```sh
-ruby bin/compile contracts.json preview.scene > preview.json
-```
-
-The host can load the program and check the pass's actual input before drawing.
+Run `ruby bin/compile contracts.json preview.scene > preview.json`. Load the serialized program and test the current signal before drawing.
 
 ```js
-import { loadProgram } from "./afterframe/runtime.mjs";
+import { loadProgram } from "./src/runtime.mjs";
 
 const response = await fetch("./preview.json");
 const policy = response.ok ? loadProgram(await response.text(), {
-  scene: "preview",
-  passes: { glow: "glow_strength" }
+  scene: "preview", passes: { glow: "glow_strength" }
 }) : null;
-
-export function needsGlow(strength) {
-  return !policy?.shouldSkip("glow", strength);
-}
+const needsGlow = strength => !policy?.shouldSkip("glow", strength);
 ```
 
-Test `needsGlow` with zero, a positive value, and an unavailable signal. The check should leave the pass enabled when no compatible program or usable signal is available. Confirm that a skipped draw leaves the expected output in your renderer. If the pass writes an intermediate texture that downstream work will still read, supply a valid identity texture or use a [render plan](ARCHITECTURE.md#build-custom-gpu-passes) with explicit dependencies.
-
-## Choose the modules you need
-
-| Module | Use |
-| --- | --- |
-| [animation.mjs](src/animation.mjs) | Validate, seek, and sample compiled timeline tracks |
-| [runtime.mjs](src/runtime.mjs) | Evaluate a policy against your renderer's allowlisted contract |
-| [scheduler.mjs](src/scheduler.mjs) | Coalesce invalidations, animate, suspend, and release frame requests |
-| [visual-clock.mjs](src/visual-clock.mjs) | Limit visual progress after a delayed frame |
-| [render-plan.mjs](src/render-plan.mjs) | Track pass dependencies and selectively reuse persistent output |
-| [webgl2.mjs](src/webgl2.mjs) | Set up custom GLSL passes and scope resources to a context generation |
-| [webgpu.mjs](src/webgpu.mjs) | Compile WGSL compute kernels and manage buffers and device loss |
-| [frame-budget.mjs](src/frame-budget.mjs) | [Adapt a buffer](FRAME_BUDGET.md) when the renderer misses its target |
+Only numeric zero skips the pass. If any downstream pass reads its output, provide a valid substitute when skipping. Use a [render plan](ARCHITECTURE.md#build-custom-gpu-passes) when the output can persist across frames.

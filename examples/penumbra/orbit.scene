@@ -1,0 +1,16 @@
+scene penumbra version 2
+duration 32000
+budget frame 24 min-scale 0.65
+
+key angle 0 0 linear
+key angle 32000 6.2831853 linear
+key tilt 0 0.36 smooth
+key tilt 13800 0.21 smooth
+key tilt 24000 0.48 smooth
+key tilt 32000 0.36 linear
+key sunlight 0 0.44 smooth
+key sunlight 15000 -0.59 smooth
+key sunlight 32000 0.44 linear
+key zoom 0 1 smooth
+key zoom 16500 1.48 smooth
+key zoom 32000 1 linear

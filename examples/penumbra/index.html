@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penumbra · Afterframe.js</title>
+<link rel="icon" href="data:,">
+<style>
+  * {box-sizing:border-box}
+  body {background:#090d14;color:#eee9df;font:16px/1.4 system-ui,sans-serif;margin:0;color-scheme:dark}
+  main {width:min(1500px,95%);margin:0 auto;padding:20px 0}
+  header,footer {display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  header {justify-content:space-between;margin:0 0 18px}
+  h1 {font:500 clamp(1.5rem,4vw,2.7rem)/1 Georgia,serif;letter-spacing:-.025em;margin:10px 0}
+  header p,output,a,span {font:12px/1.5 ui-monospace,monospace;color:#a5bfca}
+  header p {margin:0;text-transform:uppercase;letter-spacing:.13em}
+  a {text-underline-offset:4px}
+  canvas {display:block;width:100%;aspect-ratio:2/1;background:#030610;border-radius:4px}
+  footer {margin-top:18px}
+  button {border:0;background:#b5e3de;color:#092320;border-radius:30px;font:600 14px system-ui;min-width:86px;padding:11px;cursor:pointer}
+  input {accent-color:#b5e3de;min-width:80px;flex:1;cursor:pointer}
+  @media(max-width:600px) {canvas {aspect-ratio:1/1.08}footer{gap:9px}span{width:100%}}
+</style>
+<main>
+  <header><div><p>Afterframe.js / WebGL 2</p><h1>Penumbra</h1></div><a href="/orbit.scene">View timeline ↗</a></header>
+  <canvas aria-label="A banded planet with concentric rings, a moving moon and a rotating sunlit atmosphere"></canvas>
+  <footer>
+    <button type="button" disabled>Play</button>
+    <input type="range" min="0" max="32000" step="10" value="0" aria-label="Time" disabled>
+    <output>0.0 s</output>
+    <span role="status">Preparing scene…</span>
+  </footer>
+</main>
+<script type="module" src="/demo.mjs"></script>
+</html>
