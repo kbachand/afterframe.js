@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import {
+  AfterframeRenderer, BufferAttribute, DoubleSide, Group, InstancedMesh, Matrix3, Matrix4,
+  Mesh, MeshStandardMaterial, OrthographicCamera, PlaneGeometry
+} from '../src/engine/index.js';
+import { prepareTransformRun, TRANSFORM_SLOTS } from '../src/engine/transform_batch.js';
+
+function fixture(count = 3) {
+  const renderer = Object.create(AfterframeRenderer.prototype);
+  renderer.batches = new Map();
+  const material = new MeshStandardMaterial({ side: DoubleSide });
+  const parent = new Group(), camera = new OrthographicCamera();
+  const meshes = Array.from({ length: count }, (_, i) => {
+    const mesh = new Mesh(new PlaneGeometry(1, 1, i + 1, 1), material);
+    mesh.position.set(i - 1, i / 3, 0);
+    mesh.scale.set(1 + i / 5, .8, 1);
+    mesh.rotation.y = i * .23;
+    parent.add(mesh);
+    return mesh;
+  });
+  camera.position.z = 4;
+  camera.updateMatrixWorld();
+  parent.updateMatrixWorld();
+  const renderList = objects => objects.map(o => ({ o, m: o.material, group: null }));
+  const run = (objects, start = 0) => prepareTransformRun(renderer.batches, renderList(objects), start, camera);
+  return { renderer, meshes, material, camera, parent, run };
+}
+
+test('registration is atomic and limits batching to compatible indexed opaque meshes', () => {
+  const { renderer, meshes, material } = fixture(TRANSFORM_SLOTS + 1);
+  const [a, b] = meshes;
+  const reject = list => {
+    assert.equal(renderer.batchMeshes(list), null);
+    assert.equal(renderer.batches.size, 0);
+  };
+  reject(null);
+  reject([]);
+  reject([a]);
+  reject([a, null]);
+  reject([a, a]);
+  reject(meshes);
+  reject([a, new Mesh(b.geometry, material.clone())]);
+  reject([a, new InstancedMesh(b.geometry, material, 1)]);
+  reject([a, new Mesh(b.geometry.toNonIndexed(), material)]);
+  for (const change of [
+    o => { o.onBeforeRender = () => {}; },
+    o => { o.onAfterRender = () => {}; },
+    o => o.geometry.setDrawRange(0, 3),
+    o => o.geometry.deleteAttribute('uv'),
+    o => o.geometry.attributes.position.onUpload(() => {}),
+    o => { o.geometry.morphAttributes.position = [o.geometry.attributes.position]; },
+    o => o.geometry.setAttribute('afTransformSlot', new BufferAttribute(new Uint8Array(4), 1))
+  ]) {
+    const candidate = new Mesh(new PlaneGeometry(), material);
+    change(candidate);
+    reject([a, candidate]);
+  }
+  for (const flags of [{transparent:true}, {transmission:.4}, {wireframe:true}, {side:0}]) {
+    const m = new MeshStandardMaterial({side:DoubleSide, ...flags});
+    reject([new Mesh(a.geometry, m), new Mesh(b.geometry, m)]);
+  }
+  const handle = renderer.batchMeshes(meshes.slice(0, TRANSFORM_SLOTS));
+  assert(handle);
+  assert.equal(renderer.batchMeshes([a, meshes.at(-1)]), null);
+  assert.equal(renderer.batches.size, TRANSFORM_SLOTS);
+  handle.dispose();
+  assert.equal(renderer.batches.size, 0);
+  renderer.disposed = true;
+  assert.equal(renderer.batchMeshes([a, b]), null);
+});
+
+test('visible runs preserve triangle order, vertex inputs and independent camera and world transforms', () => {
+  const { renderer, meshes, parent, camera, run } = fixture();
+  const [a, b, c] = meshes;
+  const untouched = meshes.map(o => o.geometry.index.array.slice());
+  const handle = renderer.batchMeshes(meshes);
+  const { batch } = renderer.batches.get(a);
+  const merged = batch.mesh.geometry;
+  let offset = 0;
+  const triangles = meshes.map((o, slot) => {
+    const first = offset;
+    const original = o.geometry;
+    offset += original.attributes.position.count;
+    for (const key of ['position', 'normal', 'uv']) {
+      const field = original.attributes[key];
+      assert.deepEqual(merged.attributes[key].array.slice(first * field.itemSize, offset * field.itemSize), field.array);
+    }
+    assert(merged.attributes.afTransformSlot.array.slice(first, offset).every(value => value === slot));
+    return Array.from(original.index.array, i => i + first);
+  });
+  const active = () => Array.from(merged.index.array.subarray(0, merged.drawRange.count));
+  assert.equal(run([c, a]), 2);
+  assert.deepEqual(active(), [...triangles[2], ...triangles[0]]);
+  const version = merged.index.version;
+  parent.rotation.z = .42;
+  parent.position.y = -.6;
+  a.scale.y = 1.3;
+  camera.position.x = .55;
+  parent.updateMatrixWorld();
+  camera.updateMatrixWorld();
+  assert.equal(run([c, a]), 2);
+  assert.equal(merged.index.version, version, 'motion alone does not rewrite indices');
+  for (const slot of [0, 2]) {
+    const o = meshes[slot], world = o.matrixWorld;
+    const view = new Matrix4().multiplyMatrices(camera.matrixWorldInverse, world);
+    const normal = new Matrix3().getNormalMatrix(view);
+    for (const [data, matrix, width] of [[batch.worlds, world, 16], [batch.views, view, 16], [batch.normals, normal, 9]]) {
+      assert.deepEqual(data.slice(slot * width, (slot + 1) * width), Float32Array.from(matrix.elements));
+    }
+  }
+  assert.equal(run([a, c, b]), 3);
+  assert(merged.index.version > version);
+  assert.deepEqual(active(), [...triangles[0], ...triangles[2], ...triangles[1]]);
+  const gap = new Mesh(new PlaneGeometry(), a.material);
+  assert.equal(run([a, gap, b, c]), 0);
+  assert.equal(run([a, gap, b, c], 2), 2);
+  assert.deepEqual(active(), [...triangles[1], ...triangles[2]]);
+  assert.equal(run([b]), 0);
+  handle.dispose();
+  for (const [i, mesh] of meshes.entries()) {
+    assert.equal(mesh.parent, parent);
+    assert.deepEqual(mesh.geometry.index.array, untouched[i]);
+    assert.equal(mesh.geometry.attributes.afTransformSlot, undefined);
+  }
+});
+
+test('source changes, differing shadow receivers and custom draw hooks return to ordinary draws', () => {
+  for (const change of [
+    o => { o.geometry.attributes.position.needsUpdate = true; },
+    o => { o.geometry.attributes.uv.array = o.geometry.attributes.uv.array.slice(); },
+    o => { o.geometry.index.needsUpdate = true; },
+    o => { o.geometry.index.count -= 3; },
+    o => { o.geometry.attributes.position.count--; },
+    o => o.geometry.setAttribute('color', new BufferAttribute(new Float32Array(o.geometry.attributes.position.count * 3), 3)),
+    o => o.geometry.attributes.normal.onUpload(() => {}),
+    o => { o.geometry.morphAttributes.position = [o.geometry.attributes.position]; },
+    o => { o.geometry = new PlaneGeometry(); },
+    o => { o.material = o.material.clone(); },
+    o => { o.material.transparent = true; },
+    o => { o.onAfterRender = () => {}; },
+    o => { o.receiveShadow = true; },
+    o => o.geometry.setDrawRange(3, 3)
+  ]) {
+    const { renderer, meshes, run } = fixture();
+    const handle = renderer.batchMeshes(meshes);
+    assert.equal(run(meshes), 3);
+    change(meshes[1]);
+    assert.equal(run(meshes), 0);
+    handle.dispose();
+  }
+});
+
+test('source or explicit disposal releases the merged geometry once and preserves other registrations', () => {
+  for (const release of ['geometry', 'material', 'handle']) {
+    const { renderer, meshes, material } = fixture();
+    const other = fixture(2).meshes;
+    const handle = renderer.batchMeshes(meshes);
+    const second = renderer.batchMeshes(other);
+    const { batch } = renderer.batches.get(meshes[0]);
+    let released = 0, untouched = 0;
+    batch.mesh.geometry.addEventListener('dispose', () => released++);
+    meshes[0].geometry.addEventListener('dispose', () => untouched++);
+    if (release === 'geometry') meshes[1].geometry.dispose();
+    if (release === 'material') material.dispose();
+    if (release === 'handle') handle.dispose();
+    assert.equal(released, 1);
+    assert.equal(untouched, 0);
+    for (const mesh of meshes) assert.equal(renderer.batches.has(mesh), false);
+    assert.equal(renderer.batches.size, other.length);
+    handle.dispose();
+    second.dispose();
+    assert.equal(released, 1);
+    assert.equal(renderer.batches.size, 0);
+  }
+});
+
+const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
+if (root) test('batchMeshes preserves framebuffer pixels during motion, reordering, edits and teardown', { timeout: 60000 }, async () => {
+  const { chromium, firefox, webkit } = createRequire(resolve(root, 'package.json'))('playwright');
+  const name = process.env.AFTERFRAME_BROWSER ?? 'chromium';
+  const engines = { chromium, edge: chromium, firefox, webkit };
+  assert(Object.hasOwn(engines, name));
+  const browser = await engines[name].launch(name === 'edge' ? { channel: 'msedge' } : {});
+  try {
+    const page = await browser.newPage();
+    const failures = [];
+    page.on('pageerror', e => failures.push(e.message));
+    page.on('console', message => { if (message.type() === 'error') failures.push(message.text()); });
+    // Serve the real ES modules on an isolated origin with no network access.
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== 'http://127.0.0.1:4178') return route.abort();
+      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Transforms</title>' });
+      if (!/^\/src\/(?:engine\/)?[a-z0-9_-]+\.m?js$/.test(url.pathname)) return route.abort();
+      const body = await readFile(new URL('..' + url.pathname, import.meta.url));
+      return route.fulfill({ contentType: 'text/javascript', body });
+    });
+    await page.goto('http://127.0.0.1:4178/');
+    const result = await page.evaluate(async () => {
+      const AF = await import('/src/engine/index.js');
+      const width = 128, height = 80;
+      function createRenderer() {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        return new AF.AfterframeRenderer({ canvas, antialias: false });
+      }
+      const separate = createRenderer(), grouped = createRenderer();
+      const scene = new AF.Scene(), parent = new AF.Group();
+      const camera = new AF.OrthographicCamera(-2, 2, 1.25, -1.25, .1, 12);
+      camera.position.z = 5;
+      const key = new AF.DirectionalLight(0xffffff, 2);
+      key.position.set(1, 2, 4);
+      scene.add(parent, key, new AF.AmbientLight(0xffffff, .4));
+      const map = new AF.DataTexture(new Uint8Array([
+        255, 255, 255, 255, 96, 96, 96, 255,
+        140, 140, 140, 255, 215, 215, 215, 255
+      ]), 2, 2);
+      const material = new AF.MeshStandardMaterial({ side: AF.DoubleSide, vertexColors: true, map });
+      const meshes = [0, 1, 2].map(i => {
+        const geometry = new AF.PlaneGeometry(.95, 1.1, i + 1, 1);
+        const color = new Float32Array(geometry.attributes.position.count * 3);
+        for (let j = 0; j < color.length; j += 3) color[j + i] = .92;
+        geometry.setAttribute('color', new AF.BufferAttribute(color, 3));
+        if (i === 1) {
+          const uv = geometry.attributes.uv;
+          for (let j = 0; j < uv.count; j++) uv.setX(j, 1 - uv.getX(j));
+        }
+        const mesh = new AF.Mesh(geometry, material);
+        mesh.position.set((i - 1) * 1.18, .1 * i, 0);
+        mesh.rotation.y = .24 * (i - 1);
+        mesh.scale.set(.87 + .07 * i, 1.1 - .08 * i, .8);
+        parent.add(mesh);
+        return mesh;
+      });
+      const [a, b, c] = meshes;
+      let handle = grouped.batchMeshes([c, b, a]);
+      if (!handle) throw Error('Expected a supported transform batch');
+      function read(renderer) {
+        renderer.render(scene, camera);
+        const gl = renderer.getContext(), data = new Uint8Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        const error = gl.getError();
+        if (error) throw Error('WebGL error ' + error);
+        return data;
+      }
+      const rows = [];
+      function compare(label, expectedSeparate, expectedGrouped) {
+        const original = read(separate), actual = read(grouped);
+        let changed = 0, coverage = 0;
+        for (let i = 0; i < actual.length; i += 4) {
+          if (actual[i] + actual[i + 1] + actual[i + 2] > 30) coverage++;
+          for (let j = i; j < i + 4; j++) {
+            if (actual[j] !== original[j]) { changed++; break; }
+          }
+        }
+        rows.push({label, changed, coverage, expectedSeparate, expectedGrouped,
+          separate:separate.info.render.calls, grouped:grouped.info.render.calls,
+          triangles:grouped.info.render.triangles, originalTriangles:separate.info.render.triangles});
+        return actual;
+      }
+      const changed = (a, b) => a.some((value, i) => value !== b[i]);
+      const first = compare('different meshes and UVs', 3, 1);
+      parent.position.y = -.21;
+      parent.rotation.z = .14;
+      parent.scale.set(1.04, .81, 1);
+      camera.position.x = .06;
+      const motion = compare('nonuniform parent motion', 3, 1);
+      c.visible = false;
+      compare('hidden mesh', 2, 1);
+      b.visible = false;
+      compare('one survivor', 1, 1);
+      b.visible = c.visible = true;
+      c.position.x = 20;
+      compare('frustum culling', 2, 1);
+      c.position.x = 1.18;
+      // Equal depth makes submission order observable at the center.
+      a.position.copy(b.position);
+      a.rotation.copy(b.rotation);
+      a.scale.copy(b.scale);
+      a.renderOrder = -1;
+      const green = compare('coplanar green last', 3, 1);
+      a.renderOrder = 1;
+      const red = compare('coplanar red last', 3, 1);
+      const center = ((height >> 1) * width + (width >> 1)) * 4;
+      c.visible = false;
+      a.position.x = -1.18;
+      b.receiveShadow = true;
+      compare('incompatible shadow flags', 2, 2);
+      b.receiveShadow = false;
+      let hooks = 0;
+      b.onBeforeRender = () => { hooks++; };
+      compare('custom callback', 2, 2);
+      delete b.onBeforeRender;
+      material.transparent = true;
+      material.opacity = .65;
+      compare('transparent sorting', 2, 2);
+      material.transparent = false;
+      material.opacity = 1;
+      const previous = compare('eligible again', 2, 1);
+      material.color.setRGB(.55, .85, 1);
+      map.offset.x = .21;
+      const repaint = compare('shared pigment and UV transform', 2, 1);
+      const colors = a.geometry.attributes.color;
+      colors.array.fill(.24);
+      colors.needsUpdate = true;
+      const edit = compare('edited source colors', 2, 2);
+      handle.dispose();
+      handle = grouped.batchMeshes(meshes);
+      compare('rebuild with edited attributes', 2, 1);
+      a.geometry.dispose();
+      compare('source disposal', 2, 2);
+      handle.dispose();
+      const active = grouped.batchMeshes(meshes);
+      compare('re-register retained sources', 2, 1);
+      grouped.dispose();
+      active.dispose();
+      separate.dispose();
+      map.dispose();
+      material.dispose();
+      for (const mesh of meshes) mesh.geometry.dispose();
+      return { rows, hooks, motion: changed(first, motion), recolor: changed(previous, repaint), edit: changed(repaint, edit),
+        redWins: red[center] > red[center + 1] + 30, greenWins: green[center + 1] > green[center] + 30,
+        disposed: grouped.batchMeshes(meshes) === null, memory: grouped.info.memory, programs: grouped.info.programs.length };
+    });
+    assert.deepEqual(failures, []);
+    for (const row of result.rows) {
+      assert.equal(row.changed, 0, row.label + ' changed pixels');
+      assert(row.coverage > 200, row.label + ' has insufficient visible geometry');
+      assert.equal(row.separate, row.expectedSeparate, row.label);
+      assert.equal(row.grouped, row.expectedGrouped, row.label);
+      assert.equal(row.triangles, row.originalTriangles, row.label);
+    }
+    assert.equal(result.hooks, 2);
+    for (const key of ['motion', 'recolor', 'edit', 'redWins', 'greenWins', 'disposed']) assert(result[key], key);
+    assert.deepEqual(result.memory, { geometries: 0, textures: 0 });
+    assert.equal(result.programs, 0);
+  } finally {
+    await browser.close();
+  }
+});

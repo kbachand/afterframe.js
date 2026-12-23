@@ -1,3 +1,4 @@
+import {registerTransformBatch,prepareTransformRun} from './transform_batch.js';
 import {linkDrawFiber} from './fiber.js';
 import { createDrawStream } from '../draw-stream.mjs';
 import { inspectCapabilities, fitDrawingBuffer } from '../capabilities.mjs';
@@ -62,12 +63,11 @@ export class AfterframeRenderer {
   }
   initialize(){
     const gl=this.gl,limits=this.profile=inspectCapabilities(gl);
-    const aniso=gl.getExtension('EXT_texture_filter_anisotropic');
     this.extensions={has:name=>Boolean(gl.getExtension(name)),get:name=>gl.getExtension(name)};
-    this.capabilities={maxSamples:limits.maxSamples,maxTextureSize:limits.maxWidth,getMaxAnisotropy:()=>aniso?gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT):1};
+    this.capabilities={maxSamples:limits.maxSamples,maxTextureSize:limits.maxWidth,getMaxAnisotropy:()=>this.textures.maxAnisotropy};
     this.maxShadow=Math.min(limits.maxWidth,limits.maxHeight,limits.compact?1536:4096);
     this.info.programs=[];this.info.memory={textures:0,geometries:0};
-    this.textures=createTextureStore(gl,this.info);this.vertices=createVertexStore(gl,this.info);
+    this.textures=createTextureStore(gl,this.info,limits);this.vertices=createVertexStore(gl,this.info);
     this.programs=createPrograms(this,this.textures);
     this.stream=createDrawStream(gl,{onSubmit:(n,mode,copies)=>{
       const stats=this.info.render;stats.calls++;
@@ -77,6 +77,8 @@ export class AfterframeRenderer {
     }});
     gl.depthFunc(gl.LEQUAL);this.activeTarget=null;this.state={};
   }
+  batches=new Map();
+  batchMeshes(meshes){return this.disposed?null:registerTransformBatch(this.batches,meshes);}
   getContext(){return this.gl;}
   getDrawingBufferSize(out){return out.set(this.gl.drawingBufferWidth,this.gl.drawingBufferHeight);}
   getSize(out){return out.set(this.width,this.height);}
@@ -112,7 +114,17 @@ export class AfterframeRenderer {
         if(o.castShadow&&frame.shadow)this.prepareShadow(o,m);
         materials.add(m);
       }
-    });return materials;
+    });
+    // A prewarm root can contain detached copies of the registered meshes.
+    if(this.batches.size){
+      const seen=new Set();
+      for(const {batch} of this.batches.values()){
+        if(!seen.has(batch)&&materials.has(batch.material)){
+          seen.add(batch);this.programs.prepare(batch.material,batch.mesh,frame);
+        }
+      }
+    }
+    return materials;
   }
   async compileAsync(root,camera,scene=root){
     const result=this.compile(root,camera,scene),list=this.info.programs;
@@ -134,9 +146,14 @@ export class AfterframeRenderer {
     const start=Math.max(range.start,group?.start??0)*step;
     const end=Math.min(count,(range.start+range.count)*step,group?(group.start+group.count)*step:Infinity);
     if(end<=start||instances===0)return;
-    o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,o.matrixWorld);
-    o.normalMatrix.getNormalMatrix(o.modelViewMatrix);
     const u=frame.u;
+    if(o.transformBatch){
+      const batch=o.transformBatch;
+      u.afViews=batch.views;u.afWorlds=batch.worlds;u.afNormals=batch.normals;
+    }else{
+      o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,o.matrixWorld);
+      o.normalMatrix.getNormalMatrix(o.modelViewMatrix);
+    }
     u.modelViewMatrix=o.modelViewMatrix;u.modelMatrix=o.matrixWorld;u.normalMatrix=o.normalMatrix;
     u.afReceive=o.receiveShadow;u.diffuse=m.color;u.emissive=this.emissive.copy(m.emissive).multiplyScalar(m.emissiveIntensity);
     u.afMapMatrix=matrix(m.map??m.roughnessMap);u.afBumpMatrix=matrix(m.bumpMap);u.afPointScale=m.sizeAttenuation?this.height*this.ratio*.5:1;
@@ -181,7 +198,15 @@ export class AfterframeRenderer {
       for(const item of frameList(scene,shadowCamera,true).opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
     });
     const {opaque,glass,alpha}=frameList(scene,camera);
-    const drawOpaque=f=>{this.clear(scene,f);for(const item of opaque)this.submit(item,scene,camera,f);};
+    const drawOpaque=f=>{
+      this.clear(scene,f);
+      for(let i=0;i<opaque.length;){
+        const count=this.batches.size&&prepareTransformRun(this.batches,opaque,i,camera);
+        const item=count?this.batches.get(opaque[i].o).batch.item:opaque[i];
+        this.submit(item,scene,camera,f);
+        i+=count||1;
+      }
+    };
     if(glass.length){
       const target=this.activeTarget;
       const w=target?.width??this.gl.drawingBufferWidth,h=target?.height??this.gl.drawingBufferHeight;
@@ -211,6 +236,7 @@ export class AfterframeRenderer {
     if(this.disposed)return;this.disposed=true;
     this.domElement.removeEventListener('webglcontextlost',this.onLoss);
     this.domElement.removeEventListener('webglcontextrestored',this.onRestore);
+    for(const entry of this.batches.values())entry.batch.dispose();
     this.capture?.dispose();this.background?.o.geometry.dispose();this.background?.m.dispose();if(!this.lost)this.release();
   }
 }

@@ -22,7 +22,7 @@ export function inspectCapabilities(gl, host = globalThis) {
     Math.min(maxWidth, maxHeight) < 4096 || precision < 23;
   const workers = typeof host.Worker === 'function'
     ? Math.min(compact ? 1 : 4, Math.max(1, (threads ?? 2) - 1)) : 0;
-  return Object.freeze({
+  const profile = {
     threads, memoryGiB: memory, workers, compact,
     maxWidth, maxHeight, maxSamples: samples, fragmentPrecision: precision,
     pixelBudget: compact ? 1440000 : 4147200,
@@ -31,7 +31,14 @@ export function inspectCapabilities(gl, host = globalThis) {
     gpuTimer: extensions.has('EXT_disjoint_timer_query_webgl2'),
     parallelCompile: extensions.has('KHR_parallel_shader_compile'),
     floatColor: extensions.has('EXT_color_buffer_float')
+  };
+  // Texture storage has its own limits, independent of the viewport.
+  // Preserve the serialized profile while sharing the original GL queries.
+  Object.defineProperties(profile, {
+    maxTextureSize: { value: texture },
+    maxRenderbufferSize: { value: buffer }
   });
+  return Object.freeze(profile);
 }
 
 // Area and both axes matter. Preserve aspect to within a backing pixel, with

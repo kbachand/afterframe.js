@@ -5,12 +5,12 @@ import {
 
 // One cache per WebGL2 context. Target attachments and ordinary textures use
 // the same ownership table so an initialization pass never duplicates an image.
-export function createTextureStore(gl, info) {
+export function createTextureStore(gl, info, limits = null) {
   const textures = new Map(), targets = new Map();
   const tex = gl.TEXTURE_2D, fb = gl.FRAMEBUFFER, rb = gl.RENDERBUFFER;
-  const maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  const maxTarget = Math.min(maxTexture, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
-  const maxSamples = gl.getParameter(gl.MAX_SAMPLES);
+  const maxTexture = limits?.maxTextureSize ?? gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  const maxTarget = Math.min(maxTexture, limits?.maxRenderbufferSize ?? gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+  const maxSamples = limits?.maxSamples ?? gl.getParameter(gl.MAX_SAMPLES);
   const floatTarget = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
   const maxAniso = aniso ? gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1;
@@ -266,5 +266,5 @@ export function createTextureStore(gl, info) {
     bound.length = 0;
     activeUnit = -1;
   }
-  return { bind, target, dispose, invalidateBindings };
+  return { bind, target, dispose, invalidateBindings, maxAnisotropy: maxAniso };
 }
