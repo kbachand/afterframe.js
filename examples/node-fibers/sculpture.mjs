@@ -2,7 +2,7 @@ import {loadTimeline} from '../../src/animation.mjs';
 import {
   AdditiveBlending, CircleGeometry, DirectionalLight, Float32BufferAttribute, Group, HemisphereLight,
   InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera,
-  RoundedBoxGeometry, Scene, SphereGeometry, TorusGeometry, Vector2, createNodeFiber
+  RoundedBoxGeometry, Scene, SphereGeometry, TorusGeometry, Vector2, compileVectorGraph, createNodeFiber
 } from '../../src/engine/index.js';
 
 const size = 7, count = size * size, duration = 12000;
@@ -35,16 +35,45 @@ function score() {
   return loadTimeline({version: 2, scene: 'phase_field', duration_ms: duration, tracks, fibers});
 }
 
+// Seek this second timeline independently of the wave. Its single scalar
+// steers a light, while the normalized direction determines the exposure.
+function daylightRig(sun, sky, rim, opal, reflection) {
+  const path = loadTimeline({
+    version: 2, scene: 'daylight', duration_ms: 1000,
+    tracks: {hour: [{at: 0, value: 0, ease: 'linear'}, {at: 1000, value: 1, ease: 'linear'}]},
+    fibers: [{track: 'hour', slot: 'phase'}]
+  });
+  const graph = compileVectorGraph(path, {
+    ray: {op: 'mix', args: [[-1, .12, .07], [-.22, 1, .32], 'phase']},
+    direction: {op: 'normalize', args: ['ray']},
+    elevation: {op: 'dot', args: ['direction', [0, 1, 0]]},
+    daylight: {op: 'smoothstep', args: [.1, .92, 'elevation']},
+    sunlight: {op: 'mix', args: [[1, .25, .07], [1, .96, .91], 'daylight']},
+    direct: {op: 'mix', args: [.95, 3.2, 'daylight']},
+    ambient: {op: 'mix', args: [.62, 1.75, 'daylight']},
+    edge: {op: 'mix', args: [1.6, 3.15, 'daylight']},
+    glow: {op: 'mix', args: [.43, .08, 'daylight']}
+  });
+  return createNodeFiber(graph, {
+    direction: {node: sun, property: 'position'},
+    sunlight: {node: sun, property: 'color'},
+    direct: {node: sun, property: 'intensity'},
+    ambient: {node: sky, property: 'intensity'},
+    edge: {node: rim, property: 'intensity'},
+    glow: [{material: opal, property: 'emissiveIntensity'}, {material: reflection, property: 'opacity'}]
+  });
+}
+
 export function createSculpture() {
   const timeline = score(), scene = new Scene(), camera = new OrthographicCamera();
   const table = new Group();
   const brass = new MeshStandardMaterial({color: 0xe6a860, metalness: .62});
-  const opal = new MeshStandardMaterial({roughness: .26, emissive: 0x393b40});
+  const opal = new MeshStandardMaterial({roughness: .26});
   const slate = new MeshStandardMaterial({color: 0x273447, roughness: .48, metalness: .33});
-  const key = new DirectionalLight(0xfff4e1, 2.6), rim = new DirectionalLight(0xbadfff, 3.8);
-  key.position.set(-4, 7, 3);
+  const sun = new DirectionalLight(), rim = new DirectionalLight(0xbadfff);
+  const sky = new HemisphereLight(0xd9ecff, 0x7b697e);
   rim.position.set(4, 3, -6);
-  scene.add(table, key, rim, new HemisphereLight(0xd9ecff, 0x7b697e, 1.7));
+  scene.add(table, sun, rim, sky);
   camera.position.set(0, 9, 11);
   camera.lookAt(0, .91, 0);
 
@@ -79,7 +108,8 @@ export function createSculpture() {
   const slots = {
     turntable: {node: table, property: 'rotationY'},
     brushed: {material: brass, property: 'roughness'},
-    tint: [{material: opal, property: 'color'}, {material: reflection, property: 'color'}]
+    tint: [{material: opal, property: 'color'}, {material: opal, property: 'emissive'},
+      {material: reflection, property: 'color'}]
   };
   const base = new Matrix4();
   for (let i = 0; i < count; i++) {
@@ -92,6 +122,7 @@ export function createSculpture() {
     ];
   }
   const fiber = createNodeFiber(timeline, slots);
+  const daylight = daylightRig(sun, sky, rim, opal, reflection);
 
   function frame(aspect) {
     const half = Math.max(4.4, 5.55 / aspect);
@@ -101,11 +132,13 @@ export function createSculpture() {
 
   function dispose() {
     fiber.dispose();
+    daylight.dispose();
     table.traverse(object => {
       object.geometry?.dispose();
       if (object.isInstancedMesh) object.dispose();
     });
     for (const material of [brass, slate, opal, reflection]) material.dispose();
   }
-  return {scene, camera, timeline, fiber, frame, dispose, table, globes, cups, brass, opal, reflection};
+  return {scene, camera, timeline, fiber, daylight, frame, dispose, table, globes, cups, brass, opal, reflection,
+    sun, sky, rim};
 }

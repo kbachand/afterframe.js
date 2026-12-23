@@ -1,6 +1,6 @@
 # Connect a timeline to a material
 
-To control lights, local transforms, material properties and individual mesh instances from one sample, see [node fibers and Phase Field](docs/node-fibers.md).
+To control lights, local transforms, material properties and individual mesh instances from one sample, see [node fibers and Phase Field](docs/node-fibers.md). For mixing, vector arithmetic, reflection and custom attribute updates, see [vector graphs](docs/vector-graphs.md).
 
 A fiber connects one to four timeline tracks to a named material input. A single track drives a scalar. Several tracks drive the components of one vector in declaration order. The renderer also links reflected shader inputs to their owners for each material and program variant. Both layers run in the caller's draw loop. They create no threads or background frame requests.
 

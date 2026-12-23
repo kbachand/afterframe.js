@@ -37,13 +37,14 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 
 [![Phase Field, a moving array of opal lamps in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md)
 
-[Animate 49 lamps](docs/node-fibers.md) with one timeline. Scrub through the light patterns and see how a single sample controls the moving meshes, surface finish and reflected color.
+[Animate 49 lamps](docs/node-fibers.md) and try the independent daylight slider. Pause the wave, then move the sun to see the glass, brass and pools of light respond together. The [vector graph](docs/vector-graphs.md) computes the light direction, color and strength. The [rendering guide](docs/frame-preparation.md) shows how to prepare a large scene and reuse camera transforms.
 
 ## Rendering APIs
 
 | Task | Entry point | What Afterframe handles |
 | --- | --- | --- |
 | Build interactive 3D scenes | [`AfterframeRenderer`](SCENE_GRAPH.md) | Hierarchies, cameras, controls, materials, lights, shadows, textures, postprocessing and context recovery |
+| Connect a simulation or timeline to scene data | [Vector graphs and node fibers](docs/vector-graphs.md) | Shared scalar and vector math, material inputs, lights, uniforms and partial attribute uploads |
 | Draw a 3D object or many copies of it | [`createMeshRenderer`](MESH_RENDERER.md) | Indexed geometry, instance transforms, perspective camera, lighting and metallic-roughness shading |
 | Animate a fullscreen effect | [`createSceneRenderer`](SCENE_RENDERER.md) | Timeline sampling, uniform binding, a fullscreen triangle and optional adaptive resolution |
 | Submit geometry and measure GPU time | [Draw streams and timers](DRAW_STREAMS.md) | Indexed and instanced draws, optional multi-draw batching and nonblocking samples |

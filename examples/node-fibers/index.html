@@ -16,12 +16,23 @@
     p { color: #b3becf; font-size: 14px; line-height: 1.6; }
     .label, time { font: 500 12px/1.5 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
     .label { margin-bottom: 8px; color: #e8bd85; letter-spacing: .14em; text-transform: uppercase; }
-    .note { max-width: 34ch; text-wrap: balance; }
+    .sun { width: min(100%, 310px); font-size: 14px; }
+    .sun p, .sun span { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+    .sun p { color: inherit; font-weight: 500; }
+    #angle { color: #f5deb9; font: 14px ui-monospace, monospace; }
+    .sun span { color: #b3becf; font-size: 13px; }
+    #daylight { appearance: none; background: linear-gradient(90deg, #dc7741, #ffdc9c, #d4edff) center/100% 5px no-repeat; }
+    #daylight::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; background: ivory;
+      border-radius: 50%; box-shadow: 0 0 0 2px #212d43, 0 0 16px #f6eace55; }
+    #daylight::-moz-range-thumb { width: 16px; height: 16px; background: ivory;
+      border: 0; border-radius: 50%; box-shadow: 0 0 0 2px #212d43, 0 0 16px #f6eace55; }
     main { position: relative; min-height: 45svh; }
-    main::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse closest-side,
-      #1c334b 0%, #122237 60%, transparent 100%); }
-    canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-    #notice { position: absolute; top: 50%; width: 100%; text-align: center; }
+    main::before, main::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+    main::before { background: radial-gradient(ellipse closest-side, #1c334b, #122237 60%, transparent); }
+    main::after { opacity: calc(1 - var(--altitude, 1));
+      background: radial-gradient(ellipse closest-side at 44% 50%, #633622, #362234 55%, transparent); }
+    canvas { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; }
+    #notice { position: absolute; top: 50%; width: 100%; text-align: center; z-index: 2; }
     footer { border-top: 1px solid #2a3547; padding-top: 20px; gap: clamp(12px, 3vw, 36px); }
     button { border: 0; border-radius: 24px; min-width: 98px; min-height: 44px; background: #f5deb9;
       color: #161f2c; font-size: 15px; font-weight: 600; cursor: pointer; }
@@ -32,7 +43,7 @@
     time span { color: #a7b5c7; }
     @media(max-width: 620px) {
       header { align-items: start; flex-direction: column; gap: 12px; }
-      .note { max-width: 38ch; }
+      .sun { width: 100%; max-width: none; }
       main { margin-inline: -16px; }
       footer { padding-top: 12px; }
       button { min-width: 76px; }
@@ -46,7 +57,10 @@
       <p class="label">Afterframe.js / Node fibers</p>
       <h1>Phase field</h1>
     </div>
-    <p class="note">Drag the slider to move all 49 lamps and their brass cradles in sync.</p>
+    <div class="sun">
+      <p><label for="daylight">Sun elevation</label><output id="angle" for="daylight"></output></p>
+      <span>Dawn <input id="daylight" type="range" min="0" max="1000" value="560" disabled> Noon</span>
+    </div>
   </header>
   <main>
     <canvas aria-label="A wave of opal lamps floats above a rotating slate and brass table"></canvas>

@@ -2,6 +2,25 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
+## Shared camera transform
+
+The [frame preparation guide](../../docs/frame-preparation.md) describes how Afterframe can compute a grouped projection and view matrix once per pass. The benchmark still uses the original shaders, lighting, instance count and motion. All engines draw 576 visible cubes in one call, submit 6,912 triangles and upload 36,864 bytes per frame. Both reference poses matched exactly in all 36 runs across two sessions.
+
+| Engine | CPU submit | CPU submit p95 | Pose + submit | GPU time | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Afterframe.js | 0.130 ms | 0.1975 ms | 0.1900 ms | 0.09216 ms | 16.7300 ms |
+| Three.js 0.188.0 | 0.1425 ms | 0.2050 ms | 0.1975 ms | 0.11469 ms | 16.7325 ms |
+| Babylon.js 9.40.0 | 0.265 ms | 0.3650 ms | 0.3250 ms | 0.11418 ms | 16.7300 ms |
+
+The [final recording](reference/edge-159-camera.json) shows 19.6% lower median GPU time than Three.js and 19.3% lower than Babylon.js. In an [earlier trial](reference/edge-159-camera-trial.json) with the same camera optimization, before pass isolation and additional validation, the medians were 0.10752, 0.11622 and 0.11366 ms respectively. That gives smaller differences of 7.5% and 5.4%. Run medians overlapped. For example, Afterframe's final GPU medians ranged from 0.0123 to 0.1096 ms. All three engines sustained about 60 FPS. These measurements describe one workload and device. They cannot establish a general ranking or isolate a causal speedup.
+
+Both sessions ran on Edge 159 on Windows with ANGLE D3D11 and a GTX 1080 Ti at 960 × 540. Each session used six rounds with rotating engine order, 45 warmup frames, 180 CPU samples and 60 separate GPU queries per engine per round. Columns show the median of six run medians or six run p95s. Reproduce with the setup below and `--measure --runs 6 --warmup 45 --frames 180 --gpu 60`. Check the recorded results with
+
+```sh
+node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-camera.json
+node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-camera-trial.json
+```
+
 ## Retained bindings
 
 Afterframe keeps the current vertex array, array buffer and clear color across frames. The renderer still uploads every changed pose. A camera pass builds its clipping planes only when an eligible object requests culling. The scene, transforms and competing engines are unchanged.

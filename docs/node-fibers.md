@@ -6,7 +6,7 @@
 
 Run `python -m http.server 8000 --bind 127.0.0.1` at the repository root and open [Phase Field](http://127.0.0.1:8000/examples/node-fibers/) in a WebGL 2 browser. Pause and scrub backwards. Each of 49 lamps should stay seated in its brass cradle as the turntable rotates. The glass and its pool of light share one color signal.
 
-The [program](../examples/node-fibers/sculpture.mjs) maps 61 tracks through 52 named slots to 102 destinations. The timeline supplies numbers. Your JavaScript chooses which objects can receive them. The [player](../examples/node-fibers/main.mjs) owns playback, resizing, reduced motion and recovery after context loss.
+Use **Sun elevation** to move the sun independently. The [program](../examples/node-fibers/sculpture.mjs) combines the lamp timeline with a [vector graph](vector-graphs.md) for the light rig. The timeline supplies numbers. Your JavaScript chooses which objects can receive them. The [player](../examples/node-fibers/main.mjs) owns playback, resizing, reduced motion and recovery after context loss.
 
 ## Drive several objects with one sample
 
@@ -55,6 +55,7 @@ Each call samples the timeline once, validates the numbers, writes the connected
 | Light node | `color` takes three linear RGB tracks. `intensity` takes one track. |
 | `{material, property}` | Linear RGB `color` or `emissive`. One track for `opacity`, `roughness`, `metalness` or `emissiveIntensity` where available. Configure blending on the material first. |
 | `{mesh, instance, property}` | Three tracks for local `position` or linear RGB `color`. Translation preserves rotation and scale. Allocate colors with `mesh.setColorAt` before connecting. |
+| `{attribute, index}` | One to four tracks for a float32 vertex or instance attribute. Each slot writes one row. [Custom shader example](vector-graphs.md#stream-a-custom-shader-attribute) |
 | `{cell}` | A writable numeric `value` or an existing `Float32Array` of two to four components, for example a shader uniform. |
 
 Use up to 64 slots. Each slot takes a destination or a nonempty list. An overlapping write such as binding both `position` and `positionY` on the same node is rejected. Keep object identities, writable properties and backing arrays stable for the life of the link. Dispose and reconnect it when replacing storage. Disposing a link leaves scene resources under your control.

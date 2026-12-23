@@ -29,6 +29,8 @@ jobs:
           node benchmarks/instancing/summary.mjs
           node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-cells.json
           node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-bindings.json
+          node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-camera.json
+          node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-camera-trial.json
           node benchmarks/instance-runs/summary.mjs
           node benchmarks/instance-runs/summary.mjs benchmarks/instance-runs/dynamic.json
       - name: Test the compiler
