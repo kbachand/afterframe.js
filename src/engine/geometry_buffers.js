@@ -95,6 +95,34 @@ export class InstancedBufferAttribute extends BufferAttribute {
   }
 }
 
+function normalizeRange(n, start, end) {
+  const v = new Vector3();
+  for (let i = start; i < end; i++) {
+    v.fromBufferAttribute(n, i).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+}
+
+function accumulateNormals(position, normal, order, start, end) {
+  const a = new Vector3(), b = new Vector3(), c = new Vector3();
+  // Shared vertices accumulate area vectors in draw order. Rounding after
+  // each write keeps even fine mesh folds stable across reloads.
+  for (let i = start; i + 2 < end; i += 3) {
+    const ia = order ? order[i] : i, ib = order ? order[i + 1] : i + 1, ic = order ? order[i + 2] : i + 2;
+    a.fromBufferAttribute(position, ia);
+    b.fromBufferAttribute(position, ib);
+    c.fromBufferAttribute(position, ic).sub(b).cross(a.sub(b));
+    if (!order) {
+      normal.setXYZ(ia, c.x, c.y, c.z).setXYZ(ib, c.x, c.y, c.z).setXYZ(ic, c.x, c.y, c.z);
+    } else {
+      for (let j = 0; j < 3; j++) {
+        const k = order[i + j];
+        normal.setXYZ(k, normal.getX(k) + c.x, normal.getY(k) + c.y, normal.getZ(k) + c.z);
+      }
+    }
+  }
+}
+
 function triangleIndex(values) {
   if (values == null || values.isBufferAttribute) return values;
   // The largest unsigned value is reserved for primitive restart in WebGL2.
@@ -199,38 +227,38 @@ export class BufferGeometry {
   }
   normalizeNormals() {
     const n = this.attributes.normal;
-    if (!n) return;
-    const v = new Vector3();
-    for (let i = 0; i < n.count; i++) {
-      v.fromBufferAttribute(n, i).normalize();
-      n.setXYZ(i, v.x, v.y, v.z);
-    }
+    if (n) normalizeRange(n, 0, n.count);
   }
   computeVertexNormals() {
     const {position} = this.attributes;
     if (!position) return;
     const normal = this.attributes.normal ??= new BufferAttribute(new Float32Array(position.count * 3), 3);
-    const order = this.index?.array, count = order?.length ?? position.count;
+    const order = this.index?.array;
     normal.array.fill(0);
-    const a = new Vector3(), b = new Vector3(), c = new Vector3();
-    // Shared vertices accumulate area vectors in draw order. Rounding after
-    // each write keeps even fine mesh folds stable across reloads.
-    for (let i = 0; i + 2 < count; i += 3) {
-      const ia = order ? order[i] : i, ib = order ? order[i + 1] : i + 1, ic = order ? order[i + 2] : i + 2;
-      a.fromBufferAttribute(position, ia);
-      b.fromBufferAttribute(position, ib);
-      c.fromBufferAttribute(position, ic).sub(b).cross(a.sub(b));
-      if (!order) {
-        normal.setXYZ(ia, c.x, c.y, c.z).setXYZ(ib, c.x, c.y, c.z).setXYZ(ic, c.x, c.y, c.z);
-      } else {
-        for (let j = 0; j < 3; j++) {
-          const k = order[i + j];
-          normal.setXYZ(k, normal.getX(k) + c.x, normal.getY(k) + c.y, normal.getZ(k) + c.z);
-        }
-      }
-    }
+    accumulateNormals(position, normal, order, 0, order?.length ?? position.count);
     this.normalizeNormals();
     normal.needsUpdate = true;
+  }
+  // The current attribute remains renderable throughout preparation. Publish
+  // once at the end, preserving any existing GPU binding and array format.
+  *computeVertexNormalsSteps() {
+    const {position, normal} = this.attributes;
+    if (!position) return;
+    const next = normal
+      ? new BufferAttribute(new normal.array.constructor(normal.array.length), normal.itemSize, normal.normalized)
+      : new BufferAttribute(new Float32Array(position.count * 3), 3);
+    const order = this.index?.array, count = order?.length ?? position.count;
+    for (let i = 0; i < count; i += 3072) {
+      accumulateNormals(position, next, order, i, Math.min(count, i + 3072));
+      if (i + 3072 < count) yield;
+    }
+    for (let i = 0; i < next.count; i += 2048) {
+      if (i || count >= 3072) yield;
+      normalizeRange(next, i, Math.min(next.count, i + 2048));
+    }
+    if (normal) normal.array.set(next.array);
+    else this.setAttribute('normal', next);
+    this.attributes.normal.needsUpdate = true;
   }
   toNonIndexed() {
     if (!this.index) return this;

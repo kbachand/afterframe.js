@@ -61,7 +61,7 @@ class InstanceCells extends Group {
   #capacity;
   #count;
 
-  constructor(source, buckets) {
+  constructor(source) {
     super();
     // Keep the original local transform on a single parent. Moving this group
     // later leaves the local matrices and all the uploaded buffers untouched.
@@ -76,7 +76,15 @@ class InstanceCells extends Group {
     this.matrix.copy(source.matrix);
     this.visible = source.visible;
     this.layers.mask = source.layers.mask;
+  }
+
+  *populate(source, buckets, displacement) {
+    let work = 0;
     for (const {ids, bounds} of buckets) {
+      // Account for per-cell object construction even with singleton buckets.
+      work += 16;
+      if (work >= 512) { work = 0; yield; }
+      if (displacement) bounds.expandByScalar(displacement);
       const cell = new Cell(source.geometry, source.material, ids.length);
       cell.layers.mask = source.layers.mask;
       cell.castShadow = source.castShadow;
@@ -85,9 +93,14 @@ class InstanceCells extends Group {
       if (source.instanceColor) {
         cell.instanceColor = new InstancedBufferAttribute(new Float32Array(ids.length * 3), 3);
       }
+      const matrices = source.instanceMatrix.array, colors = source.instanceColor?.array;
+      const target = cell.instanceMatrix.array, rgb = cell.instanceColor?.array;
       for (let i = 0; i < ids.length; i++) {
-        cell.instanceMatrix.copyAt(i, source.instanceMatrix, ids[i]);
-        cell.instanceColor?.copyAt(i, source.instanceColor, ids[i]);
+        if (++work >= 512) { work = 0; yield; }
+        // Avoid allocating a temporary subarray per attribute and instance.
+        const from = ids[i];
+        for (let j = 0; j < 16; j++) target[16 * i + j] = matrices[16 * from + j];
+        if (rgb) for (let j = 0; j < 3; j++) rgb[3 * i + j] = colors[3 * from + j];
       }
       cell.boundingBox = bounds;
       cell.halfSize = bounds.getSize(new Vector3()).multiplyScalar(.5);
@@ -137,7 +150,16 @@ class InstanceCells extends Group {
 
 // A one-time, camera-independent partition. Standard scene traversal tests
 // each occupied cell separately for every camera, including the shadow pass.
-export function partitionInstances(source, {cellSize, maxInstancesPerCell = Infinity, displacement} = {}) {
+export function partitionInstances(source, options) {
+  const steps = partitionInstanceSteps(source, options);
+  let step;
+  do { step = steps.next(); } while (!step.done);
+  return step.value;
+}
+
+// The caller controls the time budget. Keep the source stable until completion.
+// No partial group is attached or uploaded if the caller abandons the iterator.
+export function* partitionInstanceSteps(source, {cellSize, maxInstancesPerCell = Infinity, displacement} = {}) {
   if (!(Number.isFinite(cellSize) && cellSize > 0)) throw new RangeError('cellSize must be finite and positive');
   if (maxInstancesPerCell !== Infinity && !(Number.isSafeInteger(maxInstancesPerCell) && maxInstancesPerCell > 0)) {
     throw new RangeError('maxInstancesPerCell must be a positive integer or Infinity');
@@ -147,11 +169,16 @@ export function partitionInstances(source, {cellSize, maxInstancesPerCell = Infi
   checkSource(source, displacement !== undefined);
   // Read the actual positions. A cached aggregate sphere can be stale after
   // authoring, and an object's geometry can extend well beyond its grid cell.
-  const base = new Box3().setFromBufferAttribute(source.geometry.attributes.position);
+  const base = new Box3(), point = new Vector3(), position = source.geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    if (i && !(i % 2048)) yield;
+    base.expandByPoint(point.fromBufferAttribute(position, i));
+  }
   const origin = base.getCenter(new Vector3()), half = base.getSize(new Vector3()).multiplyScalar(.5);
   const matrix = new Matrix4(), box = new Box3(), center = new Vector3(), span = new Vector3();
   const tail = new Map(), buckets = [];
   for (let i = 0; i < source.count; i++) {
+    if (i && !(i % 512)) yield;
     source.getMatrixAt(i, matrix);
     const e = matrix.elements;
     if (e[3] !== 0 || e[7] !== 0 || e[11] !== 0 || e[15] !== 1) {
@@ -181,6 +208,7 @@ export function partitionInstances(source, {cellSize, maxInstancesPerCell = Infi
     bucket.bounds.union(box);
     bucket.ids.push(i);
   }
-  if (displacement) for (const bucket of buckets) bucket.bounds.expandByScalar(displacement);
-  return new InstanceCells(source, buckets);
+  const group = new InstanceCells(source);
+  yield* group.populate(source, buckets, displacement);
+  return group;
 }

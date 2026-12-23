@@ -5,7 +5,7 @@ export * from './geometry.js';
 export * from './curves.js';
 export * from './appearance.js';
 export * from './graph.js';
-export {partitionInstances} from './instance_cells.js';
+export {partitionInstances, partitionInstanceSteps} from './instance_cells.js';
 export * from './controls.js';
 export * from './shaders.js';
 export * from './passes.js';
