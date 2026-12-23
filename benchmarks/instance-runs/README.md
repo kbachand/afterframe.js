@@ -2,7 +2,23 @@
 
 This test asks how much CPU work a renderer can save by combining adjacent transparent draws while keeping the same image. Each frame animates 96 objects with 32 translucent quads apiece. The group order changes as the objects exchange depths. For the grouped arm, Afterframe packs up to 16 compatible objects at a time with `renderer.batchInstances(objects, {shaderCompatible: true})`.
 
-## Recorded result
+## Dynamic staging buffers
+
+The renderer now marks the scratch matrix and transform-slot buffers for dynamic updates. It submits the changed span of a run, including any pending edits from a previous bind. This workload changes all 3,072 matrices each frame, so each path still sends 196,608 bytes and draws 6,144 triangles. All three reference frames matched byte for byte.
+
+| Path | Draws | CPU submit ms | Pose and submit ms | GPU ms | Frame gap ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Afterframe grouped | 6 | 0.260 / 0.455 | 0.665 / 0.965 | 0.186 / 0.201 | 16.665 / 16.725 |
+| Afterframe ordinary | 96 | 0.410 / 0.710 | 0.820 / 1.190 | 0.251 / 0.293 | 16.670 / 16.740 |
+| Three.js 0.188.0 | 96 | 0.500 / 0.855 | 0.935 / 1.370 | 0.274 / 0.303 | 16.670 / 16.725 |
+
+Each pair gives the median of run medians and the median of run p95s from [nine runs](dynamic.json). Each path ran once in each position on the same GTX 1080 Ti under Edge 159 with ANGLE D3D11. The grouped path used 48% less median CPU submission time and 32% less median GPU time than Three.js in this comparison. Relative to ordinary Afterframe, it used 37% less CPU submission time and 26% less GPU time.
+
+Grouped GPU medians ranged from 0.032 to 0.188 ms and Three.js medians from 0.179 to 0.278 ms. These ranges overlap. The earlier series below used the same workload and recorded 0.449 ms for grouped GPU time. GPU clocks and the driver can affect comparisons across sessions. All three paths held about 60 frames per second. Keep grouping opt-in and test on your hardware.
+
+Recompute this table with `node benchmarks/instance-runs/summary.mjs benchmarks/instance-runs/dynamic.json`.
+
+## Earlier result with static staging buffers
 
 On one desktop, grouping reduced CPU submission time by **0.175 ms (38%)** against ordinary Afterframe and **0.205 ms (41%)** against ordinary Three.js instancing. The grouped path had a higher median GPU time. All three paths paced at about 16.67 ms per frame. These results support a CPU submission saving for this scene. They do not establish a frame-rate improvement.
 

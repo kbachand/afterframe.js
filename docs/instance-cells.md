@@ -8,6 +8,39 @@ From the repository root run `python -m http.server 8000 --bind 127.0.0.1` and o
 
 Choose **Harbor**, **District** or **Whole city**, then switch between **Full batches** and **Cells**. **Skipped** is the reduction in submitted triangles relative to the three original batches. **Compare pixels** renders both paths at the same size and compares every RGBA pixel. Readback blocks the GPU and only runs when requested.
 
+## Prepare a large mesh across browser tasks
+
+Use `partitionInstanceSteps` when preparing thousands of copies at startup. It yields during position scanning, bucketing and matrix copying. The generator returns the same group as `partitionInstances`. The caller decides how often to return control to the browser. Keep the input geometry, transforms, colors and count stable until completion.
+
+```js
+import {partitionInstanceSteps} from './src/engine/index.js';
+
+async function prepare(steps, signal) {
+  try {
+    for (;;) {
+      const deadline = performance.now() + 6;
+      do {
+        signal?.throwIfAborted();
+        const step = steps.next();
+        if (step.done) return step.value;
+      } while (performance.now() < deadline);
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  } finally {
+    steps.return();
+  }
+}
+
+// Use this after changing positions on a mesh that needs smooth normals.
+await prepare(mesh.geometry.computeVertexNormalsSteps(), signal);
+const cells = await prepare(partitionInstanceSteps(mesh, {cellSize: 8}), signal);
+scene.add(cells);
+```
+
+`computeVertexNormalsSteps()` accumulates face normals in the same order as `computeVertexNormals()`. It uses one temporary normal buffer and publishes only after normalization finishes. An aborted operation keeps the previous attribute unchanged. Only use this step when regenerating normals is intended. Authored hard edges and custom normals may need to be preserved.
+
+Each yield is a place where the caller can pause. A time budget cannot interrupt a browser allocation or a driver call already in progress. The synchronous APIs remain available for smaller meshes, worker code and offline exports.
+
 ## Use the API
 
 ```js

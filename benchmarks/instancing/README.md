@@ -2,6 +2,22 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
+## Retained bindings
+
+Afterframe keeps the current vertex array, array buffer and clear color across frames. The renderer still uploads every changed pose. A camera pass builds its clipping planes only when an eligible object requests culling. The scene, transforms and competing engines are unchanged.
+
+| Engine | CPU submit | CPU submit p95 | Pose + submit | GPU time | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Afterframe.js | 0.115 ms | 0.180 ms | 0.175 ms | 0.1126 ms | 16.735 ms |
+| Three.js 0.188.0 | 0.140 ms | 0.200 ms | 0.185 ms | 0.1126 ms | 16.730 ms |
+| Babylon.js 9.40.0 | 0.245 ms | 0.350 ms | 0.295 ms | 0.1044 ms | 16.740 ms |
+
+Median CPU submission was 18% lower than Three.js and 53% lower than Babylon.js. Including pose generation, the differences were 5% and 41%. All engines kept the same display cadence. Babylon.js recorded the lowest median GPU time. Per-run GPU variation was large.
+
+The [nine runs](reference/edge-159-bindings.json) used headless Edge 159 on Windows, a GTX 1080 Ti, ANGLE D3D11 and 960 × 540 pixels. Each engine ran once in each position. Each run had 45 warmup frames, 180 CPU samples and 60 separate GPU queries. The table gives medians of the three run statistics per engine. Both reference images matched exactly with one draw, 6,912 triangles and 36,864 bytes uploaded per frame.
+
+Check the recording with `node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-bindings.json`. For a new recording use `--measure --runs 3 --warmup 45 --frames 180 --gpu 60`. Repeat on the target device before choosing a renderer based on small timing differences.
+
 ## Instance cells and vector fibers revision
 
 The [recorded validation and samples](reference/edge-159-cells.json) cover the same **one-draw** scene with every copy visible. This tests the normal instanced path. Spatial partitioning and grouping many separate draws are deliberately disabled. The [city example](../../docs/instance-cells.md) measures how much work partitioning skips when only a subset is visible.

@@ -48,7 +48,7 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 ## Guides
 
 - [Opaque surface depth options](SCENE_GRAPH.md#reduce-shading-on-overlapping-opaque-triangles) reduce hidden shading and expose the cost of an optional depth pass.
-- [Instance cells](docs/instance-cells.md) let the camera skip entire regions of a large static layout. [Instance batches](docs/instance-batches.md) combine adjacent groups of moving copies while preserving transparent order.
+- [Instance cells](docs/instance-cells.md) let the camera skip entire regions of a large static layout. [Incremental mesh preparation](docs/instance-cells.md#prepare-a-large-mesh-across-browser-tasks) spreads normals and spatial partitioning across browser tasks. [Instance batches](docs/instance-batches.md) combine adjacent groups of moving copies while preserving transparent order.
 - [Independent transform batches](SCENE_GRAPH.md#batch-meshes-with-independent-transforms) let compatible moving parts with different geometry share a draw.
 - [Material fibers](FIBERS.md) connect scalar tracks and packed vectors to shader inputs and explain how linked draws reuse driver state.
 - [Scene language](FORMAT.md) covers keyframes, easing, surface versions and pass policies.
