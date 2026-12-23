@@ -233,4 +233,21 @@ The browser test serves the example from this document through intercepted local
 
 `renderer.compile(scene, camera)` submits color variants and active directional shadow variants. To prewarm a specific caster before enabling shadows, call `renderer.prepareShadow(mesh, mesh.material)` for a single material or call once per material in the geometry groups. This uses the caster’s actual vertex attributes and custom depth deformation. The returned program record can be polled with `isReady()` when parallel compilation is available.
 
+Afterframe binds depth comparison textures with `NEAREST` for both filters. WebGL 2 leaves interpolation of comparison results up to the driver. The default four-tap directional shadow keeps its original cost. To smooth the edges on a supplied directional shadow target, set both filters on its comparison depth texture to `LinearFilter`. Afterframe then interpolates four comparison results per tap in the shader. This costs additional texture reads and requires no extra render pass or larger map. Set `depth.needsUpdate = true` when changing a texture already in use.
+
+```js
+import * as AF from './src/engine/index.js'
+
+// Configure the light before the first render.
+const depth = new AF.DepthTexture(1024, 1024)
+depth.compareFunction = renderer.getContext().LEQUAL
+depth.minFilter = depth.magFilter = AF.LinearFilter
+light.shadow.mapSize.set(1024, 1024)
+light.shadow.map = new AF.WebGLRenderTarget(1024, 1024, { depthTexture: depth })
+light.shadow.map.depthOnly = true
+light.shadow.needsUpdate = true
+```
+
+For a custom GLSL ES 3.00 fragment shader, insert the exported `shadowCompareGLSL` once before `main`. Call `afShadowLinear(atlas, vec3(uv, referenceDepth))` with a `highp sampler2DShadow` and a nearest comparison texture. This helper compares before interpolation, including at clamped borders. A plain `texture(atlas, p)` reads a single comparison. Color textures keep their own filter settings.
+
 For a perspective camera, add `#include <packing>` on its own line in a custom fragment shader. `perspectiveDepthToViewZ(depth, nearPlane, farPlane)` converts a sampled depth from [0, 1] into a negative view-space Z coordinate. Negate the result for positive distance along the camera axis.

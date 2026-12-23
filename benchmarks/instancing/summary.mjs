@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {basename} from 'node:path';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {checkWorkloadDigest} from './workload-digest.mjs';
 
 const input=process.argv[2]??new URL('./reference/edge-159.json',import.meta.url);
 const {manifest,rows}=JSON.parse(readFileSync(input));
@@ -12,12 +13,12 @@ assert.ok(manifest.finished);
 assert.equal(rows.length,manifest.rounds*3);
 const workload=readFileSync(new URL('./workload.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n').trimEnd()+'\n';
 const digest=s=>createHash('sha256').update(s).digest('hex');
-assert.equal(digest(workload),manifest.workloadDigest,'Workload content changed');
+checkWorkloadDigest('workload',manifest,digest(workload));
 const engines=['afterframe','three','babylon'];
 const {batch,warmup,gpuSamples}=manifest.options;
 if(batch){
   const source=readFileSync(new URL('./sustained.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n');
-  assert.equal(digest(source),manifest.sustainedDigest,'Sustained workload changed');
+  checkWorkloadDigest('sustained',manifest,digest(source));
   assert.ok([4,8,16,32].includes(batch));
   assert.ok(gpuSamples>0&&frames>0&&warmup>0);
 }

@@ -146,6 +146,12 @@ These are medians of six per-run statistics. Each engine contributed 1,080 timed
 
 The measured source is [revision d81299d](https://github.com/kbachand/afterframe.js/tree/d81299d0ed717b867f7baa555a77a19be3105046). It precedes the follow-up matrix multiplication, depth conversion and shadow preparation changes. [Raw measurements](reference/edge-159.json) include every sampled duration, draw checks, browser version and engine source digest. Run `node summary.mjs` from this folder with Node 24 to check and recompute the recorded statistics. This step needs no external packages or GPU.
 
+## Renderer identification and recorded workloads
+
+The instancing, instance-run and light-volume runners now read `gl.getParameter(gl.RENDERER)`. Browsers may return a generic label. Record the GPU and driver separately when comparing machines. A matching browser label alone cannot establish that two runs used the same hardware.
+
+Instancing reports mark this label with `manifest.rendererSource = "RENDERER"` and record the exact workload digest. New reports must match the current script. The older reports in `reference/` retain their original GPU names, timings and hashes. For reports without this marker, [the validator](workload-digest.mjs) also accepts one pinned SHA-256 pair per script. Each pair connects the original [workload, sustained or visibility source at 230e906](https://github.com/kbachand/afterframe.js/tree/230e9065ae232c0e7a21892e1130e465bd80973f/benchmarks/instancing) with the revision changing only the renderer label query. Any further source change invalidates that exception. The image, geometry, timing and order checks are unchanged.
+
 ## Repeat the benchmark
 
 Run these commands from this folder, assumed to be two levels below the checkout root. Use Node 24 and Microsoft Edge. Install the three packages in a separate directory outside the project. Set `AFTERFRAME_BENCH_ROOT` to the directory containing that external `node_modules`. No package is installed into the framework.

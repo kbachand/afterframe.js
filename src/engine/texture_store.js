@@ -64,10 +64,12 @@ export function createTextureStore(gl, info, limits = null) {
   }
   function configure(texture, mipmaps) {
     const depth = texture.isDepthTexture, compare = depth && texture.compareFunction != null;
-    const min = texture.minFilter === NearestFilter ? gl.NEAREST :
+    // Filter shadow comparisons in the fragment shader. Hardware interpolation
+    // of depth tests is implementation-defined, even with a complete texture.
+    const min = compare || texture.minFilter === NearestFilter ? gl.NEAREST :
       mipmaps && texture.minFilter === LinearMipmapLinearFilter ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR;
     gl.texParameteri(tex, gl.TEXTURE_MIN_FILTER, min);
-    gl.texParameteri(tex, gl.TEXTURE_MAG_FILTER, texture.magFilter === NearestFilter ? gl.NEAREST : gl.LINEAR);
+    gl.texParameteri(tex, gl.TEXTURE_MAG_FILTER, compare || texture.magFilter === NearestFilter ? gl.NEAREST : gl.LINEAR);
     gl.texParameteri(tex, gl.TEXTURE_WRAP_S, wraps.get(texture.wrapS) ?? gl.CLAMP_TO_EDGE);
     gl.texParameteri(tex, gl.TEXTURE_WRAP_T, wraps.get(texture.wrapT) ?? gl.CLAMP_TO_EDGE);
     if (depth) {

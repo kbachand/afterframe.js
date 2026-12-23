@@ -154,8 +154,7 @@ export async function run(name, options) {
   document.body.append(canvas);
   const gl = canvas.getContext('webgl2', {alpha: false, antialias: false, depth: true, stencil: false, premultipliedAlpha: false});
   if (!gl || !crossOriginIsolated) throw Error('An isolated WebGL 2 context is required');
-  const device = gl.getExtension('WEBGL_debug_renderer_info');
-  const renderer = gl.getParameter(device?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+  const renderer = gl.getParameter(gl.RENDERER);
   const engine = await prepare(name, gl, options);
   try {
     if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height || gl.getParameter(gl.SAMPLES) || devicePixelRatio !== 1) {

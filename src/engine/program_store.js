@@ -25,6 +25,7 @@ function features(m,o,frame,depth,omitShadow){
   define('AF_FLAT',m.flatShading);define('AF_NORMAL',m.isMeshNormalMaterial);
   define('AF_UNLIT',m.isMeshBasicMaterial||m.isPointsMaterial||m.isLineBasicMaterial);
   define('USE_SHADOWMAP',!depth&&!omitShadow&&frame.shadow);define('USE_FOG',m.fog&&frame.fog);
+  define('AF_LINEAR_SHADOW',!depth&&!omitShadow&&frame.linearShadow);
   define('FOG_EXP2',frame.fog?.isFogExp2);
   define('USE_SHEEN',m.sheen>0);define('USE_CLEARCOAT',m.clearcoat>0);
   define('USE_TRANSMISSION',!depth&&m.transmission>0);
