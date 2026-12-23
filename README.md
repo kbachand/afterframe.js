@@ -1,45 +1,45 @@
-# Afterframe.js
+# Afterframe.js · JavaScript 3D Library
 
-Afterframe.js is a JavaScript 3D library with its own WebGL 2 renderer and a small scene language. The browser runtime uses standard ES modules and has no third-party dependencies.
+Build interactive 3D scenes in the browser with a WebGL 2 renderer, physical materials and a small animation language. The runtime ships as standard ES modules with no third-party dependencies.
 
-[Draw a lit mesh](GETTING_STARTED.md#draw-an-indexed-mesh) with JavaScript, [animate a fullscreen shader](GETTING_STARTED.md#animate-a-fullscreen-shader) with a timeline, or [build custom GPU passes](ARCHITECTURE.md#build-custom-gpu-passes).
+[Get started](GETTING_STARTED.md) · [Scene graph](SCENE_GRAPH.md) · [Examples](#more-examples) · [Benchmarks](BENCHMARKING.md)
 
-![Penumbra, a banded planet surrounded by illuminated rings against a star field](docs/images/penumbra.png)
+[![AF / 35, a vermilion rangefinder camera with a machined metal body and a coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
 
-## Run Penumbra
+## Try the rangefinder
 
-With Git, Node.js and Ruby on your path, run the following commands.
+Serve the checkout with Python 3 or your preferred static server. No build step is required.
 
 ```sh
 git clone https://github.com/kbachand/afterframe.js.git
 cd afterframe.js
-node examples/penumbra/serve.mjs
+python -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open [Penumbra](http://127.0.0.1:4174/) in a WebGL 2 browser. Drag the slider to 15.5 seconds to see [the shadowed side of the same planet](docs/images/eclipse.png). Press **Play** to follow the moon through the 32-second orbit.
+Open [AF / 35](http://127.0.0.1:8000/examples/rangefinder/) in a WebGL 2 browser. Drag to orbit, scroll or pinch to zoom, and try the three finishes. Watch the iris close as you move the aperture from ƒ/1.4 to ƒ/16.
 
-The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JSON at startup. Each frame, Afterframe binds their values to [one fragment shader](examples/penumbra/planet.frag) that draws the atmosphere, rings, shadows and moon. The [demo code](examples/penumbra/demo.mjs) shows how to resize, seek and pause for reduced motion.
+The [model](examples/rangefinder/instrument.mjs) builds beveled panels, instanced dial ridges and engraved markings entirely in JavaScript. The [studio shaders](examples/rangefinder/studio.mjs) add moving reflections, a simulated iris and a soft contact shadow. The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the image above, open the [clean view](http://127.0.0.1:8000/examples/rangefinder/?still) at 1680 × 950 with a device pixel ratio of 1.
 
-<details>
-<summary>See the eclipse at 15.5 seconds</summary>
+## Adaptive rendering
 
-![A closer view of the darkened planet and its illuminated rings](docs/images/eclipse.png)
+[Carbon Fiber](docs/frame-feedback.md#carbon-fiber) uses frame cadence, CPU time and asynchronous GPU readings to raise a pass from LITE through BALANCED to HIGH when the device has room. A single vector graph can feed sampling decisions into shader controls and individual mesh instances. You choose the starting quality, allocation ceiling and which visual details can change.
 
-</details>
+In a [1,024-instance animation test](benchmarks/node-fibers/README.md), updating 3,072 connected values took **77 µs per moving pose**, down from 146 µs on the previous revision. The [1080p lighting study](benchmarks/light-volumes/README.md) measured a **40.2% reduction in GPU time** between two earlier revisions with identical reference frames. Each report includes the workload, machine and reproduction steps.
 
-## Explore Port Meridian
+## More examples
 
-![A harbor bridge and the evening lights of Port Meridian rendered in Afterframe.js](docs/images/port-meridian.png)
+| [Port Meridian](docs/instance-cells.md) | [Phase Field](docs/node-fibers.md) |
+| --- | --- |
+| [![Harbor bridges and the lights of Port Meridian](docs/images/port-meridian.png)](docs/instance-cells.md) | [![Forty-nine opal lamps moving in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md) |
+| [Explore the city](http://127.0.0.1:8000/examples/instance-cells/) with the same server. Compare full batches and spatial cells across 2,856 buildings. Check the draw counts and compare the rendered pixels. | [Play the sculpture](http://127.0.0.1:8000/examples/node-fibers/). Pause the wave and move the sun. A [vector graph](docs/vector-graphs.md) connects the direction, color and strength of the light. |
 
-[Run the interactive city](docs/instance-cells.md) and move between the harbor, downtown and a view of all 2,856 buildings. Compare the two rendering paths pixel by pixel. The live counters show when skipping distant geometry justifies more draw calls.
+### Penumbra
 
-## Play Phase Field
+[![A banded planet and its illuminated rings against a star field](docs/images/penumbra.png)](examples/penumbra/)
 
-[![Phase Field, a moving array of opal lamps in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md)
+With Node.js and Ruby installed, run `node examples/penumbra/serve.mjs`. Open [Penumbra](http://127.0.0.1:4174/) and play the 32-second orbit, or seek to 15.5 seconds for [the eclipse](docs/images/eclipse.png).
 
-[Connect frame timings to a vector graph](docs/frame-feedback.md) to adjust effects when the CPU or GPU comes under sustained load. [Measure lighting and material costs](benchmarks/light-volumes/README.md) on a 1080p scene with twelve moving lights. [Compare node update costs](benchmarks/node-fibers/README.md) for 1,024 animated instances.
-
-[Animate 49 lamps](docs/node-fibers.md) and try the independent daylight slider. Pause the wave, then move the sun to see the glass, brass and pools of light respond together. The [vector graph](docs/vector-graphs.md) computes the light direction, color and strength. The [rendering guide](docs/frame-preparation.md) shows how to prepare a large scene and reuse camera transforms.
+The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JSON. The [player](examples/penumbra/demo.mjs) binds them to a [fullscreen shader](examples/penumbra/planet.frag) that draws the atmosphere, rings, shadows and moon.
 
 ## Rendering APIs
 
@@ -56,6 +56,7 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 
 ## Guides
 
+- [Frame preparation](docs/frame-preparation.md) spreads setup work across browser tasks. [Frame feedback](docs/frame-feedback.md) connects CPU and GPU timings to live scene adjustments.
 - [Opaque surface depth options](SCENE_GRAPH.md#reduce-shading-on-overlapping-opaque-triangles) reduce hidden shading and expose the cost of an optional depth pass.
 - [Instance cells](docs/instance-cells.md) let the camera skip entire regions of a large static layout. [Incremental mesh preparation](docs/instance-cells.md#prepare-a-large-mesh-across-browser-tasks) spreads normals and spatial partitioning across browser tasks. [Instance batches](docs/instance-batches.md) combine adjacent groups of moving copies while preserving transparent order.
 - [Independent transform batches](SCENE_GRAPH.md#batch-meshes-with-independent-transforms) let compatible moving parts with different geometry share a draw.
@@ -63,6 +64,7 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 - [Scene language](FORMAT.md) covers keyframes, easing, surface versions and pass policies.
 - [Capabilities](CAPABILITIES.md) explains how to fit a drawing buffer to the current device. [Frame budgets](FRAME_BUDGET.md) adapt resolution during playback.
 - [Architecture](ARCHITECTURE.md) covers frame scheduling, reusable passes, resource lifetime and optional WebGPU compute.
+- [Lighting measurements](benchmarks/light-volumes/README.md) cover twelve moving lights at 1080p. [Node update measurements](benchmarks/node-fibers/README.md) compare ways to animate 1,024 instances.
 - [Testing and performance](BENCHMARKING.md) includes the Penumbra browser verifier and a cross-device measurement protocol. [Transform timings](benchmarks/transforms/README.md) cover static, partly animated and fully animated hierarchies. [Matched instancing results](benchmarks/instancing/README.md) include the workload, frame samples and competing engine versions.
 - [Security](SECURITY.md) covers validation and resource ownership.
 
