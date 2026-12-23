@@ -1,0 +1,60 @@
+# Matched WebGL 2 instancing benchmark
+
+The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
+
+## Recorded result
+
+On this desktop, the median time to submit the batch was 0.0075 ms lower with Afterframe than with Three.js. That gap is small compared with variation between runs. Afterframe used 47% less submission time than Babylon.js. All three engines paced at approximately 60 frames per second.
+
+| Engine | CPU submission median | CPU submission p95 | Pose and submission median | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Afterframe | 0.1325 ms | 0.1975 ms | 0.1825 ms | 16.7325 ms |
+| Three.js 0.188.0 | 0.1400 ms | 0.1975 ms | 0.1925 ms | 16.7300 ms |
+| Babylon.js 9.40.0 | 0.2500 ms | 0.3700 ms | 0.3075 ms | 16.7375 ms |
+
+These are medians of six per-run statistics. Each engine contributed 1,080 timed frames. The run used headless Microsoft Edge 159.0.4402.55 with ANGLE on an NVIDIA GeForce GTX 1080 Ti and Direct3D 11. GPU timer samples varied between rounds, so this result does not establish a GPU ranking. It also cannot predict results on phones, with built-in material systems, or in complex scenes.
+
+The measured source is [revision d81299d](https://github.com/kbachand/afterframe.js/tree/d81299d0ed717b867f7baa555a77a19be3105046). It precedes the follow-up matrix multiplication, depth conversion and shadow preparation changes. [Raw measurements](reference/edge-159.json) include every sampled duration, draw checks, browser version and engine source digest. Run `node summary.mjs` from this folder with Node 24 to check and recompute the recorded statistics. This step needs no external packages or GPU.
+
+## Repeat the benchmark
+
+Run these commands from this folder, assumed to be two levels below the checkout root. Use Node 24 and Microsoft Edge. Install the three packages in a separate directory outside the project. Set `AFTERFRAME_BENCH_ROOT` to the directory containing that external `node_modules`. No package is installed into the framework.
+
+```sh
+mkdir -p ../../../afterframe-bench-deps
+npm install --prefix ../../../afterframe-bench-deps --ignore-scripts --no-audit --no-fund --save-exact playwright@1.66.1 three@0.188.0 babylonjs@9.40.0
+export AFTERFRAME_BENCH_ROOT=../../../afterframe-bench-deps
+```
+
+In PowerShell set `$env:AFTERFRAME_BENCH_ROOT='../../../afterframe-bench-deps'`. Point `--source` at the framework’s `src` folder.
+
+```sh
+node bench.mjs --source ../../src --check-files
+node bench.mjs --source ../../src --out results/check.json
+node bench.mjs --source ../../src --measure --runs 6 --out results/measured.json
+node summary.mjs results/measured.json
+```
+
+The file check resolves the supplied packages and reads the engine without opening a browser. The next command checks the actual draws and pixels without timing. The command above runs six rounds with 45 warm-up frames, 180 measured frames and up to 30 GPU samples in a separate phase. Use `--runs`, `--frames`, `--warmup` or `--gpu` to change those counts. Keep the number of rounds a multiple of three to balance order.
+
+The runner reads engine modules once and records a source digest. It serves only the selected files through an in-memory Playwright route. No listening HTTP server is required. Measurements are written to the specified output file. Use a different name for each run.
+
+## Workload
+
+- One indexed, 24-vertex cube mesh with 36 unsigned 16-bit indices. A grid of 576 animated instances produces 6,912 triangles per frame. Every frame updates the same 576 column-major transform matrices in a single 36,864-byte upload.
+- Identical directional Lambert lighting and ambient contribution in a custom shader on each engine. Shader adapters handle instance attribute names and camera uniforms. Each engine runs its own scene graph, traversal, uniform binding, buffer updates and instancing path. The materials are intentionally simple to isolate these operations.
+- One orthographic camera and one 960 × 540 drawing buffer at device pixel ratio 1. Depth testing and back-face culling are enabled. Blending, antialiasing, shadow passes and postprocessing are disabled. Object-level frustum rejection is disabled because every instance is visible.
+- Each run uses a fresh headless Edge page. The three engines run sequentially in rotating order so each gets one start, middle and final slot. No other GPU benchmarks should run at the same time.
+
+## Correctness
+
+The lab validates WebGL commands and reads pixels before timing. It checks that each pose has one indexed instance draw, matching triangle counts, the full transform upload and matching raster state. It checks two poses for movement, color variation and coverage. Identical full-frame RGB checksums and a sampled channel comparison are required across all runs. Error or context loss stops the run. The validation instrumentation is removed before warm-up.
+
+## Interpretation
+
+- **Submission** measures CPU time from marking or uploading the new instance data through return from the engine’s render call. **Pose and submission** includes calculation of the matrices as well. Both exclude any synchronous GPU readback.
+- **Pacing** uses requestAnimationFrame timestamps across the measured frames. The reported rate is bounded by the browser and display cadence. Differences in submission time may have no visible effect on this rate.
+- **GPU** uses WebGL 2 disjoint timer queries only when supported. Results are polled on later animation frames and discarded on clock disjoint. Missing samples stay missing. The GPU phase runs after the CPU and pacing phase.
+- Each summary reports the minimum, median and maximum of run statistics. Per-run medians and 95th percentiles use nearest rank. Keep raw samples when publishing an interpretation. Small differences near the timer resolution or with overlapping run ranges are inconclusive.
+
+To increase the geometry workload use `--scale 2` for 2,304 cubes. For a CPU scheduling experiment use `--throttle 4`. These are different workloads and should be reported separately. Throttling does not model a phone GPU or a mobile operating system.

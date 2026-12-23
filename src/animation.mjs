@@ -1,8 +1,10 @@
 const maxDurationMs = 3_600_000;
 const maxTracks = 64;
+const maxFibers = 64;
 const maxKeys = 1_024;
 const maxAbsValue = 1_000_000;
 const identifier = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+const slotIdentifier = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const reservedNames = new Set(["__proto__", "constructor", "prototype"]);
 const easingMode = Object.freeze({linear: 0, smooth: 1, hold: 2});
 
@@ -63,6 +65,28 @@ function loadTrack(name, keys, durationMs) {
   return {name, times, values, easing};
 }
 
+function loadFibers(input, trackNames) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > maxFibers) {
+    throw new TimelineError(`Expected between 1 and ${maxFibers} fibers`);
+  }
+  const slots = new Set();
+  const fibers = [];
+  for (let i = 0; i < input.length; i++) {
+    const record = input[i];
+    if (!hasKeys(record, ["track", "slot"])) throw new TimelineError("Invalid fiber declaration");
+    const {track, slot} = record;
+    if (!trackNames.includes(track)) throw new TimelineError("Unknown fiber track");
+    if (typeof slot !== "string" || !slotIdentifier.test(slot) || slot.startsWith("gl_") ||
+        slot.includes("__") || reservedNames.has(slot)) {
+      throw new TimelineError("Invalid fiber slot");
+    }
+    if (slots.has(slot)) throw new TimelineError(`Duplicate fiber slot: ${slot}`);
+    slots.add(slot);
+    fibers.push(Object.freeze({track, slot}));
+  }
+  return Object.freeze(fibers);
+}
+
 function sampleTrack(track, time) {
   const {times, values, easing} = track;
   let left = 0;
@@ -100,6 +124,7 @@ export function loadTimeline(program) {
   const fields = ["version", "scene", "duration_ms", "tracks"];
   if (isRecord(program) && Object.hasOwn(program, "surface")) fields.push("surface");
   if (isRecord(program) && Object.hasOwn(program, "budget")) fields.push("budget");
+  if (isRecord(program) && Object.hasOwn(program, "fibers")) fields.push("fibers");
   if (!hasKeys(program, fields) || program.version !== 2 || !isName(program.scene)) {
     throw new TimelineError("Expected an Afterframe version-2 scene program");
   }
@@ -122,6 +147,7 @@ export function loadTimeline(program) {
   if (trackNames.length === 0 || trackNames.length > maxTracks) {
     throw new TimelineError(`A timeline must contain between 1 and ${maxTracks} tracks`);
   }
+  const fibers = Object.hasOwn(program, "fibers") ? loadFibers(program.fibers, trackNames) : Object.freeze([]);
   const tracks = trackNames.map(name => loadTrack(name, sourceTracks[name], durationMs));
 
   return Object.freeze({
@@ -129,6 +155,7 @@ export function loadTimeline(program) {
     durationMs,
     surface,
     budget,
+    fibers,
     trackNames,
     sample(timeMs, out = {}) {
       if (!Number.isFinite(timeMs)) throw new TypeError("Timeline sample time must be finite");

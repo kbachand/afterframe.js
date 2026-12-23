@@ -3,6 +3,7 @@
 require "json"
 require "minitest/autorun"
 require_relative "../lib/render_policy"
+require_relative "../lib/afterframe"
 
 class CompilerTest < Minitest::Test
   CONTRACTS = { "gallery" => { "glow" => "glow_strength", "soft-focus" => "blur_radius" } }.freeze
@@ -80,5 +81,55 @@ class CompilerTest < Minitest::Test
     assert_equal "example.policy:#{line}: #{message}", error.message
     assert_equal "example.policy", error.filename
     assert_equal line, error.line
+  end
+end
+
+class FiberCompilerTest < Minitest::Test
+  HEADER = "scene shutter version 2\nduration 500\n"
+  KEYS = "key iris-open 0 0 smooth\nkey iris-open 500 1 linear\n"
+
+  def test_compiles_fibers_in_declaration_order_and_leaves_unbound_scenes_unchanged
+    original = Afterframe.compile(HEADER + KEYS)
+    refute original.key?("fibers")
+    prefix = "surface brushed-metal version 2\nbudget frame 20 min-scale .7\n"
+    bindings = "fiber iris-open -> uWidth # aperture\nfiber iris-open -> _gain2\n"
+    program = Afterframe.compile(HEADER + prefix + bindings + KEYS)
+    assert_equal original.fetch("tracks"), program.fetch("tracks")
+    assert_equal [
+      { "track" => "iris-open", "slot" => "uWidth" }, { "track" => "iris-open", "slot" => "_gain2" }
+    ], program.fetch("fibers")
+    assert_raises(FrozenError) { program.fetch("fibers").clear }
+    assert_raises(FrozenError) { program.fetch("fibers").first["slot"] = "other" }
+    assert_raises(FrozenError) { program.dig("fibers", 0, "track").replace("missing") }
+    assert_raises(FrozenError) { program.dig("fibers", 0, "slot").replace("other") }
+  end
+
+  def test_bounds_fibers_and_slot_lengths
+    declarations = (1..64).map { |i| "fiber iris-open -> out#{i}\n" }.join
+    assert_equal 64, Afterframe.compile(HEADER + declarations + KEYS).fetch("fibers").length
+    assert_invalid HEADER + declarations + "fiber iris-open -> extra\n" + KEYS, 67, /exceeds 64 fibers/
+    slot = "a" * 64
+    assert_equal slot, Afterframe.compile(HEADER + "fiber iris-open -> #{slot}\n" + KEYS).dig("fibers", 0, "slot")
+  end
+
+  def test_rejects_invalid_fibers_at_the_declaration
+    %w[1color red-green red.blue gain[0] gl_Position x__y constructor prototype __proto__].push("x" * 65).each do |slot|
+      assert_invalid HEADER + "fiber iris-open -> #{slot}\n" + KEYS, 3, /invalid fiber slot/
+    end
+    assert_invalid HEADER + "fiber missing -> uGlow\n" + KEYS, 3, /unknown fiber track/
+    assert_invalid HEADER + "fiber iris-open -> uGlow\n" * 2 + KEYS, 4, /duplicate fiber slot/
+    assert_invalid HEADER + "fiber iris-open => uGlow\n" + KEYS, 3, /expected 'fiber/
+    assert_invalid HEADER + "fiber iris-open -> uGlow extra\n" + KEYS, 3, /expected 'fiber/
+    assert_invalid HEADER + "fiber iris-open -> uGlow\nbudget frame 16 min-scale 1\n" + KEYS, 4, /expected 'key/
+    assert_invalid HEADER + KEYS + "fiber iris-open -> uGlow\n", 5, /expected 'key/
+  end
+
+  private
+
+  def assert_invalid(source, line, reason)
+    error = assert_raises(Afterframe::CompileError) { Afterframe.compile(source, filename: "shutter.scene") }
+    assert_equal "shutter.scene", error.filename
+    assert_equal line, error.line
+    assert_match reason, error.message
   end
 end

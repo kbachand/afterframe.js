@@ -48,3 +48,18 @@ export function fitDrawingBuffer(profile, cssWidth, cssHeight, dpr = 1) {
   const height = Math.min(maxHeight, Math.floor(pixelBudget / width), Math.max(1, Math.floor(cssHeight * ratio)));
   return { width, height };
 }
+
+// Bound the *working* color/depth set, including multisample storage and
+// downsampled postprocessing. These are allocation budgets, not an estimate
+// of the device's installed VRAM. Leave room for scene textures and buffers.
+export function planPassResolution(profile, width, height, ratio, {hdr=true, samples=0, glow=true}={}) {
+  if (!Number.isSafeInteger(samples) || samples < 0) throw new RangeError('Invalid sample count');
+  const count = Math.min(samples, profile.maxSamples);
+  const color = hdr && profile.floatColor ? 8 : 4;
+  const attachments = color + 4;
+  const perPixel = attachments * (1 + count) + (glow ? color : 0);
+  const budgetBytes = (profile.compact ? 48 : 192) * 1024 * 1024;
+  const limit = Math.min(profile.pixelBudget, Math.floor(budgetBytes / perPixel));
+  const plan = fitDrawingBuffer({...profile, pixelBudget:limit}, width, height, ratio);
+  return {...plan, bytesPerPixel:perPixel, attachmentBytes:plan.width * plan.height * perPixel, budgetBytes};
+}

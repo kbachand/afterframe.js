@@ -1,0 +1,182 @@
+# Build a brass gyroscope with the scene graph
+
+The [scene graph module](src/engine/index.js) draws meshes in a hierarchy. Rotate the inner frame and the small brass marker follows its rim. Drag to orbit the instrument. Use the wheel or pinch to change distance.
+
+## Run the example
+
+Save both files in the project root next to `src/`. Run `python -m http.server 8000 --bind 127.0.0.1` from that root and open [the local example](http://127.0.0.1:8000/). The example uses native JavaScript modules and generates every shape in memory.
+
+### index.html
+
+```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brass gyroscope</title>
+<style>
+  body { margin: 0; background: #101923; color: #f5e3bf; font: 1rem system-ui; }
+  canvas { display: block; width: 100%; height: 80vh; }
+  canvas[hidden] { display: none; }
+  p { text-align: center; }
+</style>
+<canvas aria-label="A rotating brass gyroscope with a teal hub"></canvas>
+<p>Drag to orbit. Pinch or scroll to zoom.</p>
+<script type="module">
+  import { mountGyroscope } from './gyroscope.js';
+  const canvas = document.querySelector('canvas');
+  try {
+    const instrument = mountGyroscope(canvas);
+    addEventListener('pagehide', event => {
+      if (!event.persisted) instrument.dispose();
+    });
+  } catch (error) {
+    canvas.hidden = true;
+    document.querySelector('p').textContent = 'This view requires WebGL 2.';
+    console.error(error);
+  }
+</script>
+</html>
+```
+
+### gyroscope.js
+
+```js
+import {
+  AfterframeRenderer, ACESFilmicToneMapping, Color, DirectionalLight,
+  Group, HemisphereLight, Mesh, MeshPhysicalMaterial, OrbitControls,
+  PerspectiveCamera, Scene, SphereGeometry, TorusGeometry
+} from './src/engine/index.js';
+
+export function mountGyroscope(canvas) {
+  const renderer = new AfterframeRenderer({ canvas, antialias: true, limitPixels: true });
+  renderer.toneMapping = ACESFilmicToneMapping;
+  const scene = new Scene();
+  scene.background = new Color(0x101923);
+  const camera = new PerspectiveCamera(38, 1, .1, 30);
+  camera.position.set(1.4, 1.1, 5.6);
+  const controls = new OrbitControls(camera, canvas);
+  controls.minDistance = 4.8;
+  controls.maxDistance = 9;
+
+  const key = new DirectionalLight(0xffedcf, 4);
+  key.position.set(-3, 4, 5);
+  scene.add(key, new HemisphereLight(0xfff7ea, 0x60789d, 1.2));
+
+  const brass = new MeshPhysicalMaterial({
+    color: 0xdba44e, metalness: .78, roughness: .28, clearcoat: .15
+  });
+  const enamel = new MeshPhysicalMaterial({
+    color: 0x167b88, roughness: .32, clearcoat: .55
+  });
+  const hoop = new TorusGeometry(1.25, .065, 12, 72);
+  const ball = new SphereGeometry(.44, 24, 16);
+  const housing = new Group();
+  housing.rotation.z = .32;
+  const rotor = new Group();
+  rotor.rotation.set(.7, .25, 0);
+  const inner = new Mesh(hoop, brass);
+  inner.scale.setScalar(.78);
+  const hub = new Mesh(ball, enamel);
+  const marker = new Mesh(ball, brass);
+  marker.scale.setScalar(.28);
+  marker.position.x = .975;
+  rotor.add(inner, hub, marker);
+  housing.add(new Mesh(hoop, brass), rotor);
+  scene.add(housing);
+
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  let request = null, previous = null;
+
+  function invalidate() {
+    if (request === null && !document.hidden && !renderer.lost) {
+      request = requestAnimationFrame(draw);
+    }
+  }
+  function draw(now) {
+    request = null;
+    if (previous !== null && !motion.matches) {
+      rotor.rotation.y += .0008 * Math.min(50, now - previous);
+    }
+    previous = now;
+    renderer.render(scene, camera);
+    if (!motion.matches) invalidate();
+  }
+  function resize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h || renderer.lost || document.hidden) return;
+    const dpr = Math.min(devicePixelRatio, renderer.profile.compact ? 1 : 1.5);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.zoom = Math.min(1, camera.aspect); // Fit the rings to the shorter side.
+    camera.updateProjectionMatrix();
+    invalidate();
+  }
+  function resume() {
+    cancelAnimationFrame(request);
+    request = previous = null;
+    resize();
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  controls.addEventListener('change', invalidate);
+  motion.addEventListener('change', resume, options);
+  document.addEventListener('visibilitychange', resume, options);
+  canvas.addEventListener('webglcontextlost', resume, options);
+  canvas.addEventListener('webglcontextrestored', resume, options);
+  resize();
+
+  function dispose() {
+    cancelAnimationFrame(request);
+    observer.disconnect();
+    listeners.abort();
+    controls.removeEventListener('change', invalidate);
+    controls.dispose();
+    key.dispose();
+    hoop.dispose();
+    ball.dispose();
+    brass.dispose();
+    enamel.dispose();
+    renderer.dispose();
+  }
+  return { scene, rotor, camera, controls, key, renderer, invalidate, dispose };
+}
+```
+
+## How the scene works
+
+- Each mesh combines a geometry and a material. The outer and inner rings share one vertex buffer layout. Scaling the inner mesh leaves the outer mesh unchanged. The hub and marker similarly share one sphere.
+- Positions and rotations are local to the parent. The marker is offset by `1.25 × .78` units, so it stays on the inner hoop as the rotor turns. Euler angles are radians. The camera's vertical field of view is in degrees.
+- Hex colors are sRGB. Numeric RGB components passed to `setRGB` are linear by default. The directional light points toward the origin. The hemisphere light gives the shaded faces a cooler tint.
+- The sample caps drawing density at one device pixel per CSS pixel on compact profiles and 1.5 elsewhere. Pass CSS dimensions to `setSize` and let `limitPixels: true` enforce the [drawing-buffer budget](CAPABILITIES.md). The final argument `false` keeps CSS in control of layout. The camera uses the shorter dimension so the rings fit in portrait and landscape.
+- With reduced motion enabled the example draws on resize, input or explicit invalidation. After changing a material or a transform in your own code, call `instrument.invalidate()` to request a frame. The controls update on input with damping disabled. If you enable damping, call `controls.update()` each active frame.
+- The renderer handles WebGL context loss and reconstructs its caches when the browser restores the context. Keep the scene and its CPU-side geometry and image data available. Call `dispose()` when removing the view. Release shared resources only after their last user has finished.
+
+## Scope and diagnostics
+
+The renderer caches program, texture and material bindings across frames. Give it a dedicated WebGL 2 context. If diagnostic code alters bindings, restore the context defaults and call `renderer.resetState()` before drawing again. Context creation can fail, and a browser can decline to restore a lost context. Keep a fallback visible when graphics are unavailable. The materials approximate coated, metallic and diffuse surfaces with direct and ambient lighting. The demo simulates a rotating assembly without solving gyroscopic forces.
+
+The application controls frame scheduling. The scene graph does not automatically sample a timeline or adapt resolution to measured frame time. For multiple copies of one mesh, consider `InstancedMesh` or the [indexed mesh renderer](MESH_RENDERER.md). For one fullscreen fragment program, see the [scene renderer](SCENE_RENDERER.md).
+
+Inspect `renderer.info.render.calls` and `renderer.info.render.triangles` immediately after a frame. The default counters reset on each render. `renderer.info.memory` counts cached geometry and texture objects. `renderer.profile.gpuTimer` and `renderer.profile.floatColor` indicate optional capabilities. Neither is required for this demo. Readback and GPU timing queries belong in diagnostics, outside the animation loop.
+
+## Move objects efficiently
+
+Afterframe compares local translation, quaternion and scale with the previous update. An unchanged node can reuse its world matrix. A changed parent invalidates its descendants, even if a world-space query updated the parent before the full traversal. When using manual matrices, edit `matrix.elements` with `matrixAutoUpdate = false` or set `matrixWorldAutoUpdate = false` to supply the world transform. A forced `scene.updateMatrixWorld(true)` recomputes the full tree. See [timings for several animation patterns](benchmarks/transforms/README.md).
+
+The standard lighting path handles up to six directional and twelve local lights. The primary shadow-casting directional light supplies the shadow map. Indirect highlights use an analytic environment and refraction samples the opaque scene. Transparent surfaces can hide objects outside the camera view. Test representative materials and view angles on the target device.
+
+## Verify locally
+
+Run the CPU checks with `node --test test/scene-graph.test.mjs`. To include the browser check, set `AFTERFRAME_PLAYWRIGHT_ROOT` to a project directory containing a local Playwright installation and run the same command. Set `AFTERFRAME_BROWSER` to `chromium` (default), `edge`, `firefox` or `webkit`. Install the corresponding browser locally first.
+
+The browser test serves the example from this document through intercepted local requests. It verifies pixel changes after motion, lighting and zoom, checks resource counts and tests recovery when the browser exposes `WEBGL_lose_context`. Cross-device comparisons use coverage and color differences because antialiasing and shader precision can vary.
+
+### Prepare shadows and read depth
+
+`renderer.compile(scene, camera)` submits color variants and active directional shadow variants. To prewarm a specific caster before enabling shadows, call `renderer.prepareShadow(mesh, mesh.material)` for a single material or call once per material in the geometry groups. This uses the caster’s actual vertex attributes and custom depth deformation. The returned program record can be polled with `isReady()` when parallel compilation is available.
+
+For a perspective camera, add `#include <packing>` on its own line in a custom fragment shader. `perspectiveDepthToViewZ(depth, nearPlane, farPlane)` converts a sampled depth from [0, 1] into a negative view-space Z coordinate. Negate the result for positive distance along the camera axis.

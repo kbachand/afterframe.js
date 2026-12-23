@@ -63,3 +63,10 @@ ruby test/animation_test.rb
 3. Collect median and p95 frame gaps, CPU submission time, draw count, buffer dimensions and scale transitions. If asynchronous GPU timing is available, exclude disjoint samples and keep GPU timings separate from CPU submission.
 4. Inspect fine edges in motion and compare stills at matching timestamps and full resolution. Test resize, context recovery, reduced motion and visibility changes.
 5. Repeat under sustained load on physical devices. Record thermal conditions where available. Narrow desktop windows test layout. Hardware bandwidth, scheduling and heat require testing on the target device.
+
+## Compare scene graph work
+
+- [Scene transforms](benchmarks/transforms/README.md) checks all world matrices against a second implementation, then measures graph construction and updates on the CPU. It includes both mostly idle and fully moving hierarchies.
+- [Matched instancing](benchmarks/instancing/README.md) checks two rendered poses, triangles, depth and culling settings, uploads and draw counts before collecting browser frame samples. It holds the shaders constant. The result measures the cost of driving that workload and says little about built-in material quality.
+
+Both benchmarks use optional reference builds installed outside this repository. No reference package is loaded by the engine, browser demos or ordinary tests. See each folder for raw data, machine details and reproduction instructions.

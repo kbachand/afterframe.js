@@ -21,7 +21,11 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: '3.3'
-      - name: Test the browser runtime and models
+      - name: Test the scene graph, language and browser runtime
         run: node --test test/*.test.mjs
+      - name: Check input bindings and recorded benchmark samples
+        run: |
+          node benchmarks/bindings/bench.mjs
+          node benchmarks/instancing/summary.mjs
       - name: Test the compiler
         run: ruby -e 'Dir["test/*_test.rb"].sort.each { |file| require_relative file }'

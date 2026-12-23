@@ -1,0 +1,81 @@
+import {reflectGPUInputs} from './fiber.js';
+import {ShaderLib,stageSource} from './shaders.js';
+import {UniformsUtils} from './appearance.js';
+import {BackSide,DoubleSide} from './constants.js';
+
+const maps=['map','normalMap','bumpMap','alphaMap','roughnessMap','metalnessMap','emissiveMap','aoMap'];
+function features(m,o,frame,depth){
+  const a=o.geometry?.attributes??{};
+  let str='#define NUM_DIR_LIGHTS '+frame.directional.length+'\n#define AF_LOCAL '+frame.local.length+'\n';
+  function define(key,condition){if(condition)str+='#define '+key+' 1\n';}
+  define('USE_INSTANCING',o.isInstancedMesh);define('AF_INSTANCE_COLOR',o.instanceColor);
+  define('USE_COLOR',m.vertexColors&&a.color);define('AF_POINTS',o.isPoints);
+  define('DOUBLE_SIDED',m.side===DoubleSide);define('FLIP_SIDED',m.side===BackSide);
+  define('AF_FLAT',m.flatShading);define('AF_NORMAL',m.isMeshNormalMaterial);
+  define('AF_UNLIT',m.isMeshBasicMaterial||m.isPointsMaterial||m.isLineBasicMaterial);
+  define('USE_SHADOWMAP',!depth&&frame.shadow);define('USE_FOG',m.fog&&frame.fog);
+  define('FOG_EXP2',frame.fog?.isFogExp2);
+  define('USE_SHEEN',m.sheen>0);define('USE_CLEARCOAT',m.clearcoat>0);
+  define('USE_TRANSMISSION',!depth&&m.transmission>0);
+  define('AF_OUTPUT',!depth&&frame.output);define('AF_TONEMAP',!depth&&frame.tone&&m.toneMapped);
+  define('PREMULTIPLIED_ALPHA',m.premultipliedAlpha);
+  for(const k of maps)define('USE_'+k.toUpperCase(),m[k]);
+  for(const [k,v] of Object.entries(m.defines??{}))if(v!==false)str+='#define '+k+' '+v+'\n';
+  return str;
+}
+export function createPrograms(renderer,tex){
+  const gl=renderer.getContext(),parallel=gl.getExtension('KHR_parallel_shader_compile');
+  const shared=new Map(),byMaterial=new WeakMap(),entries=renderer.info.programs;
+  function link(vs,fs,name){
+    const p=gl.createProgram();
+    function attach(kind,source){
+      const shader=gl.createShader(kind);gl.shaderSource(shader,source);gl.compileShader(shader);gl.attachShader(p,shader);return shader;
+    }
+    const v=attach(gl.VERTEX_SHADER,vs),f=attach(gl.FRAGMENT_SHADER,fs);
+    gl.bindAttribLocation(p,0,'position');gl.linkProgram(p);
+    let uniforms;
+    const record={program:p,vertexShader:v,fragmentShader:f,name,
+      isReady:()=>!!uniforms||!parallel||gl.getProgramParameter(p,parallel.COMPLETION_STATUS_KHR),
+      getUniforms(){
+        if(uniforms)return uniforms;
+        if(!gl.getProgramParameter(p,gl.LINK_STATUS)){
+          const err=gl.getShaderInfoLog(v)+' '+gl.getShaderInfoLog(f)+' '+gl.getProgramInfoLog(p);
+          renderer.debug.onShaderError?.(gl,p,v,f);
+          throw Error('Afterframe shader '+name+': '+err);
+        }
+        uniforms=reflectGPUInputs(gl,p,tex);return uniforms;
+      }};
+    entries.push(record);return record;
+  }
+  function prepare(m,o,frame,depth=false){
+    let variants=byMaterial.get(m);
+    // Hot cache by material version, scene lighting and vertex layout.
+    const variant=frame.key*32+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
+    if(!variants||variants.version!==m.version){
+      variants={version:m.version,cache:new Map()};byMaterial.set(m,variants);
+    }
+    const cached=variants.cache.get(variant);if(cached)return cached;
+    // All depth variants use the same lighting-free layout. Shader warmup
+    // and shadow rendering must not diverge with the color target or fog.
+    if(depth)frame={local:[],directional:[]};
+    const lib=depth?ShaderLib.depth:m.isShaderMaterial?m:ShaderLib.standard;
+    const recipe={vertexShader:lib.vertexShader,fragmentShader:lib.fragmentShader,
+      uniforms:m.isShaderMaterial?m.uniforms:UniformsUtils.clone(lib.uniforms)};
+    m.onBeforeCompile?.(recipe,renderer);
+    const defines=features(m,o,frame,depth),id=defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
+    let program=shared.get(id);
+    if(!program){
+      const v=stageSource(recipe.vertexShader,defines,true),f=stageSource(recipe.fragmentShader,defines,false);
+      program=link(v,f,m.name||m.type);
+      program.cacheKey=(depth?'depth':m.type)+','+entries.length+','+defines.trim().replaceAll('\n',',');
+      shared.set(id,program);
+    }
+    const result={program,custom:recipe.uniforms};
+    variants.cache.set(variant,result);return result;
+  }
+  function dispose(){
+    for(const {program,vertexShader,fragmentShader} of entries){gl.deleteProgram(program);gl.deleteShader(vertexShader);gl.deleteShader(fragmentShader);}
+    shared.clear();entries.length=0;
+  }
+  return {prepare,dispose};
+}
