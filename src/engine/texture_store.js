@@ -284,6 +284,8 @@ export function createTextureStore(gl, info, limits = null) {
     }
     if (next) {
       current = targets.get(next) || allocate(next);
+      // A write binding invalidates any shadow held in this allocation.
+      current.shadowStamp = null;
       gl.bindFramebuffer(fb, current.draw);
       gl.viewport(0, 0, current.width, current.height);
     } else {
@@ -302,5 +304,11 @@ export function createTextureStore(gl, info, limits = null) {
     bound.length = 0;
     activeUnit = -1;
   }
-  return { bind, target, dispose, invalidateBindings, maxAnisotropy: maxAniso };
+  function shadowStamp(map, stamp) {
+    const allocation = targets.get(map);
+    if (!allocation) return null;
+    if (stamp) allocation.shadowStamp = stamp;
+    return allocation.shadowStamp;
+  }
+  return { bind, target, shadowStamp, dispose, invalidateBindings, maxAnisotropy: maxAniso };
 }

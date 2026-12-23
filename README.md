@@ -2,7 +2,7 @@
 
 Build interactive 3D scenes in the browser with a WebGL 2 renderer, physical materials and a small animation language. The runtime ships as standard ES modules with no third-party dependencies.
 
-[Get started](GETTING_STARTED.md) · [Scene graph](SCENE_GRAPH.md) · [Examples](#more-examples) · [Benchmarks](BENCHMARKING.md)
+[Get started](GETTING_STARTED.md) · [Scene graph](SCENE_GRAPH.md) · [Shadow caching](SCENE_GRAPH.md#reuse-a-directional-shadow-while-the-camera-moves) · [Examples](#more-examples) · [Benchmarks](BENCHMARKING.md)
 
 [![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
 

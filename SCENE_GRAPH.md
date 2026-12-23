@@ -233,7 +233,28 @@ The browser test serves the example from this document through intercepted local
 
 `renderer.compile(scene, camera)` submits color variants and active directional shadow variants. To prewarm a specific caster before enabling shadows, call `renderer.prepareShadow(mesh, mesh.material)` for a single material or call once per material in the geometry groups. This uses the caster’s actual vertex attributes and custom depth deformation. The returned program record can be polled with `isReady()` when parallel compilation is available.
 
-Afterframe binds depth comparison textures with `NEAREST` for both filters. WebGL 2 leaves interpolation of comparison results up to the driver. The default four-tap directional shadow keeps its original cost. To smooth the edges on a supplied directional shadow target, set both filters on its comparison depth texture to `LinearFilter`. Afterframe then interpolates four comparison results per tap in the shader. This costs additional texture reads and requires no extra render pass or larger map. Set `depth.needsUpdate = true` when changing a texture already in use.
+#### Reuse a directional shadow while the camera moves
+
+By default, automatic updates draw the shadow map every frame. When the application knows which changes affect depth, it can return a stable value from `light.shadow.getCacheKey(light, scene)`. For example, in a product viewer where only the camera moves during inspection, track edits to the model with a revision number.
+
+```js
+let revision = 0
+let animating = false
+keyLight.shadow.getCacheKey = () => animating ? null : revision
+
+function rotateModel(angle) {
+  model.rotation.y = angle
+  revision++
+}
+```
+
+Change the key whenever a caster can change the map, including its geometry, visibility, layers, transform, alpha mask or vertex deformation. Return `null` or `undefined` while you cannot certify all casters. A stale key can leave a stale shadow. Moving the viewing camera alone requires no change for camera-independent casters. A cache hit skips the depth pass and its draw callbacks. The receiver still evaluates shadows at full resolution.
+
+The renderer checks the scene, light, callback identity, light projection, shadow camera layers and depth allocation. Resizing, disposing or rebinding the target for writing invalidates the stored result. Set `keyLight.shadow.needsUpdate = true` or `renderer.shadowMap.needsUpdate = true` to force a refresh. Remove the callback to restore the default. Manual update mode retains its existing behavior.
+
+#### Filter comparison results
+
+Afterframe binds depth comparison textures with `NEAREST` for both filters. WebGL 2 leaves interpolation of comparison results up to the driver. The default directional shadow uses four comparison reads per lit fragment. To smooth the edges on a supplied directional shadow target, set both filters on its comparison depth texture to `LinearFilter`. Afterframe then interpolates four comparison results per tap in the shader. At nonzero radius this takes 16 comparisons without an extra render pass or larger map. When `light.shadow.radius` is zero, the four taps coincide, so the renderer needs just one nearest comparison or four for linear filtering. Stock lighting also skips the filter when the light cannot contribute. Custom lighting extensions keep control of their backlighting. Set `depth.needsUpdate = true` when changing a texture already in use.
 
 ```js
 import * as AF from './src/engine/index.js'
@@ -248,6 +269,6 @@ light.shadow.map.depthOnly = true
 light.shadow.needsUpdate = true
 ```
 
-For a custom GLSL ES 3.00 fragment shader, insert the exported `shadowCompareGLSL` once before `main`. Call `afShadowLinear(atlas, vec3(uv, referenceDepth))` with a `highp sampler2DShadow` and a nearest comparison texture. This helper compares before interpolation, including at clamped borders. A plain `texture(atlas, p)` reads a single comparison. Color textures keep their own filter settings.
+For a custom GLSL ES 3.00 fragment shader, insert the exported `shadowCompareGLSL` once before `main`. Call `afShadowLinear(atlas, vec3(uv, referenceDepth))` with a `highp sampler2DShadow` and a nearest comparison texture. This helper computes one texel center and uses constant offsets at mip level zero. It compares before interpolation and respects the texture’s wrapping at borders. A plain `texture(atlas, p)` reads a single comparison. Color textures keep their own filter settings.
 
 For a perspective camera, add `#include <packing>` on its own line in a custom fragment shader. `perspectiveDepthToViewZ(depth, nearPlane, farPlane)` converts a sampled depth from [0, 1] into a negative view-space Z coordinate. Negate the result for positive distance along the camera axis.

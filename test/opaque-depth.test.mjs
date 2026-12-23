@@ -256,14 +256,60 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
       }
       const hard = shadowFrame(AF.NearestFilter);
       const soft = shadowFrame(AF.LinearFilter);
+      key.shadow.radius = 0;
+      const centerSoft = shadowFrame(AF.LinearFilter);
+      const centerHard = shadowFrame(AF.NearestFilter);
+      key.shadow.radius = 1;
       const back = shadowFrame(AF.NearestFilter);
       key.shadow.mapSize.set(64, 96);
       const resized = shadowFrame(AF.LinearFilter);
       const filterChecks = {
         variant: hard.program !== soft.program && back.program === hard.program && resized.program === soft.program,
+        center: changed(centerSoft.pixels, centerHard.pixels),
         smooth: changed(hard.pixels, soft.pixels), restored: changed(hard.pixels, back.pixels)
       };
       key.shadow.mapSize.set(128, 128);
+      let revision = 0;
+      key.shadow.getCacheKey = (light, root) => {
+        if (light !== key || root !== scene) throw Error('Wrong shadow owner');
+        return revision;
+      };
+      const fresh = frame(), reused = frame();
+      const hits = [];
+      function checkPass(label, refresh, act) {
+        act();
+        const result = frame();
+        if (result.error || result.calls !== fresh.calls - Number(!refresh))
+          throw Error('Unexpected shadow pass for ' + label);
+        hits.push(label);
+      }
+      checkPass('camera', false, () => { camera.position.x = .1; });
+      checkPass('revision', true, () => { revision++; mesh.rotation.z += .11; });
+      const moved = frame();
+      key.shadow.needsUpdate = true;
+      const forced = frame();
+      checkPass('light direction', true, () => { key.position.x += .5; });
+      checkPass('frustum', true, () => { key.shadow.camera.zoom = 1.2; });
+      checkPass('renderer refresh', true, () => { renderer.shadowMap.needsUpdate = true; });
+      checkPass('resize', true, () => { key.shadow.mapSize.set(96, 64); });
+      checkPass('disposed target', true, () => key.shadow.map.dispose());
+      checkPass('replacement callback', true, () => { key.shadow.getCacheKey = () => revision; });
+      checkPass('same key', false, () => {});
+      checkPass('live', true, () => { revision = null; });
+      checkPass('live again', true, () => {});
+      checkPass('recache', true, () => { revision = 1; });
+      checkPass('external write', true, () => {
+        renderer.setRenderTarget(key.shadow.map);
+        renderer.setRenderTarget(null);
+      });
+      checkPass('opt-out', true, () => { delete key.shadow.getCacheKey; });
+      filterChecks.cache = { hits: hits.length, saved: fresh.calls - reused.calls,
+        diff: changed(fresh.pixels, reused.pixels) + changed(moved.pixels, forced.pixels),
+        forced: forced.calls - moved.calls };
+      key.shadow.mapSize.set(128, 128);
+      key.shadow.camera.zoom = 1;
+      key.position.x = 2;
+      camera.position.x = 0;
       const center = (48 * 96 + 48) * 4;
       // Compare optimized lighting with an otherwise identical extension.
       // A curved normal field crosses both the light horizon and cutoff.
@@ -308,7 +354,9 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
       return { rows, lighting, filterChecks, holes: changed(original, cutout), greenWins: original[center + 1] > original[center] + 50 };
     });
     assert.deepEqual(errors, []);
+    assert.deepEqual(result.filterChecks.cache, { hits: 14, saved: 1, diff: 0, forced: 1 });
     assert(result.filterChecks.variant, 'changing shadow filters selects the matching cached program');
+    assert(result.filterChecks.center > 0, 'a collapsed filter retains sub-texel comparison smoothing');
     assert(result.filterChecks.smooth > 0, 'explicit interpolation must change the shadow edge');
     assert.equal(result.filterChecks.restored, 0, 'restoring nearest restores the exact original image');
     for (const check of result.lighting) {
@@ -412,6 +460,18 @@ test('batch warmup follows registered shadow receivers without mutating the stag
     assert.equal(batch.mesh.receiveShadow, false);
     handle.dispose();
   }
+});
+
+test('one shadowed stock light rejects zero incidence without changing extension lighting', () => {
+  const m = new MeshStandardMaterial();
+  const { renderer } = fixture(m);
+  const object = new Mesh(new PlaneGeometry(), m);
+  const frame = { key: 513, directional: [{}], local: [], shadow: {} };
+  const source = () => renderer.programs.prepare(m, object, frame).program.fragmentShader.source;
+  assert.match(source(), /#define AF_STOCK_LIGHTING 1/);
+  m.onBeforeCompile = shader => { shader.fragmentShader += '\n// backlit extension'; };
+  m.needsUpdate = true;
+  assert.doesNotMatch(source(), /#define AF_STOCK_LIGHTING 1/);
 });
 
 test('only lit stock surfaces share view terms across lights', () => {
