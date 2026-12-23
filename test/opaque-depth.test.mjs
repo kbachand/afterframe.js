@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { test } from 'node:test';
+import {
+  AdditiveBlending, AfterframeRenderer, Color, DataTexture, Mesh, MeshBasicMaterial,
+  MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry, ShaderMaterial
+} from '../src/engine/index.js';
+import { createPrograms } from '../src/engine/program_store.js';
+
+// Record the state seen by each command, keeping the actual program cache,
+// renderer submission, draw range and material state transitions in the loop.
+function fixture(material) {
+  let color = true, program, binds = 0, before = 0, after = 0;
+  const draws = [];
+  const gl = {
+    LINK_STATUS: 1, ACTIVE_UNIFORMS: 2, TRIANGLES: 4,
+    getExtension: () => null, createProgram: () => ({}), createShader: () => ({}),
+    getProgramParameter: (_, key) => key === gl.LINK_STATUS ? true : 0,
+    shaderSource(shader, source) { shader.source = source; },
+    compileShader() {}, attachShader() {}, bindAttribLocation() {}, linkProgram() {},
+    useProgram(p) { program = p; },
+    colorMask(r, g, b, a) {
+      assert.deepEqual([g, b, a], [r, r, r]);
+      color = r;
+    },
+    enable() {}, disable() {}, depthMask() {}, cullFace() {}, frontFace() {}, blendFuncSeparate() {}
+  };
+  const renderer = Object.assign(Object.create(AfterframeRenderer.prototype), {
+    gl, state: {}, info: { programs: [], render: { prepassCalls: 0, prepassTriangles: 0 } }, emissive: new Color(),
+    vertices: { bind() {
+      binds++;
+      return { mode: 4, indexType: 5123, stride: 2, count: 12, instances: null };
+    } },
+    stream: { draw(...args) { draws.push({ color, program, binds, args }); } }
+  });
+  renderer.programs = createPrograms(renderer, {});
+  const o = new Mesh(new PlaneGeometry(1, 1, 2, 1), material);
+  o.geometry.setDrawRange(3, 6);
+  o.onBeforeRender = () => before++;
+  o.onAfterRender = () => after++;
+  const frame = { key: 0, u: {}, token: {}, directional: [], local: [] };
+  const camera = new OrthographicCamera();
+  function submit() {
+    draws.length = 0;
+    before = after = binds = 0;
+    renderer.submit({ o, m: material, group: null }, null, camera, frame);
+    assert.deepEqual([before, after, binds], [1, 1, 1]);
+    return draws.slice();
+  }
+  return { renderer, submit, color: () => color };
+}
+
+test('depth prepass reuses the visible program, vertex binding and indexed range', () => {
+  for (const Type of [MeshStandardMaterial, MeshPhysicalMaterial]) {
+    const material = new Type();
+    const { submit, renderer } = fixture(material);
+    const ordinary = submit();
+    assert.deepEqual(ordinary.map(d => d.color), [true]);
+    material.depthPrepass = true;
+    const pair = submit();
+    assert.deepEqual(pair.map(d => d.color), [false, true]);
+    assert.equal(pair[0].program, pair[1].program);
+    assert.notEqual(pair[0].program, ordinary[0].program);
+    assert.deepEqual(pair.map(d => d.binds), [1, 1]);
+    assert.deepEqual(pair[0].args, [4, 6, 6, 5123, null]);
+    assert.deepEqual(pair[1].args, pair[0].args);
+    assert.deepEqual(renderer.info.render, { prepassCalls: 1, prepassTriangles: 2 });
+    const fragment = p => renderer.info.programs.find(entry => entry.program === p).fragmentShader.source;
+    assert.match(fragment(ordinary[0].program), /\bdiscard\b/);
+    assert.doesNotMatch(fragment(pair[0].program), /\bdiscard\b/);
+    material.depthPrepass = false;
+    material.solidCoverage = true;
+    const solid = submit();
+    assert.deepEqual(solid.map(d => d.color), [true]);
+    assert.notEqual(solid[0].program, ordinary[0].program);
+    assert.doesNotMatch(fragment(solid[0].program), /\bdiscard\b/);
+    assert.deepEqual(renderer.info.render, { prepassCalls: 1, prepassTriangles: 2 });
+    material.solidCoverage = false;
+    assert.equal(submit()[0].program, ordinary[0].program);
+  }
+});
+
+test('custom fragment coverage and explicit fragment depth keep a single visible draw', () => {
+  for (const snippet of ['if(vUv.x < .2) discard;', 'gl_FragDepth = gl_FragCoord.z;']) {
+    const material = new MeshStandardMaterial({ depthPrepass: true });
+    material.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', snippet + '\n#include <opaque_fragment>');
+    };
+    const { submit } = fixture(material);
+    assert.deepEqual(submit().map(d => d.color), [true]);
+  }
+});
+
+test('live material changes suspend and resume the opt-ins without a version bump', () => {
+  for (const flag of ['depthPrepass', 'solidCoverage']) {
+    const material = new MeshPhysicalMaterial({ [flag]: true });
+    const { submit } = fixture(material);
+    const active = submit();
+    const version = material.version;
+    for (const [key, value] of Object.entries({
+      alphaTest: .25, transparent: true, depthWrite: false, depthTest: false, colorWrite: false,
+      opacity: .8, alphaMap: new DataTexture(new Uint8Array(4)), transmission: .4,
+      wireframe: true, blending: AdditiveBlending
+    })) {
+      const previous = material[key];
+      material[key] = value;
+      const fallback = submit();
+      assert.deepEqual(fallback.map(d => d.color), [material.colorWrite], flag + ' with ' + key);
+      assert.notEqual(fallback[0].program, active[0].program, key);
+      material[key] = previous;
+      const resumed = submit();
+      assert.equal(resumed[0].program, active[0].program, key);
+      assert.deepEqual(resumed.map(d => d.color), active.map(d => d.color), key);
+    }
+    assert.equal(material.version, version);
+  }
+});
+
+test('basic and custom shaders ignore opaque depth hints', () => {
+  for (const material of [new MeshBasicMaterial(), new ShaderMaterial({
+    vertexShader: 'void main(){gl_Position=vec4(position,1.);}',
+    fragmentShader: 'void main(){gl_FragColor=vec4(1.);}'
+  })]) {
+    const { submit } = fixture(material);
+    const ordinary = submit()[0].program;
+    material.depthPrepass = material.solidCoverage = true;
+    const draws = submit();
+    assert.deepEqual(draws.map(d => d.color), [true]);
+    assert.equal(draws[0].program, ordinary);
+  }
+});
+
+test('a failed masked draw restores color writes for the next submission', () => {
+  const material = new MeshStandardMaterial({ depthPrepass: true });
+  const { submit, renderer, color } = fixture(material);
+  const stream = renderer.stream;
+  renderer.stream = { draw() {
+    assert.equal(color(), false);
+    throw Error('interrupted prepass');
+  } };
+  assert.throws(submit, /interrupted prepass/);
+  assert.equal(color(), true);
+  renderer.stream = stream;
+  material.depthPrepass = false;
+  assert.deepEqual(submit().map(d => d.color), [true]);
+});
+
+const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
+if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadows', { timeout: 60000 }, async () => {
+  const { chromium, firefox, webkit } = createRequire(resolve(root, 'package.json'))('playwright');
+  const name = process.env.AFTERFRAME_BROWSER ?? 'chromium';
+  const engines = { chromium, edge: chromium, firefox, webkit };
+  assert(Object.hasOwn(engines, name));
+  const browser = await engines[name].launch(name === 'edge' ? { channel: 'msedge' } : {});
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== 'http://127.0.0.1:4178') return route.abort();
+      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Depth</title>' });
+      if (!/^\/src\/(?:engine\/)?[a-z0-9_-]+\.m?js$/.test(url.pathname)) return route.abort();
+      const body = await readFile(new URL('..' + url.pathname, import.meta.url));
+      return route.fulfill({ contentType: 'text/javascript', body });
+    });
+    await page.goto('http://127.0.0.1:4178/');
+    const result = await page.evaluate(async () => {
+      const AF = await import('/src/engine/index.js');
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 96;
+      const renderer = new AF.AfterframeRenderer({ canvas, antialias: false });
+      const gl = renderer.getContext(), scene = new AF.Scene();
+      const camera = new AF.OrthographicCamera(-1, 1, 1, -1, .1, 10);
+      camera.position.z = 4;
+      const key = new AF.DirectionalLight(0xffffff, 1.7);
+      key.position.set(2, 1, 4);
+      key.castShadow = true;
+      key.shadow.mapSize.set(128, 128);
+      scene.add(key, new AF.AmbientLight(0xffffff, .4));
+      function panel(x, z, rgb) {
+        const g = new AF.PlaneGeometry(1.16, 1.3).translate(x, 0, z);
+        g.setAttribute('color', new AF.Float32BufferAttribute([...rgb, ...rgb, ...rgb, ...rgb], 3));
+        return g;
+      }
+      // Overlap two coplanar colors in front of a third panel, all in one draw.
+      const geometry = AF.mergeGeometries([
+        panel(-.23, .3, [1, .02, .02]), panel(0, 0, [.02, .02, 1]), panel(.23, .3, [.02, 1, .02])
+      ]);
+      const map = new AF.DataTexture(new Uint8Array([255, 255, 255, 0, 255, 255, 255, 255]), 2, 1);
+      const m = new AF.MeshPhysicalMaterial({ map, vertexColors: true });
+      const mesh = new AF.Mesh(geometry, m);
+      mesh.castShadow = mesh.receiveShadow = true;
+      scene.add(mesh);
+      const rows = [];
+      function frame() {
+        renderer.render(scene, camera);
+        const pixels = new Uint8Array(96 * 96 * 4);
+        gl.readPixels(0, 0, 96, 96, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const program = gl.getParameter(gl.CURRENT_PROGRAM);
+        return {
+          pixels, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+          passes: renderer.info.render.prepassCalls, prepassTriangles: renderer.info.render.prepassTriangles,
+          alphaTest: gl.getUniformLocation(program, 'alphaTest') !== null,
+          state: gl.getParameter(gl.COLOR_WRITEMASK).every(Boolean) && gl.getParameter(gl.DEPTH_FUNC) === gl.LEQUAL,
+          error: gl.getError()
+        };
+      }
+      const changed = (a, b) => a.reduce((n, v, i) => n + Number(v !== b[i]), 0);
+      function compare(label, flag, enabled) {
+        m.depthPrepass = m.solidCoverage = false;
+        const reference = frame();
+        m[flag] = true;
+        const candidate = frame();
+        const extra = Number(enabled && flag === 'depthPrepass');
+        rows.push({ label, changed: changed(reference.pixels, candidate.pixels),
+          calls: candidate.calls, expected: 1 + Number(renderer.shadowMap.enabled) + extra,
+          passes: candidate.passes, prepassTriangles: candidate.prepassTriangles, extra,
+          triangles: candidate.triangles, expectedTriangles: reference.triangles + 6 * extra,
+          discard: candidate.alphaTest, enabled, state: candidate.state, error: candidate.error });
+        return candidate.pixels;
+      }
+      const original = compare('depth', 'depthPrepass', true);
+      compare('coverage only', 'solidCoverage', true);
+      m.alphaTest = .5;
+      const cutout = compare('alpha cutout', 'depthPrepass', false);
+      m.alphaTest = 0;
+      compare('alpha restored', 'depthPrepass', true);
+      m.transparent = true;
+      compare('transparent', 'depthPrepass', false);
+      m.transparent = false;
+      renderer.shadowMap.enabled = true;
+      mesh.rotation.z = .19;
+      compare('shadow caster', 'depthPrepass', true);
+      const center = (48 * 96 + 48) * 4;
+      mesh.geometry.dispose();
+      m.dispose();
+      map.dispose();
+      key.shadow.map?.dispose();
+      renderer.dispose();
+      return { rows, holes: changed(original, cutout), greenWins: original[center + 1] > original[center] + 50 };
+    });
+    assert.deepEqual(errors, []);
+    assert(result.greenWins, 'the later coplanar panel should win the depth tie');
+    assert(result.holes > 100, 'the alpha cutout must change the image');
+    for (const row of result.rows) {
+      assert.equal(row.changed, 0, row.label);
+      assert.equal(row.calls, row.expected, row.label);
+      assert.equal(row.passes, row.extra, row.label);
+      assert.equal(row.prepassTriangles, 6 * row.extra, row.label);
+      assert.equal(row.triangles, row.expectedTriangles, row.label);
+      assert.equal(row.discard, !row.enabled, row.label);
+      assert(row.state, row.label);
+      assert.equal(row.error, 0, row.label);
+    }
+  } finally {
+    await browser.close();
+  }
+});

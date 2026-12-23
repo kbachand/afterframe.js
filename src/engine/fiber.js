@@ -196,7 +196,7 @@ function bindMaterial(gl,m,o,depth,state){
 
 // A submission belongs to one context, linked variant and material. VAOs,
 // targets and texture storage remain owned by their corresponding stores.
-export function linkDrawFiber(renderer, program, inputs, custom, material, initial, depth) {
+export function linkDrawFiber(renderer, program, inputs, custom, material, initial, depth, opaque = false) {
   const gl = renderer.getContext();
   const bind = linkProgramInputs(inputs, custom, material, initial);
   return (frame, object, mode, offset, count, indexType, instances) => {
@@ -207,6 +207,19 @@ export function linkDrawFiber(renderer, program, inputs, custom, material, initi
     }
     bindMaterial(gl, material, object, depth, state);
     bind(frame.u, frame.token);
+    // The same program, bound inputs and VAO produce identical clip-space
+    // depths in both draws. LEQUAL retains the normal tie-breaking order.
+    if (opaque && material.depthPrepass && mode === gl.TRIANGLES) {
+      gl.colorMask(false, false, false, false);
+      try {
+        renderer.stream.draw(mode, offset, count, indexType, instances);
+        const stats = renderer.info.render;
+        stats.prepassCalls++;
+        stats.prepassTriangles += Math.floor(count / 3) * (instances ?? 1);
+      } finally {
+        gl.colorMask(true, true, true, true);
+      }
+    }
     renderer.stream.draw(mode, offset, count, indexType, instances);
   };
 }

@@ -56,4 +56,6 @@ The WebGL 2 backend reflects the active inputs of each linked shader. Their actu
 
 Single matrix bindings compare values at source precision and reuse float32 storage for GPU uploads. With [independent transform batches](SCENE_GRAPH.md#batch-meshes-with-independent-transforms), a per-vertex slot selects the world, view-relative and normal matrices. The CPU writes into reusable typed arrays and sends the group through the linked program. The browser and graphics driver remain responsible for the device commands.
 
+For [opaque depth prepasses](SCENE_GRAPH.md#reduce-shading-on-overlapping-opaque-triangles), a draw fiber binds the shader and inputs once. It reuses them for a color-masked depth draw and the final color draw. Depth-only shadow variants also omit the stock alpha discard for untextured, unmasked casters with an unchanged depth fragment shader.
+
 The [browser test](test/scene-graph.test.mjs) instruments real WebGL calls on a mesh. It checks a first draw, an identical draw and an in-place edit to one float in an array, then compares framebuffer pixels. A separate test changes a material with a timeline and verifies that returning to the original key restores the image.

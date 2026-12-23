@@ -198,6 +198,31 @@ Budget for a copy of the attributes and indices, a second index list for reorder
 
 The [browser comparison](test/transform-batch.test.mjs) uses three differently shaped meshes. The grouped pass takes one draw instead of three during parent motion. The test checks exact RGBA pixels and triangle counts through motion, culling, ordering changes, edits and disposal. Draw counts alone do not predict frame rate.
 
+## Reduce shading on overlapping opaque triangles
+
+Use `solidCoverage` on a standard or physical material only when every covered sample can write depth. It removes the stock alpha discard from the linked shader and lets the GPU reject occluded fragments earlier. The material can still use color, normal, bump and roughness textures. For example, a solid engine housing with a costly finish can use the following setup.
+
+```js
+import { MeshPhysicalMaterial } from './src/engine/index.js';
+
+const enamel = new MeshPhysicalMaterial({
+  color: 0x26485e,
+  roughness: 0.31,
+  solidCoverage: true
+});
+
+// Measure with and without an additional depth-only draw.
+enamel.depthPrepass = true;
+renderer.render(scene, camera);
+const { calls, triangles, prepassCalls, prepassTriangles } = renderer.info.render;
+```
+
+`depthPrepass` implies solid coverage. For each eligible triangle draw the renderer masks color writes, submits the same indexed range or vertex range, restores color writes and submits the visible draw. The two commands share a linked program, vertex array, transforms and material inputs. The normal `LEQUAL` depth test preserves equal-depth ties. Object hooks run once per submission pair. The extra draw is included in `calls` and `triangles`. The two `prepass` counters identify its cost within those totals.
+
+Both hints default to false. Turning a hint on or off does not require increasing the material version. Normal blending, opacity 1, enabled depth test and depth/color writes, no transmission, no wireframe, no alpha map and an alpha threshold of zero are required. Ordinary rendering resumes when these conditions change. Recompile as usual for changes to texture layouts or custom shader code. Keep the hints off for holes, custom coverage or fragment-depth logic, including code injected by shader chunks. The renderer also retains the ordinary path for custom shaders and for compile hooks that leave explicit discard or depth writes in the fragment source.
+
+The extra pass repeats vertex processing. It can help an expensive surface with many layers of self-occlusion and hurt a dense mesh with little overlap. Measure both modes on the actual scene and device. Keep the one-pass hint if the second draw costs more than the shading it saves. The [browser tests](test/opaque-depth.test.mjs) check exact color and alpha, depth ties, cutouts, state restoration, shadows and draw accounting.
+
 ## Verify locally
 
 Run the CPU checks with `node --test test/scene-graph.test.mjs`. To include the browser check, set `AFTERFRAME_PLAYWRIGHT_ROOT` to a project directory containing a local Playwright installation and run the same command. Set `AFTERFRAME_BROWSER` to `chromium` (default), `edge`, `firefox` or `webkit`. Install the corresponding browser locally first.

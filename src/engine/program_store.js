@@ -2,9 +2,18 @@ import {TRANSFORM_SLOTS} from './transform_batch.js';
 import {reflectGPUInputs} from './fiber.js';
 import {ShaderLib,stageSource} from './shaders.js';
 import {UniformsUtils} from './appearance.js';
-import {BackSide,DoubleSide} from './constants.js';
+import {BackSide,DoubleSide,NormalBlending} from './constants.js';
 
 const maps=['map','normalMap','bumpMap','alphaMap','roughnessMap','metalnessMap','emissiveMap','aoMap'];
+// Color passes require the author's guarantee of unbroken coverage.
+// An untextured stock shadow caster has that property by construction.
+function solidSurface(m,depth){
+  if(depth)return m.alphaTest===0&&m.opacity>=0&&!m.map&&!m.alphaMap;
+  return (m.solidCoverage||m.depthPrepass)&&m.isMeshStandardMaterial&&
+    !m.transparent&&m.opacity===1&&m.alphaTest===0&&!m.alphaMap&&
+    !m.transmission&&m.blending===NormalBlending&&m.depthTest&&m.depthWrite&&m.colorWrite&&!m.wireframe;
+}
+const alphaCheck='if(diffuseColor.a<alphaTest)discard;';
 function features(m,o,frame,depth){
   const a=o.geometry?.attributes??{};
   let str='#define NUM_DIR_LIGHTS '+frame.directional.length+'\n#define AF_LOCAL '+frame.local.length+'\n';
@@ -52,7 +61,8 @@ export function createPrograms(renderer,tex){
   function prepare(m,o,frame,depth=false){
     let variants=byMaterial.get(m);
     // Hot cache by material version, scene lighting and vertex layout.
-    const variant=frame.key*64+(o.transformBatch?32:0)+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
+    const solid=solidSurface(m,depth);
+    const variant=frame.key*128+(solid?64:0)+(o.transformBatch?32:0)+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
     if(!variants||variants.version!==m.version){
       variants={version:m.version,cache:new Map()};byMaterial.set(m,variants);
     }
@@ -64,6 +74,14 @@ export function createPrograms(renderer,tex){
     const recipe={vertexShader:lib.vertexShader,fragmentShader:lib.fragmentShader,
       uniforms:m.isShaderMaterial?m.uniforms:UniformsUtils.clone(lib.uniforms)};
     m.onBeforeCompile?.(recipe,renderer);
+    let opaque=false;
+    if(solid&&(!depth||recipe.fragmentShader===ShaderLib.depth.fragmentShader)){
+      const fragment=recipe.fragmentShader.replace(alphaCheck,'');
+      if(fragment!==recipe.fragmentShader&&!/\b(discard|gl_FragDepth)\b/.test(fragment)){
+        recipe.fragmentShader=fragment;
+        opaque=!depth;
+      }
+    }
     const defines=features(m,o,frame,depth),id=defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
     let program=shared.get(id);
     if(!program){
@@ -72,7 +90,7 @@ export function createPrograms(renderer,tex){
       program.cacheKey=(depth?'depth':m.type)+','+entries.length+','+defines.trim().replaceAll('\n',',');
       shared.set(id,program);
     }
-    const result={program,custom:recipe.uniforms};
+    const result={program,custom:recipe.uniforms,opaque};
     variants.cache.set(variant,result);return result;
   }
   function dispose(){

@@ -39,6 +39,7 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 
 ## Guides
 
+- [Opaque surface depth options](SCENE_GRAPH.md#reduce-shading-on-overlapping-opaque-triangles) reduce hidden shading and expose the cost of an optional depth pass.
 - [Independent transform batches](SCENE_GRAPH.md#batch-meshes-with-independent-transforms) let compatible moving parts with different geometry share a draw.
 - [Material fibers](FIBERS.md) connect scene tracks to shader inputs and explain how linked draws reuse driver state.
 - [Scene language](FORMAT.md) covers keyframes, easing, surface versions and pass policies.
