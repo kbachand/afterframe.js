@@ -1,6 +1,8 @@
 # Afterframe.js
 
-Afterframe.js is a native WebGL 2 rendering engine and a small scene language. Draw lit, instanced meshes, animate a fullscreen shader from a timeline, or build custom GPU passes. The browser runtime uses ES modules with no third-party dependencies.
+Afterframe.js is a JavaScript 3D library with its own WebGL 2 renderer and a small scene language. The browser runtime uses standard ES modules and has no third-party dependencies.
+
+[Draw a lit mesh](GETTING_STARTED.md#draw-an-indexed-mesh) with JavaScript, [animate a fullscreen shader](GETTING_STARTED.md#animate-a-fullscreen-shader) with a timeline, or [build custom GPU passes](ARCHITECTURE.md#build-custom-gpu-passes).
 
 ![Penumbra, a banded planet surrounded by illuminated rings against a star field](docs/images/penumbra.png)
 
