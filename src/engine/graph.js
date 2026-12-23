@@ -164,6 +164,26 @@ export class InstancedMesh extends Mesh {
     const m=new Matrix4(),s=new Sphere();this.boundingSphere=new Sphere();
     for(let i=0;i<this.count;i++){this.getMatrixAt(i,m);this.boundingSphere.union(s.copy(this.geometry.boundingSphere).applyMatrix4(m));}
   }
+  *computeBoundingSphereSteps(){
+    const geometry=this.geometry;
+    if(!geometry.boundingSphere)yield* geometry.computeBoundingSphereSteps();
+    const source=geometry.boundingSphere;
+    if(!source||geometry!==this.geometry)return;
+    const {count,instanceMatrix:attribute,boundingSphere:previous}=this;
+    const {version,array}=attribute;
+    const m=new Matrix4(),s=new Sphere(),bounds=new Sphere();
+    for(let i=0;i<count;i++){
+      if(i&&!(i&511)){
+        yield;
+        if(this.geometry!==geometry||geometry.boundingSphere!==source||this.count!==count||
+           this.instanceMatrix!==attribute||attribute.array!==array||attribute.version!==version||
+           this.boundingSphere!==previous)return;
+      }
+      this.getMatrixAt(i,m);
+      bounds.union(s.copy(source).applyMatrix4(m));
+    }
+    this.boundingSphere=bounds;
+  }
   copy(node,recursive){super.copy(node,recursive);this.count=node.count;this.instanceMatrix=node.instanceMatrix.clone();this.instanceColor=node.instanceColor?.clone()??null;return this;}
   dispose(){this.dispatchEvent({type:'dispose'});}
 }

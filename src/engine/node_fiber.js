@@ -1,5 +1,6 @@
-import {bindVector, createFiber} from './fiber.js';
-import {createInstanceUpdates} from './instance_updates.js';
+import {bindVector, createFiber, floatStorage} from './fiber.js';
+import {createAttributeUpdates, createInstanceUpdates} from './instance_updates.js';
+import {connectVectorGraph} from './vector_graph.js';
 
 // Compile a closed set of scene destinations once. Programs supply numbers,
 // never paths or object identities. The host owns the scene and the wiring.
@@ -88,8 +89,8 @@ function meshTarget(target, input, claims, meshes) {
     : () => updates.setPosition(instance, v[0], v[1], v[2]);
 }
 
-export function createNodeFiber(timeline, bindings) {
-  if (!bindings || typeof bindings !== 'object' || !Array.isArray(timeline?.fibers) ||
+function timelineInputs(timeline) {
+  if (!Array.isArray(timeline?.fibers) ||
       !timeline.fibers.length || timeline.fibers.length > 64) throw new TypeError('Expected scene fiber bindings');
   const inputs = Object.create(null);
   for (const binding of timeline.fibers) {
@@ -97,8 +98,14 @@ export function createNodeFiber(timeline, bindings) {
     if (!Number.isInteger(width) || width < 1 || width > 4) throw new TypeError('Invalid fiber width');
     inputs[binding.slot] = {width, value: width === 1 ? 0 : new Float32Array(width)};
   }
-  const staged = createFiber(timeline, inputs);
-  const meshes = new Map(), claims = new Map(), ranges = [], checks = [], writes = [];
+  return {inputs, bindings: timeline.fibers, ...createFiber(timeline, inputs)};
+}
+
+export function createNodeFiber(timeline, bindings) {
+  if (!bindings || typeof bindings !== 'object') throw new TypeError('Expected scene fiber bindings');
+  const staged = connectVectorGraph(timeline, bindings) ?? timelineInputs(timeline);
+  const {inputs} = staged;
+  const meshes = new Map(), attributes = new Map(), claims = new Map(), ranges = [], checks = [], writes = [];
   let disposed = false;
   const updates = [];
   function dispose() {
@@ -107,22 +114,37 @@ export function createNodeFiber(timeline, bindings) {
     staged.dispose();
     for (const updates of meshes.values()) updates.dispose();
     meshes.clear();
+    for (const edits of attributes.values()) edits.dispose();
+    attributes.clear();
     updates.length = 0;
     checks.length = writes.length = 0;
   }
   try {
-    for (const {slot} of timeline.fibers) {
+    for (const {slot} of staged.bindings) {
       if (!Object.hasOwn(bindings, slot)) throw new RangeError('Unbound scene fiber input ' + slot);
       const input = inputs[slot], selected = bindings[slot];
       const targets = Array.isArray(selected) ? selected : [selected];
       if (!targets.length) throw new TypeError('Empty node fiber destination list');
       for (const target of targets) {
         if (target == null || typeof target !== 'object' ||
-            ['node', 'material', 'mesh', 'cell'].filter(key => Object.hasOwn(target, key)).length !== 1) {
-          throw new TypeError('Expected one node, material, mesh or input cell');
+            ['node', 'material', 'mesh', 'cell', 'attribute'].filter(key => Object.hasOwn(target, key)).length !== 1) {
+          throw new TypeError('Expected one node, material, mesh, attribute or input cell');
         }
         if (Object.hasOwn(target, 'mesh')) {
           writes.push(meshTarget(target, input, claims, meshes));
+        } else if (Object.hasOwn(target, 'attribute')) {
+          const {attribute, index} = target;
+          expectWidth(input.width, attribute?.itemSize);
+          if (!Number.isSafeInteger(index) || index < 0 || index >= attribute.count) {
+            throw new RangeError('Index outside attribute capacity');
+          }
+          reserve(claims, attribute, index);
+          let edits = attributes.get(attribute);
+          if (!edits) attributes.set(attribute, edits = createAttributeUpdates(attribute));
+          if (input.width === 1) checks.push(() => {
+            if (!Number.isFinite(Math.fround(input.value))) throw new RangeError('Nonfinite attribute sample');
+          });
+          writes.push(() => edits.set(index, input.value));
         } else if (Object.hasOwn(target, 'cell')) {
           const {cell} = target;
           if (input.width === 1) writes.push(scalar(cell, 'value', input, claims));
@@ -139,9 +161,25 @@ export function createNodeFiber(timeline, bindings) {
         } else writes.push(sceneTarget(target, input, claims));
       }
     }
+    // Reject competing upload owners even if they currently write different
+    // rows. A second view of a dirty buffer has its own version and ranges.
+    for (const attribute of attributes.keys()) {
+      const {buffer, start, end} = floatStorage(attribute.array);
+      if (ranges.some(r => r.buffer === buffer && r.start < end && start < r.end)) {
+        throw new TypeError('Node fiber attribute storage must not overlap');
+      }
+      ranges.push({buffer, start, end});
+    }
+    const shared = new Set();
     for (const mesh of meshes.keys()) {
-      if (ranges.some(r => r.buffer === mesh.instanceMatrix.array.buffer || r.buffer === mesh.instanceColor?.array.buffer)) {
-        throw new TypeError('Node fiber cells cannot alias instance storage');
+      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor]) {
+        if (!attribute || shared.has(attribute)) continue;
+        const {buffer, start, end} = floatStorage(attribute.array);
+        if (ranges.some(r => r.buffer === buffer && r.start < end && start < r.end)) {
+          throw new TypeError('Node fiber destinations cannot alias instance storage');
+        }
+        shared.add(attribute);
+        ranges.push({buffer, start, end});
       }
     }
   } catch (error) {
@@ -149,6 +187,7 @@ export function createNodeFiber(timeline, bindings) {
     throw error;
   }
   for (const group of meshes.values()) updates.push(group);
+  for (const group of attributes.values()) updates.push(group);
   claims.clear();
   ranges.length = 0;
   return {

@@ -1,4 +1,5 @@
 import {Matrix4, Sphere} from './math.js';
+import {floatStorage} from './fiber.js';
 
 // Versions belong to the attribute, even if several writers share a mesh.
 // After upload the vertex store clears its ranges without changing its version.
@@ -117,6 +118,50 @@ function flushChannel(c) {
   return count;
 }
 
+// Custom shader channels use the same deferred range union as mesh matrices.
+// Keep a stable view until disposal. Values are checked before changing a row.
+export function createAttributeUpdates(attribute, {mergeGap = 0} = {}) {
+  const width = attribute?.itemSize, count = attribute?.count;
+  function validLayout() {
+    return attribute?.isBufferAttribute && attribute.itemSize === width && attribute.count === count &&
+      attribute.array instanceof Float32Array && attribute.array.length === count * width &&
+      attribute.array.buffer instanceof ArrayBuffer && !attribute.normalized && Array.isArray(attribute.updateRanges);
+  }
+  if (!Number.isSafeInteger(mergeGap) || mergeGap < 0 || !Number.isSafeInteger(width) || width < 1 ||
+      width > 4 || !Number.isSafeInteger(count) || count < 0 || !validLayout()) {
+    throw new TypeError('Expected a float32 scalar or vector attribute and a nonnegative component gap');
+  }
+  const {start, end} = floatStorage(attribute.array);
+  if (end - start !== count * width * 4) throw new TypeError('Invalid attribute storage');
+  let slots = channel(attribute, mergeGap);
+  const scratch = new Float32Array(width);
+  function validate() {
+    if (!slots) throw new Error('Attribute updates are disposed');
+    if (!validLayout() || slots.array !== attribute.array) throw new Error('Attribute storage changed. Reconnect the updater');
+    return api;
+  }
+  const api = {
+    validate,
+    set(index, value) {
+      validate();
+      if (!Number.isSafeInteger(index) || index < 0 || index >= count) throw new RangeError('Index outside attribute capacity');
+      if (width === 1) scratch[0] = component(value);
+      else {
+        if (value?.length !== width) throw new TypeError('Unexpected vector width');
+        for (let j = 0; j < width; j++) scratch[j] = component(value[j]);
+      }
+      for (let j = 0; j < width; j++) write(slots, index, j, scratch[j]);
+      return api;
+    },
+    flush() { validate(); return flushChannel(slots); },
+    dispose() {
+      if (slots?.size && validLayout() && slots.array === attribute.array) flushChannel(slots);
+      slots = attribute = null;
+    }
+  };
+  return api;
+}
+
 // Writes are immediately readable on the mesh. Flush before rendering.
 // Indices address allocated capacity, including the temporarily hidden suffix.
 export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0} = {}) {
@@ -128,6 +173,8 @@ export function createInstanceUpdates(mesh, {expandBounds = false, mergeGap = 0}
       !valid(mesh.instanceMatrix, 16, capacity) || (mesh.instanceColor && !valid(mesh.instanceColor, 3, capacity))) {
     throw new TypeError('Expected a writable InstancedMesh with float32 matrices and optional RGB colors');
   }
+  floatStorage(mesh.instanceMatrix.array);
+  if (mesh.instanceColor) floatStorage(mesh.instanceColor.array);
   let matrices = channel(mesh.instanceMatrix, mergeGap);
   let colors = mesh.instanceColor ? channel(mesh.instanceColor, mergeGap) : null;
   if (colors && colors.array.buffer === matrices.array.buffer &&

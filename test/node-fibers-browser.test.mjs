@@ -28,6 +28,38 @@ test('the sculpture loops, seeks backwards and keeps every lamp with its cradle'
   assert.throws(() => fiber.sample(0), /disconnected/i);
 });
 
+test('the daylight graph raises and cools the sun independently of a paused wave', () => {
+  const model = createSculpture();
+  const {fiber, daylight, sun, sky, rim, opal, globes, cups, reflection} = model;
+  try {
+    fiber.sample(1812);
+    const versions = [globes.instanceMatrix.version, cups.instanceMatrix.version];
+    const light = () => [sun.position.y, sun.intensity, sun.color.b, sky.intensity, rim.intensity];
+    let previous;
+    for (const time of [0, 250, 560, 750, 1000]) {
+      daylight.sample(time);
+      assert(Math.abs(sun.position.length() - 1) < 1e-7);
+      assert.equal(opal.emissiveIntensity, reflection.opacity);
+      assert.deepEqual(opal.emissive.toArray(), reflection.color.toArray());
+      const day = (sun.intensity - .95) / (3.2 - .95);
+      assert(Math.abs(opal.emissiveIntensity - (.43 + (.08 - .43) * day)) < 1e-12);
+      const current = light();
+      if (previous) assert(current.every((v, i) => v > previous[i]));
+      previous = current;
+    }
+    assert.equal(opal.emissiveIntensity, .08);
+    assert.deepEqual(versions, [globes.instanceMatrix.version, cups.instanceMatrix.version]);
+    fiber.sample(9000);
+    assert.deepEqual(previous, light());
+    assert.deepEqual(opal.emissive.toArray(), reflection.color.toArray());
+    daylight.sample(0);
+    assert(opal.emissiveIntensity > .42);
+  } finally {
+    model.dispose();
+  }
+  assert.throws(() => daylight.sample(0), /disconnected/i);
+});
+
 const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
 if (root) test('node fibers match direct scene writes in the final WebGL framebuffer', {timeout: 60000}, async t => {
   const {chromium, firefox, webkit} = createRequire(resolve(root, 'package.json'))('playwright');
@@ -54,6 +86,9 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
     assert.equal(await page.textContent('#toggle'), 'Play');
     await page.click('#toggle');
     await page.waitForFunction(() => document.querySelector('#seek').valueAsNumber > 0);
+    await page.focus('#daylight');
+    await page.keyboard.press('Home');
+    assert.equal(await page.textContent('#angle'), '7°');
     assert.equal(await page.textContent('#toggle'), 'Pause');
     await page.click('#toggle');
 
@@ -63,6 +98,7 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
         const {createSculpture} = await import('./sculpture.mjs');
         const {Matrix4} = await import('/src/engine/index.js');
         const {renderer} = player, gl = renderer.getContext(), slider = document.querySelector('#seek');
+        const lighting = document.querySelector('#daylight');
         const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
         const read = () => {
           const bytes = new Uint8Array(width * height * 4);
@@ -95,20 +131,44 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
           }
           return {pixels: a, unstable};
         }
-        // Independent scene, identical program. Never sample its fiber.
+        // Independent scene. Compute the daylight response directly, with
+        // the same float32 boundaries for interpolated and unit vectors.
+        function setLighting(model, hour) {
+          const t = hour / 1000;
+          const ray = [-1 + .78 * t, .12 + .88 * t, .07 + .25 * t].map(Math.fround);
+          const length = Math.hypot(...ray);
+          model.sun.position.set(...ray.map(x => Math.fround(x / length)));
+          const y = model.sun.position.y;
+          const u = Math.max(0, Math.min(1, (y - .1) / (.92 - .1)));
+          const day = u * u * (3 - 2 * u);
+          model.sun.color.setRGB(1, Math.fround(.25 + (.96 - .25) * day), Math.fround(.07 + (.91 - .07) * day));
+          model.sun.intensity = .95 + (3.2 - .95) * day;
+          model.sky.intensity = .62 + (1.75 - .62) * day;
+          model.rim.intensity = 1.6 + (3.15 - 1.6) * day;
+          model.opal.emissiveIntensity = model.reflection.opacity = .43 + (.08 - .43) * day;
+        }
         const ref = createSculpture();
         ref.frame(width / height);
         const translation = new Matrix4(), frames = [];
-        let first;
-        for (const time of [0, 6143, 1812, 12000]) {
-          slider.value = time;
-          slider.dispatchEvent(new Event('input'));
+        let first, previous, lastTime;
+        for (const [time, hour] of [[0, 560], [6143, 560], [1812, 560], [1812, 0], [1812, 1000], [12000, 560]]) {
+          if (lastTime !== time) {
+            slider.value = time;
+            slider.dispatchEvent(new Event('input'));
+          }
+          if (lighting.valueAsNumber !== hour) {
+            lighting.value = hour;
+            lighting.dispatchEvent(new Event('input'));
+          }
+          if (slider.valueAsNumber !== time) throw Error('Relighting moved the playhead');
           const {pixels: actual, unstable: fiberVariance} = capture(player.sculpture);
           first ??= actual;
           const p = ref.timeline.sample(time);
+          setLighting(ref, hour);
           ref.table.rotation.y = p.turn;
           ref.brass.roughness = p.finish;
           ref.opal.color.setRGB(Math.fround(p.red), Math.fround(p.green), Math.fround(p.blue));
+          ref.opal.emissive.copy(ref.opal.color);
           ref.reflection.color.copy(ref.opal.color);
           for (let i = 0; i < 49; i++) {
             translation.makeTranslation(i % 7 - 3, p['lift' + i], Math.floor(i / 7) - 3);
@@ -118,13 +178,16 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
           ref.globes.instanceMatrix.needsUpdate = ref.cups.instanceMatrix.needsUpdate = true;
           renderer.render(ref.scene, ref.camera);
           const {pixels: expected, unstable: directVariance} = capture(ref);
-          let visible = 0, different = 0, changed = 0;
+          let visible = 0, different = 0, changed = 0, relit = 0;
           for (let i = 0; i < actual.length; i++) {
             if (actual[i]) visible++;
             if (actual[i] !== expected[i]) different++;
             if (actual[i] !== first[i]) changed++;
+            if (lastTime === time && actual[i] !== previous[i]) relit++;
           }
-          frames.push({time, visible, different, changed, fiberVariance, directVariance});
+          frames.push({time, hour, visible, different, changed, relit, fiberVariance, directVariance});
+          previous = actual;
+          lastTime = time;
         }
         ref.dispose();
         return {width, height, frames, error: gl.getError(), overflow: document.body.scrollWidth > innerWidth};
@@ -132,11 +195,12 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
       t.diagnostic(JSON.stringify(result));
       assert.equal(result.error, 0);
       assert.equal(result.overflow, false);
-      for (const {time, visible, different, changed} of result.frames) {
+      for (const {time, hour, visible, different, changed, relit} of result.frames) {
         assert(visible > result.width * result.height * .07);
         assert.equal(different, 0);
         if (time === 0 || time === 12000) assert.equal(changed, 0);
         else assert(changed > visible * .25);
+        if (hour !== 560) assert(relit > visible * .25);
       }
       assert.equal(await page.textContent('#toggle'), 'Play');
       assert.equal(await page.textContent('#clock'), '12.00');

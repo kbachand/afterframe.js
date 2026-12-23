@@ -1,0 +1,109 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+
+const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
+if (root) test('prepared custom vectors and composed cameras match independent moving draws', {timeout: 60000}, async t => {
+  const {chromium, firefox, webkit} = createRequire(resolve(root, 'package.json'))('playwright');
+  const name = process.env.AFTERFRAME_BROWSER ?? 'chromium';
+  const engines = {chromium, edge: chromium, firefox, webkit};
+  const browser = await engines[name].launch(name === 'edge' ? {channel: 'msedge'} : {});
+  try {
+    const page = await browser.newPage();
+    const errors = [], origin = 'http://127.0.0.1:4192';
+    page.on('pageerror', e => errors.push(e.message));
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/') return route.fulfill({body: '<!doctype html><title>Signal</title>', contentType: 'text/html'});
+      if (!/^\/src\/(?:engine\/)?[a-z0-9_-]+\.m?js$/.test(url.pathname)) return route.abort();
+      return route.fulfill({body: await readFile(new URL('..' + url.pathname, import.meta.url)), contentType: 'text/javascript'});
+    });
+    await page.goto(origin + '/');
+    const rows = await page.evaluate(async () => {
+      const A = await import('/src/engine/index.js');
+      const {loadTimeline} = await import('/src/animation.mjs');
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 128;
+      const renderer = new A.AfterframeRenderer({canvas, antialias: false});
+      const gl = renderer.getContext(), scene = new A.Scene(), camera = new A.OrthographicCamera(-2, 2, 1, -1, .1, 25);
+      const timeline = loadTimeline({version: 2, scene: 'changes', duration_ms: 1000, tracks: {
+        x: [{at: 0, value: 0, ease: 'linear'}, {at: 1000, value: 1, ease: 'linear'}]
+      }, fibers: [{slot: 'signal', track: 'x'}]});
+      const graph = A.compileVectorGraph(timeline, {
+        sheen: {op: 'mix', args: [[1, 0, .25], [0, 1, .25], 'signal']}
+      });
+      function batch(precomposeCamera) {
+        const g = new A.PlaneGeometry(.625, .625);
+        const colors = new A.InstancedBufferAttribute(new Float32Array(12).fill(.375), 3);
+        g.setAttribute('tint', colors);
+        const gain = {value: 0};
+        const material = new A.ShaderMaterial({
+          precomposeCamera, uniforms: {gain},
+          vertexShader: 'in vec3 tint; out vec3 vTint; void main(){vTint=tint;gl_Position=(projectionMatrix * viewMatrix)*(instanceMatrix * vec4(position,1.));}',
+          fragmentShader: 'in vec3 vTint; uniform float gain; void main(){gl_FragColor=vec4(vTint*(.5+.5*gain),1.);}'
+        });
+        const mesh = new A.InstancedMesh(g, material, 4);
+        for (let i = 0; i < 4; i++) mesh.setMatrixAt(i, new A.Matrix4().makeTranslation(i - 1.5, 0, 0));
+        return {mesh, colors, gain};
+      }
+      const a = batch(true), b = batch(false);
+      const link = A.createNodeFiber(graph, {sheen: {attribute: a.colors, index: 2}, signal: {cell: a.gain}});
+      camera.position.z = 4;
+      scene.add(a.mesh, b.mesh);
+      await renderer.compileAsync(scene, camera);
+      const warm = [...renderer.prepareVertexSteps(scene, camera)].length;
+      const snapshots = renderer.info.programs.map(p => p.getUniforms().map(input => input.name));
+      if (warm !== 2 || renderer.info.render.calls || !snapshots.some(u => u.includes('afClipFromWorld')) ||
+          !snapshots.some(u => u.includes('projectionMatrix') && u.includes('viewMatrix'))) throw Error('Expected two camera paths');
+      const uploads = [], sub = gl.bufferSubData;
+      gl.bufferSubData = function(target, offset, data, start = 0, count = data.length) {
+        uploads.push([offset, count]); return sub.apply(this, arguments);
+      };
+      function draw(first) {
+        a.mesh.visible = first;
+        b.mesh.visible = !first;
+        renderer.render(scene, camera);
+        const bytes = new Uint8Array(canvas.width * canvas.height * 4);
+        gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+        return bytes;
+      }
+      const results = [];
+      for (const ms of [0, 250, 750, 750, 125, 1000]) {
+        const x = ms / 1000;
+        camera.position.x = x * .125;
+        camera.position.y = .125 - x / 4;
+        camera.zoom = 1 - x / 8;
+        camera.updateProjectionMatrix();
+        link.sample(ms);
+        uploads.length = 0;
+        const actual = draw(true), changes = uploads.slice();
+        b.gain.value = x;
+        b.colors.setXYZ(2, 1 - x, x, .25);
+        b.colors.needsUpdate = true;
+        const expected = draw(false);
+        let different = 0, lit = 0;
+        for (let i = 0; i < actual.length; i++) {
+          if (actual[i] !== expected[i]) different++;
+          if ((i & 3) === 2 && actual[i]) lit++;
+        }
+        results.push({ms, different, lit, changes, error: gl.getError()});
+      }
+      link.dispose();
+      renderer.dispose();
+      return results;
+    });
+    t.diagnostic(JSON.stringify(rows));
+    for (const [i, row] of rows.entries()) {
+      assert.equal(row.error, 0);
+      assert.equal(row.different, 0);
+      assert(row.lit > 4000);
+      if (row.ms === rows[i - 1]?.ms) assert.deepEqual(row.changes, []);
+      else assert.deepEqual(row.changes, [[24, i === 0 ? 3 : 2]]);
+    }
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

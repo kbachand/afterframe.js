@@ -12,4 +12,5 @@ export * from './passes.js';
 export * from './renderer.js';
 export {createFiber} from './fiber.js';
 export {createNodeFiber} from './node_fiber.js';
-export {createInstanceUpdates} from './instance_updates.js';
+export {compileVectorGraph} from './vector_graph.js';
+export {createAttributeUpdates, createInstanceUpdates} from './instance_updates.js';

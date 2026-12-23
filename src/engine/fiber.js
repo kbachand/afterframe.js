@@ -8,18 +8,23 @@ const viewType = viewGetter(Symbol.toStringTag), viewLength = viewGetter('length
 const viewBuffer = viewGetter('buffer'), viewOffset = viewGetter('byteOffset');
 const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
 
+// Also used for custom attribute channels. Ignore shadowed view properties.
+export function floatStorage(value) {
+  const buffer = viewBuffer.call(value);
+  try { bufferLength.call(buffer); } catch {
+    throw new TypeError('Fiber vectors require non-shared ArrayBuffer storage');
+  }
+  if (viewType.call(value) !== 'Float32Array') throw new TypeError('Expected Float32Array storage');
+  const start = viewOffset.call(value);
+  return {buffer, start, end: start + viewLength.call(value) * Float32Array.BYTES_PER_ELEMENT};
+}
+
 export function bindVector(value, width, slot, ranges) {
   if (viewType.call(value) !== 'Float32Array' || viewLength.call(value) !== width ||
       !typedArray.every.call(value, Number.isFinite)) {
     throw new TypeError('Expected a finite Float32Array of length ' + width + ' for ' + slot);
   }
-  const buffer = viewBuffer.call(value);
-  // Cloned SharedArrayBuffers can refer to the same bytes through distinct
-  // objects. Ordinary ArrayBuffer identity is sufficient for range checks.
-  try { bufferLength.call(buffer); } catch {
-    throw new TypeError('Fiber vectors require non-shared ArrayBuffer storage');
-  }
-  const start = viewOffset.call(value), end = start + width * Float32Array.BYTES_PER_ELEMENT;
+  const {buffer, start, end} = floatStorage(value);
   for (const range of ranges) {
     if (range.buffer === buffer && range.start < end && start < range.end) {
       throw new TypeError('Fiber vector storage must not overlap');
@@ -233,7 +238,7 @@ export function reflectGPUInputs(gl,p,tex){
         };
       }
     }
-    const perFrame=/^(directionalLights\[|afLamps$|afEmission$|afCone$|afSpread$|afGround$|afSky$|afAmbient$|viewMatrix$|projectionMatrix$|cameraPosition$|afShadowClip$|afShadowSettings$|toneMappingExposure$|fog(?:Density|Color|Near|Far)$)/.test(name);
+    const perFrame=/^(directionalLights\[|afLamps$|afEmission$|afCone$|afSpread$|afGround$|afSky$|afAmbient$|viewMatrix$|projectionMatrix$|afClipFromWorld$|cameraPosition$|afShadowClip$|afShadowSettings$|toneMappingExposure$|fog(?:Density|Color|Near|Far)$)/.test(name);
     output.push({name,write,perFrame,texture:type===gl.SAMPLER_2D||type===gl.SAMPLER_2D_SHADOW});
   }
   return output;

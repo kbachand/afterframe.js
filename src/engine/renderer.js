@@ -7,9 +7,10 @@ import { createPrograms } from './program_store.js';
 import { createTextureStore } from './texture_store.js';
 import { createVertexStore } from './vertex_store.js';
 import { collectLighting,clipPlanes,culled,drawShadow } from './lighting.js';
-import { Matrix3,Vector2,Vector3,Color } from './math.js';
-import { Mesh,OrthographicCamera } from './graph.js';
+import { Matrix3,Matrix4,Vector2,Vector3,Color } from './math.js';
+import { Mesh,InstancedMesh,OrthographicCamera } from './graph.js';
 import { PlaneGeometry } from './geometry.js';
+import { BufferGeometry } from './geometry_buffers.js';
 import { ShaderMaterial,MeshDepthMaterial,WebGLRenderTarget,UniformsUtils } from './appearance.js';
 import { ShaderLib } from './shaders.js';
 import { SRGBColorSpace,HalfFloatType } from './constants.js';
@@ -50,6 +51,16 @@ function depthOf(o,m,cache){
   if(!d){d=new MeshDepthMaterial();cache.set(m,d);}
   d.map=m.alphaTest?m.map:null;d.alphaMap=m.alphaMap;d.alphaTest=m.alphaTest;d.side=m.shadowSide??m.side;
   return d;
+}
+// Round the camera inputs as uniformMatrix4fv would, then form the product
+// once per pass. Linked programs retain the last uploaded matrix independently.
+const projection = {elements:new Float32Array(16)}, view = {elements:new Float32Array(16)};
+function clipFromWorld(camera) {
+  projection.elements.set(camera.projectionMatrix.elements);
+  view.elements.set(camera.matrixWorldInverse.elements);
+  // The product belongs to this pass. A nested draw can reuse the same
+  // camera with a different pose before the outer draw resumes.
+  return new Matrix4().multiplyMatrices(projection, view);
 }
 export class AfterframeRenderer {
   constructor({canvas,context,alpha=false,limitPixels=false,...attributes}={}){
@@ -137,6 +148,53 @@ export class AfterframeRenderer {
     }
     return materials;
   }
+  // Call after program preparation. Each step warms at most one geometry
+  // and program pair without clearing or drawing. Only the normal vertex
+  // store owns the GPU handles, even if the caller stops halfway through.
+  *prepareVertexSteps(root,camera,scene=root){
+    const store=this.vertices;
+    const valid=()=>!this.disposed&&!this.lost&&this.vertices===store&&!this.gl.isContextLost();
+    if(!valid())return 0;
+    if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
+    if(!camera.parent)camera.updateMatrixWorld();
+    const frame=collectLighting(scene,camera,this), items=[];
+    let planes;
+    root.traverseVisible(o=>{
+      if(!o.geometry||!o.material)return;
+      // A custom render hook can replace the geometry or attribute layout.
+      if(o.onBeforeRender&&o.onBeforeRender!==Mesh.prototype.onBeforeRender)return;
+      for(const m of Array.isArray(o.material)?o.material:[o.material]){
+        if(!m?.visible)continue;
+        if(o.castShadow&&frame.shadow)items.push({o,m,shadow:true});
+        if(o.layers.test(camera.layers)&&!this.instanceBatches.has(o)&&!this.batches.has(o))
+          items.push({o,m,shadow:false});
+      }
+    });
+    let count=0;
+    for(const {o,m,shadow} of items){
+      if(!valid())break;
+      if(o.frustumCulled){
+        const owner=o.isInstancedMesh?o:o.geometry;
+        const standard=o.isInstancedMesh?InstancedMesh.prototype:BufferGeometry.prototype;
+        if(!owner.boundingSphere&&owner.computeBoundingSphere===standard.computeBoundingSphere&&
+           o.geometry.computeBoundingSphere===BufferGeometry.prototype.computeBoundingSphere){
+          for(const _ of owner.computeBoundingSphereSteps()){
+            yield;
+            if(!valid())return count;
+          }
+        }
+        // The light uses a different frustum during its shadow pass.
+        if(!shadow&&owner.boundingSphere&&culled(o,planes??=clipPlanes(camera)))continue;
+      }
+      const material=shadow?depthOf(o,m,this.depthMaterials):m;
+      const {program}=this.programs.prepare(material,o,shadow?{key:0}:frame,shadow);
+      if(!program.isReady())continue;
+      program.getUniforms();
+      if(store.bind(o,program.program,material.wireframe&&o.isMesh))count++;
+      yield;
+    }
+    return count;
+  }
   async compileAsync(root,camera,scene=root){
     const result=this.compile(root,camera,scene),list=this.info.programs;
     while(!this.lost&&!this.disposed&&list===this.info.programs&&list.some(p=>!p.isReady()))
@@ -158,6 +216,7 @@ export class AfterframeRenderer {
     const end=Math.min(count,(range.start+range.count)*step,group?(group.start+group.count)*step:Infinity);
     if(end<=start||instances===0)return;
     const u=frame.u;
+    if(variant.composed && !u.afClipFromWorld)u.afClipFromWorld=clipFromWorld(camera);
     if(o.transformBatch){
       const batch=o.transformBatch;
       u.afViews=batch.views;u.afWorlds=batch.worlds;u.afNormals=batch.normals;

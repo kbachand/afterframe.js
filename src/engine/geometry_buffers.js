@@ -225,6 +225,29 @@ export class BufferGeometry {
     }
     sphere.radius = Math.sqrt(distance2);
   }
+  // Match computeBoundingSphere exactly, including normalized attribute
+  // decoding. Cancellation leaves the previous bound intact.
+  *computeBoundingSphereSteps() {
+    const position = this.attributes.position;
+    if (!position) { this.boundingSphere ??= new Sphere(); return; }
+    const {array, version, count} = position, previous = this.boundingSphere;
+    const stale = () => this.attributes.position !== position || position.array !== array ||
+      position.version !== version || position.count !== count || previous !== this.boundingSphere;
+    const box = new Box3(), point = new Vector3(), center = new Vector3();
+    for (let i = 0; i < count; i++) {
+      if (i && !(i & 2047)) { yield; if (stale()) return; }
+      box.expandByPoint(point.fromBufferAttribute(position, i));
+    }
+    box.getCenter(center);
+    let distance2 = 0;
+    for (let i = 0; i < count; i++) {
+      if (!(i & 2047) && (i || count >= 2048)) { yield; if (stale()) return; }
+      distance2 = Math.max(distance2, point.fromBufferAttribute(position, i).distanceToSquared(center));
+    }
+    const sphere = this.boundingSphere ??= new Sphere();
+    sphere.center.copy(center);
+    sphere.radius = Math.sqrt(distance2);
+  }
   normalizeNormals() {
     const n = this.attributes.normal;
     if (n) normalizeRange(n, 0, n.count);

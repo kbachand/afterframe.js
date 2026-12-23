@@ -201,3 +201,39 @@ test('lighting inputs remain independent across passes, including custom names a
   assert.equal(second['directionalLights[0].color'], undefined);
   assert.equal(first.afAmbient.r, .3);
 });
+
+test('vertex preparation warms each layout without presenting, and normal draws see subsequent edits', t => {
+  const {renderer, camera, mesh, scene, stats, draw} = setup(t);
+  renderer.compile(scene, camera);
+  const steps = renderer.prepareVertexSteps(scene, camera);
+  assert.equal(steps.next().done, false);
+  assert.equal(stats.clears, 0);
+  assert.equal(stats.vaos, 1);
+  assert.deepEqual(stats.draws, []);
+  assert.deepEqual(steps.next(), {done: true, value: 1});
+  mesh.instanceMatrix.array[12] = 8;
+  mesh.instanceMatrix.needsUpdate = true;
+  draw();
+  assert.deepEqual(stats.draws, [[4, -.5, 8]]);
+  assert.equal(stats.vaos, 1);
+  assert.equal(stats.clears, 1);
+});
+
+test('cancelled or stale warmups cannot draw, keep running across a context reset or invoke render hooks', t => {
+  const {gl, renderer, camera, mesh, scene, stats, draw} = setup(t);
+  const second = new InstancedMesh(mesh.geometry, mesh.material, 1);
+  scene.add(second);
+  const steps = renderer.prepareVertexSteps(scene, camera);
+  steps.next();
+  gl.canvas.dispatchEvent(new Event('webglcontextlost', {cancelable: true}));
+  gl.canvas.dispatchEvent(new Event('webglcontextrestored'));
+  assert.equal(steps.next().done, true);
+  let calls = 0;
+  second.onBeforeRender = () => calls++;
+  assert.equal([...renderer.prepareVertexSteps(scene, camera)].length, 1);
+  assert.equal(calls, 0);
+  assert.equal(stats.draws.length, 0);
+  draw();
+  assert.equal(calls, 1);
+  assert.equal(stats.draws.length, 2);
+});

@@ -34,6 +34,22 @@ function features(m,o,frame,depth){
   for(const [k,v] of Object.entries(m.defines??{}))if(v!==false)str+='#define '+k+' '+v+'\n';
   return str;
 }
+// Only fold an explicitly grouped pair of built-in camera uniforms. Leave
+// other multiplication orders, local declarations, macros and overrides alone.
+// Parentheses matter here, e.g. a pair can be the sole argument to a function.
+export function composeCameraPair(material, recipe) {
+  const vertex = recipe.vertexShader, uniforms = recipe.uniforms;
+  if (material.precomposeCamera === false || !material.isShaderMaterial ||
+      !vertex.includes('projectionMatrix') || /#|\/\*|\/\//.test(vertex) ||
+      /\bafClipFromWorld\b/.test(vertex + '\n' + recipe.fragmentShader) ||
+      Object.keys(material.defines ?? {}).length ||
+      ['viewMatrix', 'projectionMatrix', 'afClipFromWorld'].some(key => Object.hasOwn(uniforms, key))) return false;
+  const combined = vertex.replace(/\(\s*projectionMatrix\s*\*\s*viewMatrix\s*\)/g, '(afClipFromWorld)');
+  if (combined === vertex || /\b(?:viewMatrix|projectionMatrix)\b/.test(combined)) return false;
+  recipe.vertexShader = 'uniform mat4 afClipFromWorld;\n' + combined;
+  return true;
+}
+
 export function createPrograms(renderer,tex){
   const gl=renderer.getContext(),parallel=gl.getExtension('KHR_parallel_shader_compile');
   const shared=new Map(),byMaterial=new WeakMap(),entries=renderer.info.programs;
@@ -63,8 +79,8 @@ export function createPrograms(renderer,tex){
     // Hot cache by material version, scene lighting and vertex layout.
     const solid=solidSurface(m,depth);
     const variant=frame.key*128+(solid?64:0)+(o.transformBatch?32:0)+(o.isInstancedMesh?1:0)+(o.instanceColor?2:0)+(o.geometry?.attributes.color?4:0)+(o.isPoints?8:0)+(depth?16:0);
-    if(!variants||variants.version!==m.version){
-      variants={version:m.version,cache:new Map()};byMaterial.set(m,variants);
+    if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera){
+      variants={version:m.version,precompose:m.precomposeCamera,cache:new Map()};byMaterial.set(m,variants);
     }
     const cached=variants.cache.get(variant);if(cached)return cached;
     // All depth variants use the same lighting-free layout. Shader warmup
@@ -74,6 +90,7 @@ export function createPrograms(renderer,tex){
     const recipe={vertexShader:lib.vertexShader,fragmentShader:lib.fragmentShader,
       uniforms:m.isShaderMaterial?m.uniforms:UniformsUtils.clone(lib.uniforms)};
     m.onBeforeCompile?.(recipe,renderer);
+    const composed = !depth && composeCameraPair(m, recipe);
     let opaque=false;
     if(solid&&(!depth||recipe.fragmentShader===ShaderLib.depth.fragmentShader)){
       const fragment=recipe.fragmentShader.replace(alphaCheck,'');
@@ -90,7 +107,7 @@ export function createPrograms(renderer,tex){
       program.cacheKey=(depth?'depth':m.type)+','+entries.length+','+defines.trim().replaceAll('\n',',');
       shared.set(id,program);
     }
-    const result={program,custom:recipe.uniforms,opaque};
+    const result={program,custom:recipe.uniforms,opaque,composed};
     variants.cache.set(variant,result);return result;
   }
   function dispose(){
