@@ -77,27 +77,59 @@ function unit([x, y, z]) {
   return [x / length, y / length, z / length];
 }
 
-// Compute the normal transform once per instance, including nonuniform scaling
-// and shear. A static mesh never needs a per-vertex matrix inverse.
-function packInstances(matrices) {
-  floats(matrices, 16, 'instances');
-  const packed = new Float32Array(matrices.length / 16 * stride);
+// Write model and inverse-transpose records directly into reusable storage.
+// Scalar cofactors avoid creating vectors or typed-array views per transform.
+function packInstances(matrices, packed) {
   for (let i = 0, dst = 0; i < matrices.length; i += 16, dst += stride) {
-    const m = matrices.subarray(i, i + 16);
-    if (m[3] || m[7] || m[11] || m[15] !== 1) throw new RangeError('Expected an affine transform');
-    const x = m.subarray(0, 3), y = m.subarray(4, 7), z = m.subarray(8, 11);
-    const a = cross(y, z), b = cross(z, x), c = cross(x, y);
-    const determinant = x[0] * a[0] + x[1] * a[1] + x[2] * a[2];
+    if (matrices[i + 3] || matrices[i + 7] || matrices[i + 11] || matrices[i + 15] !== 1) {
+      throw new RangeError('Expected an affine transform');
+    }
+    const xx = matrices[i], xy = matrices[i + 1], xz = matrices[i + 2];
+    const yx = matrices[i + 4], yy = matrices[i + 5], yz = matrices[i + 6];
+    const zx = matrices[i + 8], zy = matrices[i + 9], zz = matrices[i + 10];
+    const a = yy * zz - yz * zy, b = yz * zx - yx * zz, c = yx * zy - yy * zx;
+    const determinant = xx * a + xy * b + xz * c;
     if (!determinant) throw new RangeError('Expected an invertible transform');
-    packed.set(m, dst);
-    for (let k = 0; k < 3; k++) {
-      packed[dst + 16 + k] = a[k] / determinant;
-      packed[dst + 19 + k] = b[k] / determinant;
-      packed[dst + 22 + k] = c[k] / determinant;
+    for (let k = 0; k < 16; k++) packed[dst + k] = matrices[i + k];
+    packed[dst + 16] = a / determinant;
+    packed[dst + 17] = b / determinant;
+    packed[dst + 18] = c / determinant;
+    packed[dst + 19] = (zy * xz - zz * xy) / determinant;
+    packed[dst + 20] = (zz * xx - zx * xz) / determinant;
+    packed[dst + 21] = (zx * xy - zy * xx) / determinant;
+    packed[dst + 22] = (xy * yz - xz * yy) / determinant;
+    packed[dst + 23] = (xz * yx - xx * yz) / determinant;
+    packed[dst + 24] = (xx * yy - xy * yx) / determinant;
+    for (let k = 16; k < stride; k++) {
+      if (!Number.isFinite(packed[dst + k])) throw new RangeError('Normal transform is outside Float32 range');
     }
   }
-  if (!packed.every(Number.isFinite)) throw new RangeError('Normal transform is outside Float32 range');
   return packed;
+}
+
+// Sorted half-open ranges in packed float elements. Limit the number of GL
+// submissions by joining the cheapest gap when a ninth disjoint run arrives.
+const maxUploads = 8;
+function includeRange(ranges, used, start, end) {
+  let left = 0;
+  while (left < used && ranges[left + 1] < start) left += 2;
+  let right = left;
+  while (right < used && ranges[right] <= end) {
+    start = Math.min(start, ranges[right]);
+    end = Math.max(end, ranges[right + 1]);
+    right += 2;
+  }
+  ranges.copyWithin(left + 2, right, used);
+  ranges[left] = start;
+  ranges[left + 1] = end;
+  used += 2 - (right - left);
+  if (used <= maxUploads * 2) return used;
+  let closest = 2;
+  for (let i = 4; i < used; i += 2) {
+    if (ranges[i] - ranges[i - 1] < ranges[closest] - ranges[closest - 1]) closest = i;
+  }
+  ranges.copyWithin(closest - 1, closest + 1, used);
+  return used - 2;
 }
 
 function vector(value, label, min = -Infinity, max = Infinity) {
@@ -151,7 +183,35 @@ export function createMeshRenderer(canvas, {
   }
   const defaults = { camera: viewSettings(camera), material: surface(material), light: lighting(light) };
   const frame = { ...defaults };
-  let packed = packInstances(instances);
+  floats(instances, 16, 'instances');
+  let packed = packInstances(instances, new Float32Array(instances.length / 16 * stride));
+  const ranges = new Uint32Array((maxUploads + 1) * 2);
+  let used = 0, staging;
+
+  // Make the entire batch valid before touching any visible or pending data.
+  // A rejected edit must also leave the context-restoration snapshot intact.
+  function patch(first, matrices) {
+    const length = matrices.length / 16 * stride;
+    if (!staging || staging.length < length) staging = new Float32Array(length);
+    packInstances(matrices, staging);
+    const base = first * stride;
+    let run = -1, changed = false;
+    for (let i = 0; i < length; i += stride) {
+      let k = 0;
+      while (k < 16 && packed[base + i + k] === staging[i + k]) k++;
+      if (k === 16) {
+        if (run >= 0) used = includeRange(ranges, used, run, base + i);
+        run = -1;
+        continue;
+      }
+      if (run < 0) run = base + i;
+      changed = true;
+      for (let j = 0; j < stride; j++) packed[base + i + j] = staging[i + j];
+    }
+    if (run >= 0) used = includeRange(ranges, used, run, base + length);
+    return changed;
+  }
+
   const renderer = createWebGL2Renderer(canvas, {
     attributes: { alpha: false, depth: true, antialias: true }, onState, invalidate,
     setup(gl, resources) {
@@ -172,7 +232,8 @@ export function createMeshRenderer(canvas, {
       upload(gl.ELEMENT_ARRAY_BUFFER, indices);
       const type = indices instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
       const transforms = upload(gl.ARRAY_BUFFER, packed);
-      let uploaded = packed;
+      let capacity = packed.length;
+      used = 0;
       for (let i = 0, offset = 0; i < 7; i++) {
         const size = i < 4 ? 4 : 3;
         gl.enableVertexAttribArray(2 + i);
@@ -192,11 +253,18 @@ export function createMeshRenderer(canvas, {
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.useProgram(shader);
         gl.bindVertexArray(vao);
-        if (uploaded !== packed) {
+        if (used) {
           gl.bindBuffer(gl.ARRAY_BUFFER, transforms);
-          if (uploaded.length === packed.length) gl.bufferSubData(gl.ARRAY_BUFFER, 0, packed);
-          else gl.bufferData(gl.ARRAY_BUFFER, packed, gl.DYNAMIC_DRAW);
-          uploaded = packed;
+          if (capacity !== packed.length) {
+            gl.bufferData(gl.ARRAY_BUFFER, packed, gl.DYNAMIC_DRAW);
+            capacity = packed.length;
+          } else {
+            for (let i = 0; i < used; i += 2) {
+              const start = ranges[i], length = ranges[i + 1] - start;
+              gl.bufferSubData(gl.ARRAY_BUFFER, start * Float32Array.BYTES_PER_ELEMENT, packed, start, length);
+            }
+          }
+          used = 0;
         }
         gl.uniform3fv(locations.eye, c.eye);
         gl.uniformMatrix3fv(locations.view, false, c.view);
@@ -206,7 +274,7 @@ export function createMeshRenderer(canvas, {
         gl.uniform3fv(locations.ambient, l.ambient);
         gl.uniform3fv(locations.baseColor, m.baseColor);
         gl.uniform2f(locations.finish, m.metallic, m.roughness);
-        gl.drawElementsInstanced(gl.TRIANGLES, indices.length, type, 0, packed.length / stride);
+        resources.stream.draw(gl.TRIANGLES, 0, indices.length, type, packed.length / stride);
       };
     }
   });
@@ -218,7 +286,26 @@ export function createMeshRenderer(canvas, {
     resize: renderer.resize,
     setInstances(matrices) {
       if (renderer.state !== 'ready' && renderer.state !== 'lost') return false;
-      packed = packInstances(matrices);
+      floats(matrices, 16, 'instances');
+      const length = matrices.length / 16 * stride;
+      if (length === packed.length) patch(0, matrices);
+      else {
+        packed = packInstances(matrices, new Float32Array(length));
+        staging = undefined;
+        ranges[0] = 0;
+        ranges[1] = length;
+        used = 2;
+      }
+      if (renderer.state === 'ready') invalidate?.();
+      return true;
+    },
+    updateInstances(first, matrices) {
+      if (renderer.state !== 'ready' && renderer.state !== 'lost') return false;
+      floats(matrices, 16, 'instances');
+      if (!Number.isInteger(first) || first < 0 || first + matrices.length / 16 > packed.length / stride) {
+        throw new RangeError('Instance update is outside the current instance range');
+      }
+      if (!patch(first, matrices)) return false;
       if (renderer.state === 'ready') invalidate?.();
       return true;
     },
