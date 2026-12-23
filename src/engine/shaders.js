@@ -1,3 +1,20 @@
+// Filter comparison results, never the depth values. The GPU sampler stays
+// nearest so all four tests have defined semantics on WebGL 2 implementations.
+export const shadowCompareGLSL = `
+float afShadowLinear(highp sampler2DShadow atlas, highp vec3 p){
+  highp vec2 size=vec2(textureSize(atlas,0));
+  highp vec2 q=p.xy*size-.5;
+  highp vec2 f=fract(q);
+  highp vec2 lo=(floor(q)+.5)/size;
+  highp vec2 hi=lo+1./size;
+  float a=texture(atlas,vec3(lo,p.z));
+  float b=texture(atlas,vec3(hi.x,lo.y,p.z));
+  float c=texture(atlas,vec3(lo.x,hi.y,p.z));
+  float d=texture(atlas,vec3(hi,p.z));
+  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+`;
+
 // These anchors form the application shader ABI. Material extensions patch
 // source before expansion, so a depth pass can share the animated silhouette.
 const vertexShader = `
@@ -117,14 +134,22 @@ uniform sampler2DShadow directionalShadowMap;
 uniform mat4 afShadowClip;
 uniform vec3 afShadowSettings;
 uniform bool afReceive;
+#ifdef AF_LINEAR_SHADOW
+${shadowCompareGLSL}
+#endif
 float getShadow(sampler2DShadow atlas,vec3 world,float NoL){
   vec4 clip=afShadowClip*vec4(world,1.);
   vec3 p=clip.xyz/clip.w*.5+.5;
   if(any(lessThan(p,vec3(0.)))||any(greaterThan(p,vec3(1.))))return 1.;
   p.z+=afShadowSettings.y-max(0.,1.-NoL)*afShadowSettings.z;
   vec2 o=afShadowSettings.xx*.55;
+  #ifdef AF_LINEAR_SHADOW
+  return .25*(afShadowLinear(atlas,p+vec3(o,0.))+afShadowLinear(atlas,p-vec3(o,0.))+
+    afShadowLinear(atlas,p+vec3(o.x,-o.y,0.))+afShadowLinear(atlas,p+vec3(-o.x,o.y,0.)));
+  #else
   return .25*(texture(atlas,p+vec3(o,0.))+texture(atlas,p-vec3(o,0.))+
     texture(atlas,p+vec3(o.x,-o.y,0.))+texture(atlas,p+vec3(-o.x,o.y,0.)));
+  #endif
 }
 #endif
 #ifdef USE_TRANSMISSION

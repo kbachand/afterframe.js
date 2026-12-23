@@ -1,5 +1,6 @@
 import {Color,Vector3,Matrix4} from './math.js';
 import {DepthTexture,WebGLRenderTarget} from './appearance.js';
+import {LinearFilter} from './constants.js';
 
 const world=(o,p)=>p.setFromMatrixPosition(o.matrixWorld);
 const at=new Vector3(),aim=new Vector3();
@@ -72,8 +73,12 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
       }
     });
   }
-  const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0));
-  return {u,key,token:{},output,tone,shadow,directional,local,fog};
+  // A supplied comparison target can opt into shader interpolation. Include
+  // this in the pass key so warmup and subsequent filter changes stay coherent.
+  const atlas=shadow?.shadow.map?.depthTexture;
+  const linearShadow=atlas?.compareFunction!=null&&(atlas.minFilter===LinearFilter||atlas.magFilter===LinearFilter);
+  const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0)+32*Number(linearShadow));
+  return {u,key,token:{},output,tone,shadow,linearShadow,directional,local,fog};
 }
 export function drawShadow(renderer,f,draw){
   const gl=renderer.getContext(),light=f.shadow,shadow=light.shadow,camera=shadow.camera;

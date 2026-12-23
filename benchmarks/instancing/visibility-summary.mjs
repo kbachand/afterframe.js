@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
+import {checkWorkloadDigest} from './workload-digest.mjs';
 
 export const names=['afterframe-batch','three-cells','babylon-batch','afterframe-compact',
   'three-batch','babylon-cells','afterframe-cells','afterframe-refined'];
@@ -41,7 +42,7 @@ export function checkView(rows,row,manifest) {
 }
 
 export function summary({manifest,rows}){
-  assert.equal(manifest.visibilityDigest,visibilityDigest());
+  checkWorkloadDigest('visibility',manifest,visibilityDigest());
   assert.equal(manifest.mode,'timed');
   assert.equal(manifest.rate,1);
   const {samples}=manifest.options;

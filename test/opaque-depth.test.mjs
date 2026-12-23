@@ -159,7 +159,7 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('console', m => { if (m.type() === 'error' || /depth texture comparison|deprecated/i.test(m.text())) errors.push(m.text()); });
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== 'http://127.0.0.1:4178') return route.abort();
@@ -236,6 +236,34 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
       renderer.shadowMap.enabled = true;
       mesh.rotation.z = .19;
       compare('shadow caster', 'depthPrepass', true);
+      // Exercise the same receiver and program cache through filter transitions.
+      // Read the actual bound GPU state, not just the requested texture settings.
+      const atlas = key.shadow.map.depthTexture;
+      function shadowFrame(filter) {
+        atlas.minFilter = atlas.magFilter = filter;
+        atlas.needsUpdate = true;
+        const draw = frame();
+        const program = gl.getParameter(gl.CURRENT_PROGRAM);
+        const unit = gl.getUniform(program, gl.getUniformLocation(program, 'directionalShadowMap'));
+        const previous = gl.getParameter(gl.ACTIVE_TEXTURE);
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        const get = key => gl.getTexParameter(gl.TEXTURE_2D, key);
+        const state = get(gl.TEXTURE_MIN_FILTER) === gl.NEAREST && get(gl.TEXTURE_MAG_FILTER) === gl.NEAREST &&
+          get(gl.TEXTURE_COMPARE_MODE) === gl.COMPARE_REF_TO_TEXTURE && get(gl.TEXTURE_COMPARE_FUNC) === gl.LEQUAL;
+        gl.activeTexture(previous);
+        if (!state || draw.error || gl.getError()) throw Error('Invalid shadow sampler');
+        return { program, pixels: draw.pixels };
+      }
+      const hard = shadowFrame(AF.NearestFilter);
+      const soft = shadowFrame(AF.LinearFilter);
+      const back = shadowFrame(AF.NearestFilter);
+      key.shadow.mapSize.set(64, 96);
+      const resized = shadowFrame(AF.LinearFilter);
+      const filterChecks = {
+        variant: hard.program !== soft.program && back.program === hard.program && resized.program === soft.program,
+        smooth: changed(hard.pixels, soft.pixels), restored: changed(hard.pixels, back.pixels)
+      };
+      key.shadow.mapSize.set(128, 128);
       const center = (48 * 96 + 48) * 4;
       // Compare optimized lighting with an otherwise identical extension.
       // A curved normal field crosses both the light horizon and cutoff.
@@ -277,9 +305,12 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
       map.dispose();
       key.shadow.map?.dispose();
       renderer.dispose();
-      return { rows, lighting, holes: changed(original, cutout), greenWins: original[center + 1] > original[center] + 50 };
+      return { rows, lighting, filterChecks, holes: changed(original, cutout), greenWins: original[center + 1] > original[center] + 50 };
     });
     assert.deepEqual(errors, []);
+    assert(result.filterChecks.variant, 'changing shadow filters selects the matching cached program');
+    assert(result.filterChecks.smooth > 0, 'explicit interpolation must change the shadow edge');
+    assert.equal(result.filterChecks.restored, 0, 'restoring nearest restores the exact original image');
     for (const check of result.lighting) {
       assert(check.levels > 32, 'the lit sphere has visible color variation');
       assert.equal(check.error, 0);

@@ -18,8 +18,7 @@ export async function run(name, options) {
   }
   const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   if (!ext) throw Error('GPU timing unavailable');
-  const device = gl.getExtension('WEBGL_debug_renderer_info');
-  const renderer = gl.getParameter(device ? device.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const renderer = gl.getParameter(gl.RENDERER);
   const engine = await prepare(name, gl, options);
   const pending = [], values = [];
   try {

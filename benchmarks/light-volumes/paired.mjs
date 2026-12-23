@@ -40,9 +40,9 @@ try {
     const canvas = document.createElement('canvas');
     canvas.width = 1920; canvas.height = 1080;
     const gl = canvas.getContext('webgl2',{antialias:false,alpha:false});
-    const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), info = gl.getExtension('WEBGL_debug_renderer_info');
+    const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     if (!ext) throw Error('WebGL 2 elapsed query extension required');
-    const device = gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+    const device = gl.getParameter(gl.RENDERER);
     const renderer = new M.AfterframeRenderer({context:gl}), camera = new M.OrthographicCamera(-8,8,4.5,-4.5,.1,35);
     camera.position.z = 12;
     const scene = new M.Scene(), sphere = new M.SphereGeometry(.435,20,12);

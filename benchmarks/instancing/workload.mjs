@@ -175,8 +175,7 @@ export async function run(name, options){
   const canvas=document.createElement('canvas'); canvas.width=width;canvas.height=height;document.body.append(canvas);
   const gl=canvas.getContext('webgl2',{antialias:false,alpha:false,stencil:false,depth:true,preserveDrawingBuffer:false,premultipliedAlpha:false});
   if(!gl)throw Error('WebGL2 unavailable');
-  const device=gl.getExtension('WEBGL_debug_renderer_info');
-  const renderer=device?gl.getParameter(device.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
+  const renderer=gl.getParameter(gl.RENDERER);
   const engine=await prepare(name,gl,options);
   const render=i=>{pose(engine.matrices,i,columns,rows);engine.draw();};
   try {

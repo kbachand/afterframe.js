@@ -129,8 +129,7 @@ export async function run(name,options) {
       gl.getContextAttributes().stencil)throw Error('Inconsistent context or clock quality');
   const ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
   if(!ext)throw Error('No GPU timing');
-  const debug=gl.getExtension('WEBGL_debug_renderer_info');
-  const renderer=gl.getParameter(debug?debug.UNMASKED_RENDERER_WEBGL:gl.RENDERER);
+  const renderer=gl.getParameter(gl.RENDERER);
   const scene=await setup(name,gl);
   const {samples,repeat}=options;
   const draw=t=>scene.draw(((t%160)-80)*.25,((t%80)-40)*.25);

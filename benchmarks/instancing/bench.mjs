@@ -51,7 +51,7 @@ add('/workload.mjs',new URL('./workload.mjs',import.meta.url));
 const sha=createHash('sha256');
 for(const [url,src] of files)if(url.startsWith('/af/'))sha.update(url).update(src);
 const workload=files.get('/workload.mjs').toString('utf8').replaceAll('\r\n','\n').trimEnd()+'\n';
-const manifest={engineDigest:sha.digest('hex'),workloadDigest:createHash('sha256').update(workload).digest('hex'),versions,
+const manifest={rendererSource:'RENDERER',engineDigest:sha.digest('hex'),workloadDigest:createHash('sha256').update(workload).digest('hex'),versions,
   options,rounds,rate,started:new Date().toISOString(),mode:values.measure?'timed':'validation-only'};
 const percent=(a,p)=>a.length?[...a].sort((a,b)=>a-b)[Math.ceil(a.length*p)-1]:null;
 const stats=values=>({n:values.length,median:percent(values,.5),p95:percent(values,.95),

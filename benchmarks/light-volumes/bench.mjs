@@ -39,7 +39,7 @@ try {
       const M=await import('/engine/index.js');
       const canvas=document.createElement('canvas');canvas.width=1920;canvas.height=1080;document.body.append(canvas);
       const gl=canvas.getContext('webgl2',{antialias:false,alpha:false});
-      const ext=gl.getExtension('EXT_disjoint_timer_query_webgl2'),info=gl.getExtension('WEBGL_debug_renderer_info');
+      const ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
       if(!ext||!crossOriginIsolated)throw Error('GPU timer and isolated clock required');
       const renderer=new M.AfterframeRenderer({context:gl}),camera=new M.OrthographicCamera(-8,8,4.5,-4.5,.1,35);
       camera.position.z=12;
@@ -87,7 +87,7 @@ try {
       }
       if(gl.isContextLost()||gl.getError()||gpu.length!==60)throw Error('Incomplete run');
       const {calls,triangles}=renderer.info.render;
-      const device=gl.getParameter(info?.UNMASKED_RENDERER_WEBGL??gl.RENDERER);
+      const device=gl.getParameter(gl.RENDERER);
       renderer.dispose();
       return {device,calls,triangles,snapshot,cpu,gpu};
     });
