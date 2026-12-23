@@ -97,7 +97,7 @@ export function createCity() {
   }
   const tint=new Color();
   for(const [list,kind] of [[towers,'TOWER'],[stone,'MASONRY'],[lamps,'BEACON']]){
-    // Both paths submit the same stable order at depth ties, including
+    // All paths submit the same stable order at depth ties, including
     // subpixel cables and trim in the reduced-size reflection buffer.
     const cellKey=([matrix])=>{
       const e=matrix.elements;
@@ -140,7 +140,28 @@ export function createCity() {
     mirror.lookAt(target.x,-target.y,target.z);
     mirror.updateProjectionMatrix();
   }
-  function draw(renderer){
+  // Allocate both sets of visible buffers only on request. Reusing
+  // each camera's own view avoids repacking the mirrored city for the eye.
+  const packed=new Map();
+  function selectPacked(activeCamera){
+    let pass=packed.get(activeCamera);
+    if(!pass){
+      const group=new Group(), views=cells.children.map(field=>field.createView({refine:true}));
+      for(const view of views)group.add(view.mesh);
+      scene.add(group);
+      pass={group,views};
+      packed.set(activeCamera,pass);
+    }
+    for(const entry of packed.values())entry.group.visible=entry===pass;
+    for(const view of pass.views)view.update(activeCamera);
+  }
+  function draw(renderer,method=cells.visible?'cells':'batch'){
+    batch.visible=method==='batch';
+    cells.visible=method==='cells';
+    // Even hidden groups normally update their descendants' transforms.
+    if(cells.visible && !cells.parent)scene.add(cells);
+    else if(!cells.visible)cells.removeFromParent();
+    for(const entry of packed.values())entry.group.visible=false;
     const gl=renderer.getContext();
     const width=Math.max(1,Math.round(gl.drawingBufferWidth*.72));
     const height=Math.max(1,Math.round(gl.drawingBufferHeight*.72));
@@ -154,6 +175,7 @@ export function createCity() {
     glows.visible=harbor.surface.visible=false;
     let calls=0,triangles=0;
     const drawPass=(subject,camera)=>{
+      if(method==='packed' && subject===scene)selectPacked(camera);
       renderer.render(subject,camera);
       calls+=renderer.info.render.calls;
       triangles+=renderer.info.render.triangles;
@@ -172,6 +194,11 @@ export function createCity() {
     return {calls,triangles};
   }
   function dispose(){
+    for(const {group,views} of packed.values()){
+      for(const view of views)view.dispose();
+      group.removeFromParent();
+    }
+    packed.clear();
     for(const group of [...cells.children])group.dispose();
     for(const mesh of sources){mesh.dispose();mesh.material.dispose();}
     glows.dispose();glows.geometry.dispose();glows.material.dispose();

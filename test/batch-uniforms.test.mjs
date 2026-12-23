@@ -111,7 +111,8 @@ test('instance runs use dense slots independent of source indices and per-source
   for (const order of [[15, 7], [7, 12, 8, 15], [0, 1], [1, 12, 7, 15, 2]]) {
     const batch = a.run(...order);
     assert.equal(f.submit(batch, order.length), bytesPerSlot * order.length);
-    assert.deepEqual([...batch.mesh.afTransformSlot.array.slice(0, batch.mesh.count)],
+    const slots = batch.mesh.afTransformSlot;
+    assert.deepEqual(Array.from({length: batch.mesh.count}, (_, i) => slots.getX(Math.floor(i / slots.meshPerAttribute))),
       order.flatMap((i, slot) => Array(a.objects[i].count).fill(slot)));
   }
 });

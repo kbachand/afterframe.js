@@ -25,3 +25,43 @@ node benchmarks/light-volumes/summary.mjs tmp/lights.json
 ```
 
 Run `node benchmarks/light-volumes/summary.mjs` to validate the [recorded measurements](edge-159.json) without a browser.
+
+## Shared lighting work and extension controls
+
+With two or more directional or local lights, unmodified standard and physical surfaces calculate the view-dependent part of GGX masking once per fragment. They can also skip evaluation when the light is behind the shaded normal. The original roughness floor, Fresnel, attenuation, clearcoat, sheen and texture sampling remain in use. A single light has no shared term to hoist.
+
+For a custom standard or physical surface, these independent controls are off by default.
+
+```js
+material.omitZeroLobes = true
+material.specializeShadows = true
+renderer.compile(scene, camera)
+```
+
+- Set `omitZeroLobes` only if the extension leaves the corresponding indirect terms at zero whenever `material.sheen` or `material.clearcoat` is exactly zero. The shader skips each inactive term separately. If your code injects a reflection through one of these terms regardless of weight, leave this switch off.
+- Set `specializeShadows` only if a mesh with `receiveShadow === false` can compile and run without `USE_SHADOWMAP` and its sampler and uniforms. A shadow-receiving mesh that shares the material keeps the shadow code. The depth pass and shadow casting are unchanged.
+- Changing a flag, crossing zero or changing a mesh's receiver state selects a cached variant automatically. Prewarm states that matter before playback. For registered mesh and instance batches, `compile` also checks the receiver states actually present in their members. These switches do not opt extensions into stock direct lighting or transform shortcuts.
+
+### Paired shader results
+
+These [120 pairs per case](paired-edge.json) use Edge 159 and a GeForce GTX 1080 Ti through ANGLE D3D11. The reference uses the fragment code from [2d3e4ce](https://github.com/kbachand/afterframe.js/tree/2d3e4ce877528d32e9791e6543646a0265c791d0). The same 145 meshes and 63,362 triangles fill a 1920 × 1080 canvas throughout.
+
+| Lighting | Reference median | Current median | Median paired GPU reduction | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Twelve finite point lights | 0.5453 ms | 0.5323 ms | 0.86% | 87/120 |
+| Four unlimited point lights and one directional | 0.6519 ms | 0.6608 ms | 8.22% | 87/120 |
+| Tinted custom shader, one directional, both controls enabled | 0.5031 ms | 0.4144 ms | 17.29% | 84/120 |
+
+The mixed scene's separate median rose by 0.0089 ms even though most matched pairs were faster. The small finite-light result is sensitive to run conditions. These measurements describe one desktop GPU and do not establish a portable speedup. The extension test uses a directional shadow map with no receivers and zero sheen and coat. It measures the two controls together.
+
+Both stock scenes matched exactly at every checked pose. The extension differed by one 8-bit value in 1, 0 and 5 channels respectively out of 8,294,400 per pose. Its first exact comparison flagged a one-level difference. The harness now reports each hash and mismatch count. It still requires exact stock images and rejects an extension difference over one level or more than 0.001% changed channels.
+
+### Reproduce the paired shader test
+
+With the same Node, Edge and Playwright setup, run this at the repository root.
+
+```sh
+node benchmarks/light-volumes/paired.mjs --reference 2d3e4ce877528d32e9791e6543646a0265c791d0 --pairs 120 --out tmp/paired.json
+```
+
+The reference must be a trusted local Git commit with compatible lighting flags. The harness expands its fragment source with that commit's own chunks. Both sides use the current renderer, geometry, light animation and WebGL 2 context. It compares the full RGBA buffers at three poses using the criteria above. Following 36 warmup pairs, the test alternates which side runs first. Each elapsed query covers three renders. A disjoint or incomplete timer invalidates the run. Rows in the [raw data](paired-edge.json) are milliseconds per render, with the reference first. The paired change uses the median of the current/reference ratios, which can differ from dividing the two separate medians.

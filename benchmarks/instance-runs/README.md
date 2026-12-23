@@ -2,6 +2,18 @@
 
 This test asks how much CPU work a renderer can save by combining adjacent transparent draws while keeping the same image. Each frame animates 96 objects with 32 translucent quads apiece. The group order changes as the objects exchange depths. For the grouped arm, Afterframe packs up to 16 compatible objects at a time with `renderer.batchInstances(objects, {shaderCompatible: true})`.
 
+## Repeated transform indices
+
+For equal-sized runs the renderer can use the attribute divisor to repeat a single parent index across a mesh's instances. The slot stream for a 16 × 32 run shrinks from 512 to 64 bytes. When groups have different counts the renderer uses dense indices and retains that allocation across further changes. The 196,608 bytes of animated matrices still change every frame.
+
+| Path | Draws | Median CPU submission | Median GPU | Range of GPU medians |
+| --- | ---: | ---: | ---: | ---: |
+| Afterframe grouped | 6 | 0.230 ms | 0.184 ms | 0.033–0.194 ms |
+| Afterframe ordinary | 96 | 0.405 ms | 0.281 ms | 0.094–0.284 ms |
+| Three.js | 96 | 0.440 ms | 0.270 ms | 0.179–0.278 ms |
+
+The [nine runs](repeated-slots.json) kept all three reference images unchanged. Grouped submission used 47.7% less CPU time and 31.8% less GPU time than Three.js on this workload. The ranges overlap. The grouped GPU result is close to the previous dynamic result, so this comparison cannot attribute a timing gain to the smaller slot stream alone. Run `node benchmarks/instance-runs/summary.mjs benchmarks/instance-runs/repeated-slots.json` from the repository root to verify it.
+
 ## Dynamic staging buffers
 
 The renderer now marks the scratch matrix and transform-slot buffers for dynamic updates. It submits the changed span of a run, including any pending edits from a previous bind. This workload changes all 3,072 matrices each frame, so each path still sends 196,608 bytes and draws 6,144 triangles. All three reference frames matched byte for byte.

@@ -38,7 +38,7 @@ A [vector graph](docs/vector-graphs.md) tracks which inputs changed. In a [16-br
 
 [Open the harbor](http://127.0.0.1:8000/examples/instance-cells/) on the same server. Look across the water, move up to the [bridge](http://127.0.0.1:8000/examples/instance-cells/?view=crossing) or pull back to see the whole city. A second camera below the waterline captures the skyline and bridge. The water shader breaks up that reflection with ripples and fills the gaps with the evening sky.
 
-The [city](examples/instance-cells/city.js) has 1,892 buildings. Switch between **Full batches** and **Cells** to see how much geometry each camera can skip. **Compare pixels** checks the two images at your current resolution. [See the measurements and source](docs/instance-cells.md#observed-work-per-frame).
+The [city](examples/instance-cells/city.js) has 1,892 buildings. Switch from **Full batches** to **Cells** to see how much geometry each camera can skip. **[Packed cells](docs/compact-cells.md)** also checks individual buildings along the edges of the view and draws each visible set in one call. **Compare pixels** checks all three images at your current resolution. [See the measurements and source](docs/instance-cells.md#observed-work-per-frame).
 
 ### Phase Field
 
@@ -79,7 +79,7 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 - [Capabilities](CAPABILITIES.md) explains how to fit a drawing buffer to the current device. [Frame budgets](FRAME_BUDGET.md) adapt resolution during playback.
 - [Architecture](ARCHITECTURE.md) covers frame scheduling, reusable passes, resource lifetime and optional WebGPU compute.
 - [Lighting measurements](benchmarks/light-volumes/README.md) cover twelve moving lights at 1080p. [Node update measurements](benchmarks/node-fibers/README.md) compare ways to animate 1,024 instances.
-- [Testing and performance](BENCHMARKING.md) includes the Penumbra browser verifier and a cross-device measurement protocol. [Transform timings](benchmarks/transforms/README.md) cover static, partly animated and fully animated hierarchies. [Matched instancing results](benchmarks/instancing/README.md) include the workload, frame samples and competing engine versions.
+- [Testing and performance](BENCHMARKING.md) includes the Penumbra browser verifier and a cross-device measurement protocol. [Transform timings](benchmarks/transforms/README.md) cover static, partly animated and fully animated hierarchies. [Matched instancing results](benchmarks/instancing/README.md) include the workload, frame samples and competing engine versions. [Moving through a large scene](benchmarks/instancing/visibility.md) compares full batches, spatial groups and packed cells on the same camera path.
 - [Security](SECURITY.md) covers validation and resource ownership.
 
 Released under the [MIT License](LICENSE).

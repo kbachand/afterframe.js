@@ -162,18 +162,36 @@ export class AfterframeRenderer {
         materials.add(m);
       }
     });
+    // The staging mesh inherits the first visible member's shadow state
+    // when submitted. Warm only states that exist without mutating the mesh.
+    const prepareBatch = (batch,instanced) => {
+      const {material,mesh,entries}=batch;
+      if(!frame.shadow||material.specializeShadows!==true){
+        this.programs.prepare(material,mesh,frame);
+        return;
+      }
+      let seen=0;
+      for(const entry of entries){
+        const member=instanced?entry:entry.object;
+        const receive=!!member.receiveShadow,bit=receive?2:1;
+        if(seen&bit)continue;
+        this.programs.prepare(material,mesh,frame,false,receive);
+        seen|=bit;
+        if(seen===3)break;
+      }
+    };
     // A prewarm root can contain detached copies of the registered meshes.
     if(this.batches.size){
       const seen=new Set();
       for(const {batch} of this.batches.values()){
         if(!seen.has(batch)&&materials.has(batch.material)){
-          seen.add(batch);this.programs.prepare(batch.material,batch.mesh,frame);
+          seen.add(batch);prepareBatch(batch,false);
         }
       }
     }
     if(this.instanceBatches.size){
       const seen=new Set(this.instanceBatches.values());
-      for(const batch of seen)if(materials.has(batch.material))this.programs.prepare(batch.material,batch.mesh,frame);
+      for(const batch of seen)if(materials.has(batch.material))prepareBatch(batch,true);
     }
     return materials;
   }

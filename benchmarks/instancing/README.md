@@ -2,7 +2,33 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
-## Vector and mesh updates
+## Single draws and sustained submission
+
+For a scene with offscreen objects, see the [large-field comparison](visibility.md). Here all 576 cubes are visible and the three engines issue the same draw. Each GPU column shows milliseconds per render. The CPU column shows milliseconds per submission during the isolated run. Each number is the median of six run medians.
+
+| Engine | CPU submit | Isolated GPU | Sustained GPU A | Sustained GPU B |
+| --- | ---: | ---: | ---: | ---: |
+| Afterframe.js | 0.1300 | 0.1137 | 0.0527 | 0.0782 |
+| Three.js 0.188.0 | 0.1400 | 0.1162 | 0.0785 | 0.0794 |
+| Babylon.js 9.40.0 | 0.2525 | 0.1203 | 0.0440 | 0.0789 |
+
+The [isolated test](reference/edge-159-isolated.json) used 45 warmup frames, 180 CPU samples and 60 GPU queries per run. Afterframe had lower GPU medians in three of six rounds against Three.js and six of six against Babylon.js. Frame interval p95 was 16.74 ms for all three to two decimal places.
+
+[Sustained A](reference/edge-159-sustained-a.json) and [sustained B](reference/edge-159-sustained-b.json) measure throughput over 16 successive poses per GPU query. Every render still clears the framebuffer, uploads 36,864 bytes of matrices and submits all 6,912 triangles. The test stages the poses before the query and includes copying them into each engine's arrays. It checks the initial two poses and an additional final pose for matching hashes and upload sizes. Each session uses all six engine orders, 12 warmup blocks, 60 separately sampled CPU frames, another 12 warmup blocks and 48 GPU queries per run. Session B and the isolated test include the optional boundary refinement code added after A. This scene does not use any culling.
+
+All sessions ran on Edge 159.0.4402.78 and a GeForce GTX 1080 Ti via ANGLE D3D11. Across the two sustained sessions Afterframe had lower GPU medians in 10 of 12 rounds against Three.js and 9 of 12 against Babylon.js. Babylon.js had the lowest overall median in A. Individual run medians ranged from 0.0074 to 0.1686 ms, with large shifts between runs. The small differences in session B do not establish a consistent speed advantage on equal draws.
+
+Use the [dependency setup](#repeat-the-benchmark) below, then run from this directory.
+
+```sh
+node bench.mjs --source ../../src --measure --runs 6 --warmup 45 --frames 180 --gpu 60 --out results/isolated.json
+node bench.mjs --source ../../src --measure --sustained 16 --runs 6 --warmup 12 --frames 60 --gpu 48 --out results/sustained.json
+node summary.mjs reference/edge-159-isolated.json
+node summary.mjs reference/edge-159-sustained-a.json
+node summary.mjs reference/edge-159-sustained-b.json
+```
+
+## Earlier vector and mesh updates
 
 [Session B](reference/edge-159-vector-b.json) and [session C](reference/edge-159-vector-c.json) used the same engine digest, Windows, Edge 159.0.4402.78 and a GTX 1080 Ti. Each engine drew 576 moving cubes at 960 × 540 in one call, submitting 6,912 triangles and uploading 36,864 bytes. Both validation frames matched across all 36 runs.
 

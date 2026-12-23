@@ -47,9 +47,15 @@ export function registerInstanceBatch(registry, objects, {shaderCompatible = fal
   // Even static sources can occupy different slots on every sorted run.
   // Only the renderer's staging buffers need a streaming usage hint.
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-  mesh.afTransformSlot = new InstancedBufferAttribute(new Uint8Array(capacity), 1).setUsage(DynamicDrawUsage);
+  // A uniform run fetches one slot per mesh. Let the vertex divisor
+  // repeat it, even when the meshes move or exchange places in the sort.
+  const repeated = max === counts[counts.length - 1];
+  const SlotArray = max < Float32Array.BYTES_PER_ELEMENT ? Uint8Array : Float32Array;
+  mesh.afTransformSlot = repeated
+    ? new InstancedBufferAttribute(SlotArray.from({length:slots}, (_, i) => i), 1, false, max)
+    : new InstancedBufferAttribute(new Uint8Array(capacity), 1).setUsage(DynamicDrawUsage);
   const batch = {
-    geometry, material, mesh, max, hook, capacity, dispose, liveSlots:0, entries:objects.slice(),
+    geometry, material, mesh, max, hook, capacity, dispose, liveSlots:0, repeated, entries:objects.slice(),
     matrixRange:{start:0, count:0}, slotRange:{start:0, count:0},
     order:Array.from({length:slots}, () => ({})),
     item:{o:mesh, m:material, group:null},
@@ -102,17 +108,32 @@ export function prepareInstanceRun(registry, list, start, camera) {
   const sided = material.side !== DoubleSide;
   const flip = sided && first.matrixWorld.determinant() < 0;
   const stop = Math.min(list.length, start + order.length);
-  let end = start, instances = 0;
+  let end = start, instances = 0, copies = first.count;
   while (end < stop) {
     const {o, m, group} = list[end];
     if (registry.get(o) !== batch || group || m !== material || !eligible(o, geometry, m, max) ||
         o.receiveShadow !== first.receiveShadow || instances + o.count > batch.capacity ||
         (sided && end !== start && (o.matrixWorld.determinant() < 0) !== flip)) break;
+    if (o.count !== copies) copies = 0;
     instances += o.count;
     end++;
   }
   if (end - start < 2) return 0;
   let offset = 0, matrixStart = instances, matrixEnd = 0, slotStart = instances, slotEnd = 0;
+  const slots = mesh.afTransformSlot;
+  slots.meshPerAttribute = copies || 1;
+  if (copies && !batch.repeated) {
+    // Seed every slot so extending a later equal run only changes its count.
+    for (let i = 0; i < order.length; i++) slots.array[i] = i;
+    slotStart = 0;
+    slotEnd = order.length;
+  } else if (!copies && slots.count < batch.capacity) {
+    // Grow once on the first irregular run. Keep this same buffer thereafter
+    // so alternating run lengths never churn GPU allocations or VAOs.
+    slots.array = new Uint8Array(batch.capacity);
+    slots.count = batch.capacity;
+    slots.setUsage(DynamicDrawUsage);
+  }
   for (let i = start; i < end; i++) {
     const slot = i - start, last = order[slot], o = list[i].o, a = o.instanceMatrix;
     const moved = last.offset !== offset || last.count !== o.count;
@@ -125,12 +146,14 @@ export function prepareInstanceRun(registry, list, start, camera) {
       last.array = a.array;
       last.version = a.version;
     }
-    if (moved) {
-      mesh.afTransformSlot.array.fill(slot, offset, offset + o.count);
-      last.offset = offset;
-      last.count = o.count;
+    if (!copies && (moved || batch.repeated)) {
+      slots.array.fill(slot, offset, offset + o.count);
       slotStart = Math.min(slotStart, offset);
       slotEnd = offset + o.count;
+    }
+    if (moved) {
+      last.offset = offset;
+      last.count = o.count;
     }
     offset += o.count;
     o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, o.matrixWorld);
@@ -143,6 +166,7 @@ export function prepareInstanceRun(registry, list, start, camera) {
   for (let i = end - start; i < batch.liveSlots; i++) order[i].offset = -1;
   // Slot indices are dense within this run, regardless of instance counts.
   batch.liveSlots = end - start;
+  batch.repeated = copies > 0;
   if (matrixEnd) markRange(mesh.instanceMatrix, batch.matrixRange, matrixStart, matrixEnd);
   if (slotEnd) markRange(mesh.afTransformSlot, batch.slotRange, slotStart, slotEnd);
   mesh.matrixWorld.copy(first.matrixWorld);
