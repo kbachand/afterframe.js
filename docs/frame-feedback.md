@@ -221,3 +221,59 @@ Carbon checks a WebGL 2 fence between submissions. Every poll has a zero driver 
 `waitForSubmission(signal, deadline)` is optional. It reports whether the GPU reached a marker after previously submitted work. The deadline is an absolute `performance.now()` time, defaulting to 140 ms from the call. A false result means completion was unconfirmed. It is safe to continue normal rendering when the context is healthy. This signal does not measure display presentation. Keep fences out of steady-state animation.
 
 Measure frame intervals on the already-running canvas alongside time to first complete frame on the new canvas. Compare the final pixels with an ordinary render at the same pose and resolution. Results depend on browser, driver and scene complexity.
+
+## Carbon network sensing
+
+Use `createCarbonNetwork` from the engine entry point to limit **optional** preload work. Start the visible scene and user-requested assets immediately. The policy never changes render resolution, lighting, meshes or textures.
+
+```js
+import {createCarbonNetwork} from './src/engine/index.js';
+
+const pending = [...optionalAssets];
+let active = 0;
+const network = createCarbonNetwork({onChange: pump});
+function pump() {
+  while (pending.length && active < network.read().parallel) {
+    const url = pending.shift();
+    active++;
+    fetch(url, {priority:'low'}).catch(() => {}).finally(() => {
+      active--;
+      pump();
+    });
+  }
+  if (!pending.length) network.dispose();
+}
+pump();
+// On view teardown, clear pending and call network.dispose().
+```
+
+| Mode | Maximum concurrent hints | Typical signal |
+| --- | ---: | --- |
+| defer | 0 | Offline, Save-Data, 2G/3G, RTT ≥450 ms or under 1.5 Mbps |
+| limited | 1 | Cellular, RTT ≥200 ms or under 4 Mbps |
+| normal | 4 | Unknown or moderate bandwidth |
+| fast | 8 | At least 8 Mbps without a stronger constraint |
+
+Without a callback, `read()` checks current browser hints on demand. With `onChange`, Carbon listens for link changes and observes existing same-origin resource timings. It discards cached, intercepted, tiny, stale and pre-handoff transfers. A rolling rate gives the newest sample 60% weight and expires after 30 seconds on the next read. Callbacks run when a signal changes the mode. Existing downloads may finish. Dispose the observer on teardown. No polling, speed-test downloads, persistent identifiers or analytics are involved.
+
+Transport and effective throughput are different signals. Browsers may withhold both. An effective type of 4G alone cannot identify cellular hardware. These limits guide application-issued hints. Browser caching, prioritization and module dependencies determine actual transfers.
+
+## Nonblocking animation feedback
+
+`createCarbonGate(gl)` holds at most one WebGL 2 fence. Use one gate per context for optional animation. Keep input, simulation and required renders independent of the gate.
+
+```js
+const gate = createCarbonGate(renderer.getContext());
+function animate(time) {
+  updateSimulation(time);
+  if (gate.ready(time)) {
+    renderer.render(scene, camera);
+    gate.submitted(time, monitor.level > 0);
+  }
+  requestAnimationFrame(animate);
+}
+```
+
+Polls have a zero timeout. After three clear observations the default cadence drops to one probe per 60 submissions. Pass pressure to re-arm sooner. A slow marker times out after 500 ms by default and enters a cooldown of the same length before retrying. Unsupported or failed probes allow drawing. Use `reset()` on suspension or context restoration and `dispose()` at teardown. Tune `probeEvery` from 1 to 600 and `maxWaitMs` from 16 to 5000. Keep the same clock for both calls.
+
+Custom standard-material extensions may set `material.boundedLights = true` only when a local light with exactly zero attenuation contributes nothing. This lets the fragment shader skip its response outside the light radius. Directional light evaluation is unchanged. The default for extensions is off and the program cache tracks live changes.
