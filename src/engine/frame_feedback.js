@@ -17,7 +17,7 @@ export function createFrameFeedback(gl, {
   if (!extended) maxScale = 1;
   if (!Number.isFinite(targetMs) || targetMs < 4 || targetMs > 100 ||
       !Number.isFinite(minScale) || minScale < .5 || minScale > 1 ||
-      !Number.isFinite(maxScale) || maxScale < 1 || maxScale > 1.5 ||
+      !Number.isFinite(maxScale) || maxScale < 1 || maxScale > 2 ||
       !Number.isInteger(sampleEvery) || sampleEvery < 1 || sampleEvery > 60 ||
       typeof clock !== 'function') throw new RangeError('Invalid frame feedback options');
   const port = joinCarbonGroup(group);
@@ -27,8 +27,13 @@ export function createFrameFeedback(gl, {
   let frames, recovery, cooldown, revision = 0, reason, pending, age, unavailable;
   const values = Object.create(null);
   const adaptive = maxScale > 1, names = extended ? qualityTracks : tracks;
-  let healthyWindows, backoff, spike, seenGPU;
-  const factor = tier => tier === 2 ? maxScale : tier === 1 ? (1 + maxScale) * .5 : 1;
+  let healthyWindows, backoff, spike, seenGPU, rung;
+  // The public tier keeps its three states. Above 1.5x, spend only
+  // independently measured GPU headroom in at most two further steps.
+  const normal = Math.min(maxScale,1.5);
+  const steps = maxScale > 1.75 ? 4 : maxScale > 1.5 ? 3 : 2;
+  const factor = step => step > 2 ? Math.min(maxScale,1 + step*.25) :
+    step === 2 ? normal : step === 1 ? (1 + normal)*.5 : 1;
   function interrupt() {
     healthyWindows = recovery = 0;
     clear();
@@ -50,6 +55,7 @@ export function createFrameFeedback(gl, {
     unavailable = active = false;
     previous = undefined;
     frames = recovery = cooldown = healthyWindows = backoff = 0;
+    rung = 0;
     seenGPU = false;
     reason = 'steady';
     clear();
@@ -105,11 +111,12 @@ export function createFrameFeedback(gl, {
     // A promoted pass gives back its extra pixels before invoking the
     // ordinary pressure policy. Ignore a single missed frame. Never promote
     // on a capped cadence just because the GPU happens to be idle.
-    const retreat = adaptive && values.tier > 0 &&
-      (slow || misses > count * .2 || busyGPU || (valid && values.gpuLoad > .84));
+    const retreat = adaptive && rung > 0 &&
+      (slow || misses > count * .2 || busyGPU || (valid && values.gpuLoad > .84) ||
+       (rung > 2 && (!valid || values.gpuLoad > .65 || misses > count*.1)));
     if (retreat) {
       if (!slow) reason = busyGPU || values.gpuLoad > .84 ? 'gpu' : 'cadence';
-      values.tier--;
+      rung = rung > 2 ? 2 : rung - 1;
       healthyWindows = recovery = 0;
       backoff = 8;
     } else if (slow) {
@@ -125,13 +132,14 @@ export function createFrameFeedback(gl, {
     values.fillPressure = Math.min(values.fillPressure, values.pressure);
     values.scale = values.fillPressure === 1 ? minScale : 1 - values.fillPressure * (1 - minScale);
     if (extended) {
-      const step = values.tier;
-      const ratio = factor(Math.min(2, step + 1)) / factor(step);
+      const step = rung;
+      const ratio = factor(Math.min(steps, step + 1)) / factor(step);
       const projected = values.gpuLoad * ratio * ratio;
       values.headroom = Math.max(0, 1 - Math.max(values.cpuLoad, projected, misses / count));
       // A timer-less browser needs six clean windows per step. A recently
       // disjoint timer may not masquerade as a new timer-less device.
-      const spare = adaptive && !old && !values.level && !retreat && !backoff && !spike && step < 2 &&
+      const spare = adaptive && !old && !values.level && !retreat && !backoff && !spike && step < steps &&
+        (step < 2 || (valid && projected < .48 && values.cpuLoad < .4 && misses === 0)) &&
         misses <= count * .05 && values.frameMs <= targetMs * 1.04 &&
         values.cpuLoad < (valid ? .55 : .4) && (valid ? projected < .66 : !seenGPU && (!gl || unavailable));
       if (backoff && !retreat) backoff--;
@@ -140,11 +148,12 @@ export function createFrameFeedback(gl, {
         // Stagger optional supersampling. Neighbours can deny extra pixels,
         // never lower this view's authored resolution or skip a frame.
         if (!activeFrame || !port || port.promote(targetMs, projected)) {
-          values.tier++;
+          rung++;
           healthyWindows = 0;
         }
       }
-      values.scale *= factor(values.tier);
+      values.tier = Math.min(2,rung);
+      values.scale *= factor(rung);
     }
     if (values.level !== old) cooldown = 850;
     revision++;

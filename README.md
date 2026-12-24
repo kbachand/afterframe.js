@@ -26,7 +26,7 @@ The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the 
 
 ## Adaptive rendering
 
-[Carbon network sensing](docs/frame-feedback.md#carbon-network-sensing) adjusts background downloads as connectivity changes. [GPU feedback](docs/frame-feedback.md#nonblocking-animation-feedback) lets an animation coalesce frames while the previous submission is busy. Both keep visual quality under application control.
+[Adaptive detail](docs/frame-feedback.md#adaptive-detail-for-small-surfaces) gives small canvases extra samples when measurements allow. The same controller can size a direct renderer, an HDR pass and its visible output. [Carbon network sensing](docs/frame-feedback.md#carbon-network-sensing) exposes a reusable vector for optional downloads as connectivity changes. [GPU feedback](docs/frame-feedback.md#nonblocking-animation-feedback) lets an animation coalesce frames while the previous submission is busy. Both keep visual quality under application control.
 
 [Carbon Fiber](docs/frame-feedback.md#carbon-fiber) uses frame cadence, CPU time and asynchronous GPU readings to raise a pass from LITE through BALANCED to HIGH when the device has room. A single vector graph can feed sampling decisions into shader controls and individual mesh instances. You choose the starting quality, allocation ceiling and which visual details can change.
 

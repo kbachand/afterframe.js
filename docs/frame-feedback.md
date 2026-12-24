@@ -59,12 +59,50 @@ Use a writable `Float32Array(3)` for `material.uniforms.surface.value` and a sin
 
 The graph exposes `headroom` and `tier` alongside the original timing channels. The name `carbon` is reserved for the four-component control vector. Read `fiber.monitor.signals.sample(0)` for diagnostics. For an external timing source, feed `fiber.monitor.record(intervalMs, cpuMs, gpuMs)` and call `fiber.sync()` before drawing. Use only one timing source.
 
+### Adaptive detail for small surfaces
+
+Use `createDetailBudget` to map the first lane of Carbon's control vector into pixel ratios. The budget retains its four numbers and caches display bounds until the extent, device scale or intermediate sample count changes. The first frame uses the application ratio. Extra resolution needs sustained headroom. A browser without timers can still increase its resolution up to 1.5× when it meets the stricter cadence requirements.
+
+```js
+import {createCarbonFiber, createDetailBudget, watchDisplayDensity} from './src/engine/index.js';
+
+const budget = createDetailBudget(renderer.profile, {
+  ratioCap: 1.5, fineDetail: true, composite: true
+});
+const fiber = createCarbonFiber(renderer.gl, {maxScale: budget.maxScale});
+const stop = watchDisplayDensity(() => {
+  fiber.reset();
+  invalidate(); // Request one frame on the application's existing clock.
+});
+
+function draw(time, width, height) {
+  if (width <= 0 || height <= 0 || !fiber.begin(time)) return;
+  try {
+    const [scene, output] = budget.sample(fiber.values[0], width, height,
+      devicePixelRatio, composer.readBuffer.samples);
+    if (width !== renderer.width || height !== renderer.height || output !== renderer.getPixelRatio())
+      renderer.setDrawingBufferSize(width, height, output);
+    if (width !== composer.width || height !== composer.height || scene !== composer.pixelRatio)
+      composer.setSize(width, height, scene);
+    composer.render();
+  } finally { fiber.end(); }
+}
+
+// Call stop() and fiber.dispose() on teardown.
+```
+
+The result contains the scene ratio, visible output ratio, effective multiplier and base ratio in that order. Read it before the next call. For a direct canvas omit `composite` and the sample argument, and use the output ratio for the renderer alone. Pass zero samples for a single-sample intermediate target. A composited view can reduce the internal ratio while keeping a clear output canvas. Promotions raise both ratios together. Size a composer and its passes once with `composer.setSize(width, height, ratio)` instead of resizing the previous extent first.
+
+The ceiling is 1.25× on compact profiles, 1.12× at one reported core or 1 GiB and 1.5× otherwise. Set `software: true` for a known software renderer to turn off increases. Low fragment precision and small maximum surface dimensions also prevent increases. `fineDetail: true` lets a capable profile request up to 2×. Beyond 1.5× each step requires three more windows with live GPU readings, zero missed intervals, projected GPU load below 48% and CPU load below 40%. The HIGH tier stays 2. The scale lane carries the finer increments. A missing GPU window or elevated load releases the extra steps.
+
+Small surfaces can supersample a standard display. High-density displays use at most 3× for extra detail. The planner accounts for area, both axes, multisampling and an optional intermediate colour/depth set. It reserves additional space for compositing. These bounds limit increases. Keep the renderer's pixel limits enabled for the base image. Recreate the budget when a context is restored. A bandwidth change should affect optional downloads independently of local image quality.
+
 ### How promotion works
 
 - Require three clean windows with usable GPU readings. Estimate the next GPU cost using the square of the change in scale. The projected load must stay below 66% and measured CPU load below 55%. A long spike or a missed cadence breaks the streak.
 - Without GPU timers, require six clean windows and CPU load below 40%. Missing readings after a previously valid timer cannot count as new headroom. CPU duration and GPU elapsed time describe work on the current page. Neither measures system-wide utilization.
 - A busy GPU or repeated missed intervals gives back an extra step before the normal overload policy cuts below baseline. After stepping down, eight windows must pass before a new promotion streak. Caps, app pauses and driver behavior can still affect frame pacing.
-- The upper multiplier accepts 1–1.5. A value of 1 keeps promotion off. Plain `createFrameFeedback(gl)` retains the previous one-way scale range and signal list. Pass an explicit `maxScale` to opt into the extended signals without a node connection.
+- The upper multiplier accepts 1–2. A value of 1 keeps promotion off. Plain `createFrameFeedback(gl)` retains the previous one-way scale range and signal list. Pass an explicit `maxScale` to opt into the extended signals without a node connection.
 
 ## Commit the viewport and scale together
 
@@ -232,8 +270,9 @@ import {createCarbonNetwork} from './src/engine/index.js';
 const pending = [...optionalAssets];
 let active = 0;
 const network = createCarbonNetwork({onChange: pump});
-function pump() {
-  while (pending.length && active < network.read().parallel) {
+function pump(_policy, lanes = network.sample()) {
+  const parallel = lanes[0];
+  while (pending.length && active < parallel) {
     const url = pending.shift();
     active++;
     fetch(url, {priority:'low'}).catch(() => {}).finally(() => {
@@ -254,7 +293,33 @@ pump();
 | normal | 4 | Unknown or moderate bandwidth |
 | fast | 8 | At least 8 Mbps without a stronger constraint |
 
-Without a callback, `read()` checks current browser hints on demand. With `onChange`, Carbon listens for link changes and observes existing same-origin resource timings. It discards cached, intercepted, tiny, stale and pre-handoff transfers. A rolling rate gives the newest sample 60% weight and expires after 30 seconds on the next read. Callbacks run when a signal changes the mode. Existing downloads may finish. Dispose the observer on teardown. No polling, speed-test downloads, persistent identifiers or analytics are involved.
+`network.read()` still returns a frozen `{mode, parallel}` policy. For queues or numeric consumers, `network.sample()` refreshes and returns the same four-lane `Float32Array` each time. Treat the array as borrowed. Copy it if you need a historical snapshot or plan to transfer it to a worker. Each consumer has its own array.
+
+| Lane | Graph track | Meaning |
+| --- | --- | --- |
+| 0 | `parallel` | Maximum number of optional transfers for the queue |
+| 1 | `mbps` | Recent passive rate, then browser downlink hint, or zero if unknown |
+| 2 | `rttMs` | Browser round-trip estimate in milliseconds, or zero if unknown |
+| 3 | `measured` | 1 when the rate comes from recent resource timing, otherwise 0 |
+
+Use lane 0 for admission decisions. A fast transfer can coincide with Save-Data or a metered link. To check a single optional download, `sampleCarbonNetwork()` returns a fresh vector without starting an observer. Both APIs use an active estimate when available.
+
+With `onChange(policy, lanes)`, subscriptions in the same engine module and host share a single listener set and resource observer. Each queue receives a callback when its mode changes. Coordinate a single queue if several views share one transfer limit. Existing transfers may finish. Dispose each subscription on teardown to release the observer and pending expiry timer after the last subscriber leaves.
+
+Carbon discards cached, intercepted, cross-origin, tiny, stale and pre-handoff transfers. The rolling rate gives the newest sample 60% weight. A single timeout expires the estimate after 30 seconds without another usable transfer, so a deferred queue can resume even when no further assets arrive. Reads also check freshness, including when the browser delays timers. There is no polling, speed-test download, persistent identifier or analytics upload.
+
+To use the same signals with a compiled graph, connect `network.signals` once and sample on demand or on policy changes. Skip this adapter for queues that only need lane 0.
+
+```js
+import {compileVectorGraph, createNodeFiber} from './src/engine/index.js';
+
+const graph = compileVectorGraph(network.signals, {
+  link: {op:'vec', args:['parallel', 'mbps', 'rttMs', 'measured']}
+});
+const cell = {value:new Float32Array(4)};
+const fiber = createNodeFiber(graph, {link:{cell}});
+fiber.sample(0);
+```
 
 Transport and effective throughput are different signals. Browsers may withhold both. An effective type of 4G alone cannot identify cellular hardware. These limits guide application-issued hints. Browser caching, prioritization and module dependencies determine actual transfers.
 
