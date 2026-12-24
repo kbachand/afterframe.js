@@ -1,9 +1,11 @@
 import {loadTimeline} from '../../src/animation.mjs';
 import {
-  AdditiveBlending, CircleGeometry, DirectionalLight, Float32BufferAttribute, Group, HemisphereLight,
+  CircleGeometry, DirectionalLight, Float32BufferAttribute, Group, HemisphereLight,
   InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera,
   RoundedBoxGeometry, Scene, SphereGeometry, TorusGeometry, Vector2, compileVectorGraph, createNodeFiber
 } from '../../src/engine/index.js';
+
+import {createRipples, finishField} from './ripples.mjs';
 
 const size = 7, count = size * size, duration = 12000;
 
@@ -28,7 +30,10 @@ function score() {
     const height = 'lift' + i;
     tracks[height] = keys(Array.from({length: 49}, (_, step) => {
       const t = Math.PI * 2 * (step % 48) / 48;
-      return 1.47 + .7 * Math.sin(t * 2 + .85 * x - .5 * z) + .32 * Math.cos(t * 3 + z + x * .4);
+      const wave = .7 * Math.sin(t * 2 + .85 * x - .5 * z) + .32 * Math.cos(t * 3 + z + x * .4);
+      // Ease each lamp into its recess, then lift it clear of the brass rim.
+      const level = Math.max(0, Math.min(1, (wave + .76) / 1.72));
+      return .075 + 2.28 * level * level * (3 - 2 * level);
     }), 'linear');
     fibers.push({tracks: ['axis' + x, height, 'axis' + z], slot: height});
   }
@@ -94,13 +99,13 @@ export function createSculpture() {
   const globes = field(new SphereGeometry(.31, 24, 14), opal);
   const profile = [[0,-.34],[.15,-.32],[.26,-.23],[.325,-.12],[.33,-.065],[.30,-.06]];
   const cups = field(new LatheGeometry(profile.map(([x, y]) => new Vector2(x, y)), 24), brass);
-  const rings = field(new TorusGeometry(.29, .022, 6, 24).rotateX(Math.PI / 2), brass);
+  const rings = field(new TorusGeometry(.349, .024, 8, 32).rotateX(Math.PI / 2), brass);
   const disk = new CircleGeometry(.47, 24).rotateX(-Math.PI / 2);
   const gradient = new Float32Array(disk.attributes.position.count * 3);
   gradient.fill(1, 0, 3);
   disk.setAttribute('color', new Float32BufferAttribute(gradient, 3));
   const reflection = new MeshBasicMaterial({vertexColors: true, transparent: true, opacity: .24,
-    blending: AdditiveBlending, depthWrite: false});
+    depthWrite: false});
   const pools = field(disk, reflection);
 
   // One position drives both parts of a lamp. The same linear RGB sample
@@ -121,6 +126,8 @@ export function createSculpture() {
       {mesh: cups, instance: i, property: 'position'}
     ];
   }
+  finishField(opal, brass, slate, reflection);
+  const ripples = createRipples(camera, table, globes, cups, pools, size);
   const fiber = createNodeFiber(timeline, slots);
   const daylight = daylightRig(sun, sky, rim, opal, reflection);
 
@@ -139,6 +146,6 @@ export function createSculpture() {
     });
     for (const material of [brass, slate, opal, reflection]) material.dispose();
   }
-  return {scene, camera, timeline, fiber, daylight, frame, dispose, table, globes, cups, brass, opal, reflection,
+  return {scene, camera, timeline, fiber, daylight, frame, dispose, ripples, table, globes, cups, brass, opal, reflection,
     sun, sky, rim};
 }

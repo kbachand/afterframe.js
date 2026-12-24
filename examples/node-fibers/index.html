@@ -8,7 +8,7 @@
   <style>
     :root { color-scheme: dark; background: #080d16; color: #fff8e9; font-family: system-ui, sans-serif; }
     * { box-sizing: border-box; }
-    body { margin: 0 auto; display: grid; width: min(100%, 1500px); min-height: 100svh; grid-template-rows: auto 1fr auto;
+    body { margin: 0 auto; display: grid; width: min(100%, 1500px); min-height: 100svh; grid-template-rows: auto 1fr auto auto;
       padding: clamp(20px, 4vmin, 50px) clamp(20px, 6vw, 90px); }
     header, footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
     h1, p { margin: 0; }
@@ -31,12 +31,24 @@
     main::before { background: radial-gradient(ellipse closest-side, #1c334b, #122237 60%, transparent); }
     main::after { opacity: calc(1 - var(--altitude, 1));
       background: radial-gradient(ellipse closest-side at 44% 50%, #633622, #362234 55%, transparent); }
-    canvas { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; }
+    canvas, .phase-touch { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+    canvas { z-index: 1; }
+    .phase-touch { z-index: 2; appearance: none; padding: 0; border: 0; border-radius: 0;
+      background: transparent; touch-action: pan-y pinch-zoom; cursor: crosshair; -webkit-tap-highlight-color: transparent; }
+    .phase-touch:disabled { pointer-events: none; }
+    .phase-touch:focus-visible { outline-offset: -3px; }
+    #touch-hint { display: flex; align-items: center; justify-content: center; gap: 8px;
+      text-align: center; padding: 6px 0 14px; font-size: 13px; }
+    #touch-hint svg { flex: none; color: #e8bd85; }
+    main:has(.phase-touch:disabled) + #touch-hint { visibility: hidden; }
+    #touch-hint .keyboard { display: none; }
+    main:has(.phase-touch:focus-visible) + #touch-hint .pointer { display: none; }
+    main:has(.phase-touch:focus-visible) + #touch-hint .keyboard { display: inline; }
     #notice { position: absolute; top: 50%; width: 100%; text-align: center; z-index: 2; }
     footer { border-top: 1px solid #2a3547; padding-top: 20px; gap: clamp(12px, 3vw, 36px); }
-    button { border: 0; border-radius: 24px; min-width: 98px; min-height: 44px; background: #f5deb9;
+    #toggle { border: 0; border-radius: 24px; min-width: 98px; min-height: 44px; background: #f5deb9;
       color: #161f2c; font-size: 15px; font-weight: 600; cursor: pointer; }
-    button:hover { background: #fff5df; }
+    #toggle:hover { background: #fff5df; }
     :focus-visible { outline: 2px solid #8adaff; outline-offset: 4px; }
     input { flex: 1; min-width: 48px; margin: 0; height: 44px; accent-color: #efd2a1; cursor: pointer; }
     time { font-size: 14px; white-space: nowrap; }
@@ -46,7 +58,7 @@
       .sun { width: 100%; max-width: none; }
       main { margin-inline: -16px; }
       footer { padding-top: 12px; }
-      button { min-width: 76px; }
+      #toggle { min-width: 76px; }
       time span { display: none; }
     }
   </style>
@@ -63,9 +75,19 @@
     </div>
   </header>
   <main>
-    <canvas aria-label="A wave of opal lamps floats above a rotating slate and brass table"></canvas>
+    <canvas aria-label="Opal lamps rising from brass sockets in a rotating slate table"></canvas>
+    <button class="phase-touch" type="button" aria-label="Send a ripple through the lamps" aria-describedby="touch-hint" disabled></button>
     <p id="notice" role="status">Preparing the lights…</p>
   </main>
+  <p id="touch-hint">
+    <svg width="22" height="18" viewBox="0 0 22 18" fill="none" stroke="currentColor" aria-hidden="true">
+      <ellipse cx="11" cy="10" rx="10" ry="5.5" opacity=".55"/>
+      <ellipse cx="11" cy="10" rx="5.5" ry="2.75"/>
+      <circle cx="11" cy="9.5" r="1.25" fill="currentColor" stroke="none"/>
+    </svg>
+    <span class="pointer">Tap or drag across the lamps to send a ripple.</span>
+    <span class="keyboard">Press Enter or Space to send a ripple.</span>
+  </p>
   <footer>
     <button type="button" id="toggle" disabled>Play</button>
     <input id="seek" aria-label="Timeline in milliseconds" type="range" min="0" max="12000" step="1" value="0" disabled>
