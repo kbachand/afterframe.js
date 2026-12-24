@@ -399,7 +399,13 @@ test('physical variants follow live sheen and coat and retain custom lighting ho
   assert.equal(source(),baseline);
   m.onBeforeCompile=recipe=>{recipe.fragmentShader+='\n// custom extension';};
   m.needsUpdate=true;
-  assert.doesNotMatch(source(),/#define AF_(?:SKIP_COAT|SKIP_SHEEN|BOUNDED_LIGHTS|STOCK_LIGHTING) 1/);
+  const custom=source();
+  assert.doesNotMatch(custom,/#define AF_(?:SKIP_COAT|SKIP_SHEEN|BOUNDED_LIGHTS|STOCK_LIGHTING) 1/);
+  m.boundedLights=true;
+  assert.match(source(),/#define AF_BOUNDED_LIGHTS 1/);
+  assert.doesNotMatch(source(),/#define AF_STOCK_LIGHTING 1/);
+  m.boundedLights=false;
+  assert.equal(source(),custom);
   assert.equal(submit().length,1);
 });
 

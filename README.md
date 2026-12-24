@@ -26,6 +26,8 @@ The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the 
 
 ## Adaptive rendering
 
+[Carbon network sensing](docs/frame-feedback.md#carbon-network-sensing) adjusts background downloads as connectivity changes. [GPU feedback](docs/frame-feedback.md#nonblocking-animation-feedback) lets an animation coalesce frames while the previous submission is busy. Both keep visual quality under application control.
+
 [Carbon Fiber](docs/frame-feedback.md#carbon-fiber) uses frame cadence, CPU time and asynchronous GPU readings to raise a pass from LITE through BALANCED to HIGH when the device has room. A single vector graph can feed sampling decisions into shader controls and individual mesh instances. You choose the starting quality, allocation ceiling and which visual details can change.
 
 [Shared Carbon feedback](docs/frame-feedback.md#share-gpu-feedback-across-canvases) spreads GPU timing queries across active charts and scenes. It checks their combined costs before granting extra pixels to a view. Each canvas keeps its own render loop.

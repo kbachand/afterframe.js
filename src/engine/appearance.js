@@ -15,7 +15,7 @@ class Material extends EventDispatcher {
     Object.assign(this,{type,name:'',version:0,color:new Color(0xffffff),emissive:new Color(0),emissiveIntensity:1,
       transparent:false,opacity:1,alphaTest:0,side:K.FrontSide,shadowSide:null,roughness:1,metalness:0,
       depthWrite:true,depthTest:true,colorWrite:true,visible:true,vertexColors:false,flatShading:false,
-      solidCoverage:false,depthPrepass:false,
+      solidCoverage:false,depthPrepass:false,boundedLights:false,
       blending:K.NormalBlending,blendingEnabled:true,toneMapped:true,fog:true,polygonOffset:false,
       polygonOffsetFactor:0,polygonOffsetUnits:0,wireframe:false,normalScale:new Vector2(1,1),bumpScale:1,
       clearcoat:0,clearcoatRoughness:0,transmission:0,thickness:0,ior:1.5,envMapIntensity:1,

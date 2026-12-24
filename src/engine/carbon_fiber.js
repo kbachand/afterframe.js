@@ -41,6 +41,76 @@ export async function waitForSubmission(gl,signal,deadline) {
   }
 }
 
+// Probe at the start of a continuous animation, then only occasionally on a
+// fast device. A slow submission keeps one marker until it retires. The host
+// keeps the latest simulation state and retries on its own animation clock.
+export function createCarbonGate(gl, {probeEvery = 60, maxWaitMs = 500} = {}) {
+  if (!Number.isInteger(probeEvery) || probeEvery < 1 || probeEvery > 600 ||
+      !Number.isFinite(maxWaitMs) || maxWaitMs < 16 || maxWaitMs > 5000) {
+    throw new RangeError('Invalid Carbon gate limits');
+  }
+  const supported = !!(gl?.fenceSync && gl.clientWaitSync && gl.deleteSync && gl.isContextLost);
+  let fence, since, retryAt = -Infinity, skip = 0, clean = 0, busy = false, disabled = !supported, disposed = false;
+  function release() {
+    if (fence) {
+      try { gl.deleteSync(fence); } catch { /* Context already gone. */ }
+      fence = null;
+    }
+  }
+  function reset() {
+    release();
+    clean = skip = 0;
+    disabled = !supported;
+    retryAt = -Infinity;
+    busy = false;
+  }
+  function unavailable() {
+    release();
+    disabled = true;
+    return true;
+  }
+  function ready(time) {
+    if (!fence) return true;
+    try {
+      if (!Number.isFinite(time) || time < since - maxWaitMs || gl.isContextLost()) return unavailable();
+      const status = gl.clientWaitSync(fence, 0, 0);
+      if (status === gl.TIMEOUT_EXPIRED) {
+        if (time - since >= maxWaitMs) {
+          // A long first frame need not disable sensing for the whole visit.
+          reset();
+          retryAt = time + maxWaitMs;
+          return true;
+        }
+        busy = true;
+        clean = 0;
+        return false;
+      }
+      if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED) return unavailable();
+      release();
+      busy = false;
+      if (++clean >= 3) skip = probeEvery - 1;
+      return true;
+    } catch { return unavailable(); }
+  }
+  function submitted(time, pressure = false) {
+    if (disabled || disposed || fence || time < retryAt || !Number.isFinite(time)) return;
+    if (pressure) clean = skip = 0;
+    if (skip) { skip--; return; }
+    try {
+      if (gl.isContextLost()) return;
+      // Presentation flushes the context. Never force a round trip or a
+      // second flush in an animation loop.
+      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      since = time;
+      if (!fence) unavailable();
+    } catch { unavailable(); }
+  }
+  return Object.freeze({ready, submitted, reset,
+    get busy() { return !disabled && busy; },
+    dispose() { reset(); disposed = true; }
+  });
+}
+
 // Extend plain records without executing accessors or masking invalid
 // prototypes before the vector compiler validates its inputs.
 function withControl(record, control) {
