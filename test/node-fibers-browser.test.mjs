@@ -60,6 +60,36 @@ test('the daylight graph raises and cools the sun independently of a paused wave
   assert.throws(() => daylight.sample(0), /disconnected/i);
 });
 
+test('overlapping touches follow the rotating table and settle back to the exact fiber pose', () => {
+  const model = createSculpture();
+  const {fiber, globes, cups, ripples} = model;
+  try {
+    model.frame(1.12);
+    fiber.sample(1900);
+    const initial = globes.instanceMatrix.array.slice();
+    const first = {x:.32,y:.45,seq:1,drag:false};
+    ripples.apply(first,0,false);
+    const frozen = globes.instanceMatrix.array.slice();
+    assert.notDeepEqual(frozen,initial);
+    assert.deepEqual(frozen,cups.instanceMatrix.array);
+    fiber.sample(1900);
+    ripples.apply(first,0,false);
+    assert.deepEqual(frozen,globes.instanceMatrix.array);
+    for (let seq=2;seq<40;seq++) {
+      fiber.sample(1900+seq*32);
+      ripples.apply({x:(seq%13)/13,y:.48,seq,drag:seq%5!==0},seq*32,true);
+      assert.deepEqual(globes.instanceMatrix.array,cups.instanceMatrix.array);
+      assert(globes.instanceColor.array.every(Number.isFinite));
+    }
+    fiber.sample(1900);
+    ripples.apply(undefined,4000,true);
+    assert.deepEqual(globes.instanceMatrix.array,initial);
+    assert(globes.instanceColor.array.every(x=>x===1));
+  } finally {
+    model.dispose();
+  }
+});
+
 const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
 if (root) test('node fibers match direct scene writes in the final WebGL framebuffer', {timeout: 60000}, async t => {
   const {chromium, firefox, webkit} = createRequire(resolve(root, 'package.json'))('playwright');
@@ -75,7 +105,7 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin ||
-          !/^\/(examples\/node-fibers\/(index\.html|main\.mjs|sculpture\.mjs)|src\/(engine\/)?[\w-]+\.m?js)$/.test(url.pathname)) {
+          !/^\/(examples\/node-fibers\/(index\.html|main\.mjs|sculpture\.mjs|ripples\.mjs|touch\.mjs)|src\/(engine\/)?[\w-]+\.m?js)$/.test(url.pathname)) {
         return route.abort();
       }
       const body = await readFile(new URL('..' + url.pathname, import.meta.url));
@@ -148,7 +178,9 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
           model.opal.emissiveIntensity = model.reflection.opacity = .43 + (.08 - .43) * day;
         }
         const ref = createSculpture();
-        ref.frame(width / height);
+        const canvas = document.querySelector('canvas');
+        const aspect = typeof OffscreenCanvas === 'undefined' ? canvas.clientWidth / canvas.clientHeight : width / height;
+        ref.frame(aspect);
         const translation = new Matrix4(), frames = [];
         let first, previous, lastTime;
         for (const [time, hour] of [[0, 560], [6143, 560], [1812, 560], [1812, 0], [1812, 1000], [12000, 560]]) {
@@ -190,7 +222,7 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
           lastTime = time;
         }
         ref.dispose();
-        return {width, height, frames, error: gl.getError(), overflow: document.body.scrollWidth > innerWidth};
+        return {width, height, displayWidth:canvas.clientWidth, frames, error: gl.getError(), overflow: document.body.scrollWidth > innerWidth};
       }, name === 'webkit');
       t.diagnostic(JSON.stringify(result));
       assert.equal(result.error, 0);
@@ -209,9 +241,34 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
 
     const desktop = await compare();
     await page.setViewportSize({width: 390, height: 844});
-    await page.waitForFunction(() => document.querySelector('canvas').width === document.querySelector('canvas').clientWidth);
+    await page.waitForFunction(async () => {
+      const canvas = document.querySelector('canvas');
+      if (typeof OffscreenCanvas !== 'undefined') return canvas.width === canvas.clientWidth;
+      const {camera} = (await import('./main.mjs')).player.sculpture;
+      return Math.abs(camera.right / camera.top - canvas.clientWidth / canvas.clientHeight) < .001;
+    });
     const mobile = await compare();
-    assert(mobile.width < desktop.width);
+    assert(mobile.displayWidth < desktop.displayWidth);
+    if (await page.evaluate(() => typeof OffscreenCanvas !== 'undefined')) assert(mobile.width < desktop.width);
+    else assert.equal(mobile.width, desktop.width);
+    const surface = page.locator('.phase-touch'), canvas = page.locator('canvas');
+    async function change(action) {
+      const before = await canvas.screenshot();
+      const revision = await page.evaluate(async () => (await import('./main.mjs')).player.sculpture.globes.instanceColor.version);
+      await action();
+      await page.waitForFunction(async previous =>
+        (await import('./main.mjs')).player.sculpture.globes.instanceColor.version > previous, revision, {timeout:5000});
+      // A worker or compositor can present the updated frame later than the GPU upload.
+      for (let frame = 0; frame < 10; frame++) {
+        if (!before.equals(await canvas.screenshot())) return;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      }
+      assert.fail('The displayed lamps did not change');
+    }
+    await change(() => surface.click());
+    await change(() => surface.press('Enter'));
+    assert.equal(await page.textContent('#clock'), '12.00');
+    assert.equal(await page.textContent('#toggle'), 'Play');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

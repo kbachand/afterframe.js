@@ -4,7 +4,11 @@
 
 ## Try Phase Field
 
-Run `python -m http.server 8000 --bind 127.0.0.1` at the repository root and open [Phase Field](http://127.0.0.1:8000/examples/node-fibers/) in a WebGL 2 browser. Pause and scrub backwards. Each of 49 lamps should stay seated in its brass cradle as the turntable rotates. The glass and its pool of light share one color signal.
+Run `python -m http.server 8000 --bind 127.0.0.1` at the repository root and open [Phase Field](http://127.0.0.1:8000/examples/node-fibers/) in a WebGL 2 browser. Tap or click a lamp, drag across the array, or focus the sculpture and press Enter or Space. Touch gestures leave vertical scrolling and pinch zoom available. With playback paused or reduced motion enabled, each touch creates a stationary wave. Play resumes motion from that shape.
+
+[Pointer input](../examples/node-fibers/touch.mjs) is normalized against the visible surface. [The effect](../examples/node-fibers/ripples.mjs) projects the moving lamp centres into the camera to choose a source, then propagates at most six impulses in table space. The playhead can loop or seek without reversing a pulse. Each frame starts from the timeline pose, so displacements never accumulate. The glass and its brass cup move together, dipping into the dark socket and floating clear of the rim.
+
+The glass uses a view-dependent studio reflection and a tinted interior. A local contact shadow follows the sun. Instance colours carry the response into the opal and its socket without a full-screen glow pass, extra lights or additional draw calls. The reflection is an analytic approximation of a studio environment.
 
 Use **Sun elevation** to move the sun independently. The [program](../examples/node-fibers/sculpture.mjs) combines the lamp timeline with a [vector graph](vector-graphs.md) for the light rig. The timeline supplies numbers. Your JavaScript chooses which objects can receive them. The [player](../examples/node-fibers/main.mjs) owns playback, resizing, reduced motion and recovery after context loss.
 
