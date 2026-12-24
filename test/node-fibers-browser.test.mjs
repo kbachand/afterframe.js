@@ -90,6 +90,39 @@ test('overlapping touches follow the rotating table and settle back to the exact
   }
 });
 
+test('the opal, turned copper and recessed pads share one deterministic, disposable surface map', () => {
+  const model = createSculpture();
+  const {globes, cups, copper, reflection, opal, table} = model;
+  const pools = table.children.find(item => item.material === reflection);
+  assert.equal(pools.instanceMatrix, globes.instanceMatrix);
+  assert.equal(cups.instanceColor, globes.instanceColor);
+  assert.equal(table.children.filter(item => item.isInstancedMesh).length, 4);
+  function shaders(material) {
+    const shader = {uniforms:{}, vertexShader:'#include <begin_vertex>',
+      fragmentShader:'#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <opaque_fragment>'};
+    material.onBeforeCompile(shader);
+    return shader;
+  }
+  const map = shaders(opal).uniforms.grainMap.value;
+  let disposed = 0;
+  map.addEventListener('dispose', () => { disposed++; });
+  const peer = createSculpture();
+  try {
+    assert.equal(map.generateMipmaps, true);
+    assert.equal(map.image.data.byteLength, 128*128*4);
+    assert.deepEqual(map.image.data, shaders(peer.opal).uniforms.grainMap.value.image.data);
+    assert.equal(shaders(reflection).uniforms.grainMap.value, map);
+    assert.equal(shaders(copper).uniforms.grainMap.value, map);
+    assert.equal(shaders(copper).uniforms.lampTint.value, opal.color);
+    assert.equal(opal.roughness, .26);
+    assert.match(shaders(opal).fragmentShader, /totalSpecular/);
+  } finally {
+    model.dispose();
+    peer.dispose();
+  }
+  assert.equal(disposed, 1);
+});
+
 const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
 if (root) test('node fibers match direct scene writes in the final WebGL framebuffer', {timeout: 60000}, async t => {
   const {chromium, firefox, webkit} = createRequire(resolve(root, 'package.json'))('playwright');
@@ -105,7 +138,7 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin ||
-          !/^\/(examples\/node-fibers\/(index\.html|main\.mjs|sculpture\.mjs|ripples\.mjs|touch\.mjs)|src\/(engine\/)?[\w-]+\.m?js)$/.test(url.pathname)) {
+          !/^\/(examples\/node-fibers\/(index\.html|main\.mjs|sculpture\.mjs|ripples\.mjs|finishes\.mjs)|src\/(engine\/)?[\w-]+\.m?js)$/.test(url.pathname)) {
         return route.abort();
       }
       const body = await readFile(new URL('..' + url.pathname, import.meta.url));
@@ -241,12 +274,28 @@ if (root) test('node fibers match direct scene writes in the final WebGL framebu
 
     const desktop = await compare();
     await page.setViewportSize({width: 390, height: 844});
-    await page.waitForFunction(async () => {
+    await page.evaluate(async previousWidth => {
       const canvas = document.querySelector('canvas');
-      if (typeof OffscreenCanvas !== 'undefined') return canvas.width === canvas.clientWidth;
-      const {camera} = (await import('./main.mjs')).player.sculpture;
-      return Math.abs(camera.right / camera.top - canvas.clientWidth / canvas.clientHeight) < .001;
-    });
+      const {renderer, sculpture: {camera}} = (await import('./main.mjs')).player;
+      const {detailPixelRatio} = await import('/src/capabilities.mjs');
+      const gl = renderer.getContext();
+      // The compositor can apply layout before ResizeObserver presents the
+      // new projection. Require both the handheld layout and a matching pose.
+      for (let i = 0; i < 90; i++) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!w || !h || w >= previousWidth) continue;
+        if (typeof OffscreenCanvas === 'undefined') {
+          if (Math.abs(camera.right / camera.top - w/h) < .001) return;
+        } else {
+          const ratio = detailPixelRatio(renderer.profile,w,h,devicePixelRatio);
+          if (gl.drawingBufferWidth === Math.floor(w*ratio) &&
+              gl.drawingBufferHeight === Math.floor(h*ratio) &&
+              Math.abs(camera.right / camera.top - gl.drawingBufferWidth / gl.drawingBufferHeight) < .001) return;
+        }
+      }
+      throw Error('Mobile buffer and camera never settled');
+    }, desktop.displayWidth);
     const mobile = await compare();
     assert(mobile.displayWidth < desktop.displayWidth);
     if (await page.evaluate(() => typeof OffscreenCanvas !== 'undefined')) assert(mobile.width < desktop.width);

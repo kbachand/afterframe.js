@@ -1,14 +1,16 @@
 # Connect a timeline to scene nodes and instances
 
-[![Phase Field, an array of opal lights on a brass and slate turntable](images/phase-field.png)](../examples/node-fibers/sculpture.mjs)
+[![Phase Field, an array of opal lights on a copper and slate turntable](images/phase-field.png)](../examples/node-fibers/sculpture.mjs)
 
 ## Try Phase Field
 
 Run `python -m http.server 8000 --bind 127.0.0.1` at the repository root and open [Phase Field](http://127.0.0.1:8000/examples/node-fibers/) in a WebGL 2 browser. Tap or click a lamp, drag across the array, or focus the sculpture and press Enter or Space. Touch gestures leave vertical scrolling and pinch zoom available. With playback paused or reduced motion enabled, each touch creates a stationary wave. Play resumes motion from that shape.
 
-[Pointer input](../examples/node-fibers/touch.mjs) is normalized against the visible surface. [The effect](../examples/node-fibers/ripples.mjs) projects the moving lamp centres into the camera to choose a source, then propagates at most six impulses in table space. The playhead can loop or seek without reversing a pulse. Each frame starts from the timeline pose, so displacements never accumulate. The glass and its brass cup move together, dipping into the dark socket and floating clear of the rim.
+[Pointer input](../src/engine/surface_input.js) is normalized against the visible surface. [The effect](../examples/node-fibers/ripples.mjs) projects the moving lamp centres into the camera to choose a source, then propagates at most six impulses in table space. The playhead can loop or seek without reversing a pulse. Each frame starts from the timeline pose, so displacements never accumulate. The glass and its copper cup move together, dipping into the lined socket and floating clear of the rim.
 
-The glass uses a view-dependent studio reflection and a tinted interior. A local contact shadow follows the sun. Instance colours carry the response into the opal and its socket without a full-screen glow pass, extra lights or additional draw calls. The reflection is an analytic approximation of a studio environment.
+The [surface finishes](../examples/node-fibers/finishes.mjs) preserve the highlights from the sun and rim lights on milky opal glass. Rolled copper profiles surround a textured insert. A viewing ray intersects the socket wall and floor so the nearer lip hides the far surface as the table turns. Each pool reads its lamp’s transform buffer and fades with height. A shared 128 × 128 texture supplies grain and relief, with filtered mip levels for small features. The four instanced draws cover the globes, cups, rims and inserts.
+
+See [camera input and drawing resolution](interaction.md) for the frame loop and responsive sampling.
 
 Use **Sun elevation** to move the sun independently. The [program](../examples/node-fibers/sculpture.mjs) combines the lamp timeline with a [vector graph](vector-graphs.md) for the light rig. The timeline supplies numbers. Your JavaScript chooses which objects can receive them. The [player](../examples/node-fibers/main.mjs) owns playback, resizing, reduced motion and recovery after context loss.
 

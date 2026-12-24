@@ -1,6 +1,6 @@
-import {AfterframeRenderer} from '../../src/engine/index.js';
+import {detailPixelRatio} from '../../src/capabilities.mjs';
+import {AfterframeRenderer, createSurfaceInput, createCarbonFiber} from '../../src/engine/index.js';
 import {createSculpture} from './sculpture.mjs';
-import {bindPhaseTouch} from './touch.mjs';
 
 const canvas = document.querySelector('canvas'), notice = document.querySelector('#notice');
 const toggle = document.querySelector('#toggle'), seek = document.querySelector('#seek');
@@ -16,9 +16,16 @@ function mount() {
   // when its backing dimensions change after the first draw. Keep the
   // original buffer there and reframe using the actual displayed bounds.
   const stableSurface = typeof OffscreenCanvas === 'undefined';
-  let fitted = false;
+  const carbon = createCarbonFiber(renderer.gl, {minScale:.75, maxScale:1});
+  let fitted = false, width, height, density, scale;
+  function fit(next) {
+    renderer.setDrawingBufferSize(width, height, density * next);
+    scale = next;
+    fitted = true;
+    sculpture.frame(canvas.width / canvas.height);
+  }
   let time = 0, playing = false, request, previous;
-  let rippleTime = 0, input, inputPending = false;
+  let rippleTime = 0, inputPending = false;
   seek.max = timeline.durationMs;
   surface.disabled = toggle.disabled = seek.disabled = hour.disabled = false;
   notice.hidden = true;
@@ -26,8 +33,10 @@ function mount() {
   function draw(ms) {
     time = ms;
     fiber.sample(time);
-    sculpture.ripples.apply(input, rippleTime, playing);
+    sculpture.ripples.apply(touch.read(), rippleTime, playing);
     inputPending = false;
+    const next = playing && !stableSurface ? carbon.monitor.scale : 1;
+    if (fitted && next !== scale) fit(next);
     renderer.render(scene, camera);
     seek.value = Math.round(time);
     clock.textContent = (time / 1000).toFixed(2);
@@ -45,7 +54,9 @@ function mount() {
       const elapsed = Math.max(0, now - previous);
       // The playhead can loop or seek. A ripple keeps its own continuous age.
       rippleTime += elapsed;
-      draw((time + elapsed) % timeline.durationMs);
+      const measuring = carbon.begin(now);
+      try { draw((time + elapsed) % timeline.durationMs); }
+      finally { if (measuring) carbon.end(); }
     }
     previous = now;
     request = requestAnimationFrame(animate);
@@ -57,28 +68,31 @@ function mount() {
   function schedule() {
     cancelAnimationFrame(request);
     request = previous = undefined;
+    carbon.reset();
     if (document.hidden || renderer.lost) return;
     if (playing) request = requestAnimationFrame(animate);
     else if (inputPending) request = requestAnimationFrame(redraw);
   }
-  const unbind = bindPhaseTouch(surface, value => {
-    input = value;
+  const touch = createSurfaceInput(surface, () => {
     inputPending = true;
     // Coalesce a drag on a still scene without starting the timeline.
     if (!playing && request === undefined) schedule();
-  });
+  }, {spacing:5});
   function play(value) {
     playing = value;
     toggle.textContent = playing ? 'Pause' : 'Play';
     schedule();
+    if (!playing && fitted && scale !== 1 && !renderer.lost) draw(time);
   }
   function resize() {
     if (renderer.lost || !canvas.clientWidth || !canvas.clientHeight) return;
+    width = canvas.clientWidth;
+    height = canvas.clientHeight;
     if (!stableSurface || !fitted) {
-      renderer.setDrawingBufferSize(canvas.clientWidth, canvas.clientHeight, Math.min(devicePixelRatio, 1.5));
-      fitted = true;
+      density = detailPixelRatio(renderer.profile, width, height, devicePixelRatio || 1);
+      fit(playing && !stableSurface ? carbon.monitor.scale : 1);
     }
-    sculpture.frame(stableSurface ? canvas.clientWidth / canvas.clientHeight : canvas.width / canvas.height);
+    if (stableSurface) sculpture.frame(width / height);
     draw(time);
   }
 
@@ -89,6 +103,7 @@ function mount() {
   hour.addEventListener('input', () => { relight(); draw(time); }, options);
   document.addEventListener('visibilitychange', schedule, options);
   canvas.addEventListener('webglcontextlost', () => {
+    fitted = false;
     notice.textContent = 'Waiting for graphics recovery…';
     notice.hidden = false;
     surface.disabled = toggle.disabled = seek.disabled = hour.disabled = true;
@@ -102,9 +117,10 @@ function mount() {
   }, options);
   function dispose() {
     cancelAnimationFrame(request);
-    unbind();
+    touch.dispose();
     events.abort();
     observer.disconnect();
+    carbon.dispose();
     sculpture.dispose();
     renderer.dispose();
   }
