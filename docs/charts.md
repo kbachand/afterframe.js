@@ -48,9 +48,33 @@ if (series.replace([10, 35, 64, 21, 29, 30])) plot.invalidate();
 
 Use equally spaced, finite numeric samples, from one to 4,194,304 per series. For a different window length, create a new series. Split missing intervals into separate traces or explicitly bin irregular times before drawing. A gap in measurements is different from a measured zero. Label real units and provide keyboard access and a text alternative in the host.
 
-For complete data, a slope-limited cubic joins the samples without adding local peaks. For dense data, an extrema tree stores the original indices of each low and high. A viewport of W CSS pixels displays at most 2W + 2 points in source order, joined by straight segments. The chart spends linear time and storage building that index. Single edits take logarithmic time. Subsequent geometry queries at the same resolution reuse the result until the data changes. A raw scan can be cheaper for a one-off plot.
+For complete data, a slope-limited cubic joins the samples without adding local peaks. For dense data, an extrema tree stores the original indices of each low and high. Calling `series.geometry(W)` with an integer column budget of W returns at most 2W + 2 points in source order. Reduced traces join them with straight segments. The chart spends linear time and storage building that index. Single edits take logarithmic time. Subsequent geometry queries at the same resolution reuse the result until the data changes. A raw scan can be cheaper for a one-off plot.
 
 The browser adapter needs an SVG with CSS dimensions and ResizeObserver. Configure `ink`, a low-to-high array of CSS colors in `palette`, and `markers`. Set `--chart-surface` to match the background around markers. Heat color encodes vertical value. Fine curves inside small zero-based positive series show fractions of the same envelope. They do not represent additional readings.
+
+## Display density
+
+`mountSeriesChart` samples dense traces at up to three columns per CSS pixel. The default limit is 4,096 columns, or 2,048 when a browser reports four or fewer logical cores or at most 4 GiB of memory. Marker spacing stays in CSS units. A 120 CSS pixel chart on a 3× display can draw all 320 readings of a series that would need reduction at 1×. The probe reads the original value at either density. An SVG with fewer samples than available columns keeps the same path.
+
+The 3D atlas uses [detailPixelRatio](interaction.md) with the renderer's viewport, pixel and memory limits. Small plots can render at 2× on standard displays and at native density up to 3× on high-density screens. Carbon can reduce the scan resolution under load. Pausing returns to the bounded still resolution. These are local display decisions and require no extra data transfers.
+
+Both views use `watchDisplayDensity(onChange, host = globalThis)` from the engine. It notifies subscribers when the device pixel ratio changes, including a monitor change at the same CSS size. One media query and one resize handler serve all subscribers in a window. There is no initial callback. Make the initial draw, keep your existing element resize handler and call the returned function when unmounting.
+
+```js
+import {watchDisplayDensity} from './src/engine/index.js';
+import {detailPixelRatio} from './src/capabilities.mjs';
+
+function resizePlot() {
+  const {clientWidth: w, clientHeight: h} = renderer.domElement;
+  if (!w || !h) return;
+  const ratio = detailPixelRatio(renderer.profile, w, h, window.devicePixelRatio || 1);
+  renderer.setDrawingBufferSize(w, h, ratio);
+  renderer.render(scene, camera);
+}
+const stop = watchDisplayDensity(resizePlot);
+resizePlot();
+// Call stop() when the chart is removed.
+```
 
 ## A 3D chart that keeps its mesh
 

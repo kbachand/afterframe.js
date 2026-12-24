@@ -65,6 +65,39 @@ if (root) test('spectrum renders on demand, links exact samples and keeps the sl
     assert.deepEqual(await settle(), paused);
     await page.setViewportSize({width:320,height:780});
     await settle();
+    // Keep layout fixed while moving to a denser display. The chart must
+    // get another frame even though its size observer won't fire.
+    await canvas.scrollIntoViewIfNeeded();
+    await settle();
+    const resolution = () => canvas.evaluate(el => [el.width / el.clientWidth, el.height / el.clientHeight]);
+    assert.deepEqual(await resolution(), [2,2]);
+    await page.evaluate(() => {
+      Object.defineProperty(window,'devicePixelRatio',{value:3, configurable:true});
+      window.dispatchEvent(new Event('resize'));
+    });
+    const sharp = await settle();
+    assert.deepEqual(await resolution(), [3,3]);
+    assert.deepEqual(await settle(), sharp);
+    assert.equal(sharp.allocations, metrics.allocations);
+    // Dense vector paths retain more samples on the same CSS grid.
+    const shape = await page.evaluate(async () => {
+      const {createSeriesChart,mountSeriesChart} = await import('/src/engine/index.js');
+      const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.style.cssText = 'width:120px;height:60px';
+      document.body.appendChild(svg);
+      const data = createSeriesChart(Float64Array.from({length:320}, (_,i) => i));
+      const plot = mountSeriesChart(svg,data);
+      const path = svg.querySelector('[data-layer="line"]');
+      const full = path.getAttribute('d');
+      Object.defineProperty(window,'devicePixelRatio',{value:1, configurable:true});
+      window.dispatchEvent(new Event('resize'));
+      await new Promise(requestAnimationFrame);
+      const reduced = path.getAttribute('d');
+      const exact = data.read(173).value;
+      plot.dispose(); data.dispose(); svg.remove();
+      return [full.includes('C'), reduced.includes('C'), exact];
+    });
+    assert.deepEqual(shape, [true,false,173]);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     assert.deepEqual(errors, []);
     await page.addInitScript(() => {

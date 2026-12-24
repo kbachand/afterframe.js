@@ -1,3 +1,5 @@
+import {watchDisplayDensity} from './display_density.js';
+
 // A retained, resolution-independent SVG layer. It leaves labels, units,
 // focus and interaction policy to the host. A separate guide can inspect a
 // sample without repainting the plot. No timer runs between changes.
@@ -10,6 +12,8 @@ export function mountSeriesChart(svg, series, {
       !['heat', 'trend'].includes(mode)) throw new TypeError('Expected an SVG, a palette and a valid mode');
   const doc = svg.ownerDocument;
   const host = doc.defaultView;
+  const {hardwareConcurrency, deviceMemory} = host.navigator ?? {};
+  const maxColumns = hardwareConcurrency <= 4 || deviceMemory <= 4 ? 2048 : 4096;
   const group = doc.createElementNS(svg.namespaceURI, 'g');
   const base = 'af-plot-' + (++serial) + '-';
   function element(parent, tag, attrs) {
@@ -43,7 +47,10 @@ export function mountSeriesChart(svg, series, {
   let previous, lastMode, lastWidth, request = null, disposed = false;
   function paint(width) {
     if (disposed || !width) return;
-    const next = series.geometry(width);
+    // Use real columns for dense traces. Marker size and spacing stay in
+    // CSS units and the cursor always addresses the unabridged samples.
+    const density = Math.max(1, Math.min(3, host.devicePixelRatio || 1));
+    const next = series.geometry(Math.min(width * density, maxColumns));
     if (previous === next && lastMode === mode && (width === lastWidth || !markers || next.indices.length > 48)) return;
     const heated = mode === 'heat';
     if (next !== previous) {
@@ -97,6 +104,10 @@ export function mountSeriesChart(svg, series, {
     paint(width);
   });
   observer.observe(svg);
+  const stopDensity = watchDisplayDensity(invalidate, host);
+  function invalidate() {
+    if (!disposed && request === null) request = host.requestAnimationFrame(draw);
+  }
   function draw() {
     if (disposed) return;
     if (request !== null) host.cancelAnimationFrame(request);
@@ -110,13 +121,12 @@ export function mountSeriesChart(svg, series, {
       draw();
     },
     draw,
-    invalidate() {
-      if (!disposed && request === null) request = host.requestAnimationFrame(draw);
-    },
+    invalidate,
     dispose() {
       if (disposed) return;
       disposed = true;
       observer.disconnect();
+      stopDensity();
       if (request !== null) host.cancelAnimationFrame(request);
       if (group.parentNode !== svg) return;
       svg.replaceChildren(...original);

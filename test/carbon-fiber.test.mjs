@@ -97,7 +97,7 @@ test('fixed ceilings preserve the original policy and tolerate a disconnected de
   windows(link,20);
   assert.equal(link.monitor.scale,1);
   assert.equal(link.monitor.tier,0);
-  for(const maxScale of [.9,1.51,NaN,Infinity,null])assert.throws(()=>createCarbonFiber(null,{maxScale}),RangeError);
+  for(const maxScale of [.9,2.01,NaN,Infinity,null])assert.throws(()=>createCarbonFiber(null,{maxScale}),RangeError);
   assert.throws(()=>createCarbonFiber(null,{nodes:{carbon:1}}),/reserved/);
   const accessors={get source(){throw Error('should not invoke');}};
   assert.throws(()=>createCarbonFiber(null,{nodes:accessors}),/data property/);
@@ -136,4 +136,25 @@ test('a bare Carbon vector matches its compiled equivalent across promotions, ov
   bare.monitor.end();
   bare.dispose();linked.dispose();
   assert.throws(()=>createCarbonFiber(null,{nodes:{invalid:{op:'add',args:['missing',1]}}}),/Unknown/);
+});
+
+test('fine sampling needs live GPU evidence, keeps tier semantics and retreats on loss',()=>{
+  const q=createCarbonFiber(null,{targetMs:20,maxScale:2});
+  windows(q,6,2,3);
+  assert.equal(q.monitor.scale,1.5);
+  windows(q,5,2,8); // Next area would exceed 48% of the budget.
+  assert.equal(q.monitor.scale,1.5);
+  windows(q,3,2,3);
+  assert.equal(q.monitor.scale,1.75);
+  windows(q,3,2,3);
+  assert.equal(q.monitor.scale,2);
+  assert.equal(q.monitor.tier,2);
+  windows(q,1,2,null);
+  assert.equal(q.monitor.scale,1.5);
+  windows(q,1,2,38,40);
+  assert.equal(q.monitor.scale,1.25);
+  q.reset();
+  windows(q,30,2,null);
+  assert.equal(q.monitor.scale,1.5);
+  q.dispose();
 });

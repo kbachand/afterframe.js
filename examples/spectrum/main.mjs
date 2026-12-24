@@ -4,6 +4,8 @@ import {
   OrthographicCamera, Scene, SphereGeometry, Vector3, createCarbonFiber, createHeightField,
   createSeriesChart, mountSeriesChart
 } from '../../src/engine/index.js';
+import {detailPixelRatio} from '../../src/capabilities.mjs';
+import {watchDisplayDensity} from '../../src/engine/display_density.js';
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -140,9 +142,11 @@ function tick(now) {
   if (renderer && !renderer.lost && cssWidth && cssHeight && (changed || redraw)) {
     const timed = running && quality.begin(now);
     try {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = detailPixelRatio(renderer.profile, cssWidth, cssHeight, window.devicePixelRatio || 1);
       const ratio = dpr * (running ? quality.values[0] : 1);
-      if (redraw || ratio !== renderer.getPixelRatio()) renderer.setDrawingBufferSize(cssWidth, cssHeight, ratio);
+      if (cssWidth !== renderer.width || cssHeight !== renderer.height || ratio !== renderer.getPixelRatio()) {
+        renderer.setDrawingBufferSize(cssWidth, cssHeight, ratio);
+      }
       if (redraw) frame();
       renderer.render(scene, camera);
       redraw = false;
@@ -186,6 +190,7 @@ observer = new ResizeObserver(() => {
   schedule(true);
 });
 observer.observe(canvas);
+const stopDensity = watchDisplayDensity(() => schedule(true));
 const visibility = window.IntersectionObserver && new IntersectionObserver(entries => {
   visible = entries[0].isIntersecting;
   resume();
@@ -238,6 +243,7 @@ window.addEventListener('pagehide', event => {
   pending = null;
   if (event.persisted) return;
   observer.disconnect();
+  stopDensity();
   visibility?.disconnect();
   events.abort();
   chart.dispose(); series.dispose();

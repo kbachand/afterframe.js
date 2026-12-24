@@ -138,8 +138,8 @@ export class EffectComposer {
     this.quad=new Mesh(new PlaneGeometry(2,2),null);this.quad.frustumCulled=false;this.camera=new OrthographicCamera();
   }
   addPass(pass){this.passes.push(pass);pass.setSize?.(this.readBuffer.width,this.readBuffer.height);}
-  setPixelRatio(r){this.pixelRatio=r;this.setSize(this.width,this.height);}
-  setSize(w,h){this.width=w;this.height=h;const {width:x,height:y}=this.renderer.limitPixels&&w>0&&h>0?
+  setPixelRatio(r){this.setSize(this.width,this.height,r);}
+  setSize(w,h,ratio=this.pixelRatio){this.pixelRatio=ratio;this.width=w;this.height=h;const {width:x,height:y}=this.renderer.limitPixels&&w>0&&h>0?
       planPassResolution(this.renderer.profile,w,h,this.pixelRatio,{samples:this.readBuffer.samples,hdr:this.readBuffer.texture.type===HalfFloatType}):
       {width:Math.max(1,Math.floor(w*this.pixelRatio)),height:Math.max(1,Math.floor(h*this.pixelRatio))};
     for(const item of [this.readBuffer,this.writeBuffer,...this.passes])item.setSize?.(x,y);}
