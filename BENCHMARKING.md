@@ -2,6 +2,12 @@
 
 For [spatial visibility](docs/instance-cells.md), check the full image and the number of submitted triangles across camera views. For [independent instance groups](benchmarks/instance-runs/README.md), compare CPU, GPU and draw order. The [single-batch control](benchmarks/instancing/README.md) measures an already consolidated workload.
 
+## Interactive charts
+
+Run `node benchmarks/charts/bench.mjs` for the [CPU comparisons and methodology](benchmarks/charts/README.md). The benchmark checks the reduced paths against a full scan and the updated field against a fresh mesh before measuring them. It excludes browser layout and GPU execution.
+
+The [Spectrum atlas](docs/charts.md) has an optional browser test. Install Playwright and its browser as described below. Set `AFTERFRAME_PLAYWRIGHT_ROOT` to the absolute directory containing the Playwright installation. Then run `node --test test/spectrum-browser.test.mjs`. Select a browser with `AFTERFRAME_BROWSER` (`chromium` by default, or `edge`, `firefox`, `webkit`). The first pass needs WebGL 2. A second pass checks interaction without WebGL. Without the root variable, the regular test run does not attempt to launch browsers.
+
 ## Verify Penumbra
 
 Run `node examples/penumbra/serve.mjs` and open [Penumbra](http://127.0.0.1:4174/) to inspect the scene interactively. The [browser verifier](examples/penumbra/verify-browser.mjs) starts its own temporary loopback server and closes it on completion.

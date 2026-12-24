@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spectrum atlas · Afterframe.js</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="atlas.css">
+  <script type="module" src="main.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><svg aria-hidden="true" viewBox="0 0 32 30"><path d="M1 24 13 3h6L7 24zm11 0 10-17 3 5-7 12zm11 0 5-8 4 8z"/></svg>Afterframe.js</div>
+      <span>Chart studies &nbsp; / &nbsp; 01</span>
+    </header>
+    <section class="workspace" aria-label="Interactive spectrum">
+      <div class="primary">
+        <h1>Spectrum atlas</h1>
+        <p>Signal strength by frequency and time</p>
+        <div class="stage">
+          <canvas aria-label="3D signal surface. Drag horizontally to rotate or use the view controls below." role="img"></canvas>
+          <div class="labels" aria-hidden="true"></div>
+          <p id="notice" hidden></p>
+        </div>
+        <div class="legend">
+          <div class="ramp"><span>0%</span><i></i><span>100%</span></div>
+          <div class="views" role="group" aria-label="Surface view">
+            <button id="orbit" aria-label="Rotate left" title="Rotate left">↶</button>
+            <button id="reset">Reset view</button>
+            <button id="reverse" aria-label="Rotate right" title="Rotate right">↷</button>
+          </div>
+        </div>
+      </div>
+      <aside>
+        <div class="minor"><i></i>Cross section</div>
+        <div class="number"><output id="strength" for="time frequency">—</output><span>%</span></div>
+        <p>Signal strength</p>
+        <div class="plot">
+          <svg id="chart" aria-hidden="true"></svg>
+          <i id="cursor"></i>
+        </div>
+        <div class="axis"><span>0</span><span>500</span><span>1,000 Hz</span></div>
+        <div class="controls">
+          <label for="frequency">Frequency <output id="hz" for="frequency"></output></label>
+          <input type="range" min="0" max="200" value="126" id="frequency">
+          <label for="time">Time <output id="seconds" for="time"></output></label>
+          <input type="range" min="0" max="120" value="74" id="time">
+        </div>
+        <button id="play" disabled>Play scan</button>
+      </aside>
+    </section>
+    <footer><span>Synthetic data &nbsp; · &nbsp; 24,321 samples</span><span id="backend">Afterframe.js</span></footer>
+  </main>
+</body>
+</html>

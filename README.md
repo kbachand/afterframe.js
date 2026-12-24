@@ -2,7 +2,7 @@
 
 Build interactive 3D scenes in the browser with a WebGL 2 renderer, physical materials and a small animation language. The runtime ships as standard ES modules with no third-party dependencies.
 
-[Get started](GETTING_STARTED.md) · [Scene graph](SCENE_GRAPH.md) · [Shadow caching](SCENE_GRAPH.md#reuse-a-directional-shadow-while-the-camera-moves) · [Examples](#more-examples) · [Benchmarks](BENCHMARKING.md)
+[Get started](GETTING_STARTED.md) · [Scene graph](SCENE_GRAPH.md) · [Shadow caching](SCENE_GRAPH.md#reuse-a-directional-shadow-while-the-camera-moves) · [Interactive charts](docs/charts.md) · [Examples](#more-examples) · [Benchmarks](BENCHMARKING.md)
 
 [![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
 
@@ -32,6 +32,14 @@ A [vector graph](docs/vector-graphs.md) tracks which inputs changed. In a [16-br
 
 ## More examples
 
+### Spectrum atlas
+
+[![A 3D signal surface with a linked frequency trace and sample controls](docs/images/spectrum-atlas.png)](docs/charts.md)
+
+[Explore the interactive atlas](http://127.0.0.1:8000/examples/spectrum/) on the same server. Rotate the surface, sweep through time and inspect any of the 24,321 synthetic samples. A shared row drives a lit WebGL 2 mesh and a responsive SVG trace. The trace remains available without WebGL.
+
+[Build a chart](docs/charts.md) with exact fiber readouts, a peak-preserving index and in-place mesh updates. In a [CPU test](benchmarks/charts/README.md) with 160,003 samples, switching resolutions took 185 µs using the prepared index and 552 µs rescanning the same values. The index costs time and memory up front. The benchmark includes the setup and one-off tradeoffs.
+
 ### Port Meridian
 
 [![Sunset across Port Meridian, with ferries under a suspension bridge and high-rise windows reflected in the harbor](docs/images/port-meridian.png)](docs/instance-cells.md)
@@ -59,6 +67,7 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 | Task | Entry point | What Afterframe handles |
 | --- | --- | --- |
 | Build interactive 3D scenes | [`AfterframeRenderer`](SCENE_GRAPH.md) | Hierarchies, cameras, controls, materials, lights, shadows, textures, postprocessing and context recovery |
+| Plot a series or a 3D scalar field | [Interactive charts](docs/charts.md) | Responsive SVG, precise probes, reusable surface geometry and a shared wire grid |
 | Connect a simulation or timeline to scene data | [Vector graphs and node fibers](docs/vector-graphs.md) | Shared scalar and vector math, material inputs, lights, uniforms and partial attribute uploads |
 | Draw a 3D object or many copies of it | [`createMeshRenderer`](MESH_RENDERER.md) | Indexed geometry, instance transforms, perspective camera, lighting and metallic-roughness shading |
 | Animate a fullscreen effect | [`createSceneRenderer`](SCENE_RENDERER.md) | Timeline sampling, uniform binding, a fullscreen triangle and optional adaptive resolution |
