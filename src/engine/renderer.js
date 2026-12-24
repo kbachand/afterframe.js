@@ -1,5 +1,6 @@
 import {registerInstanceBatch,prepareInstanceRun} from './instance_batch.js';
 import {registerTransformBatch,prepareTransformRun,opaqueGroupKey} from './transform_batch.js';
+import {waitForSubmission} from './carbon_fiber.js';
 import {linkDrawFiber} from './fiber.js';
 import { createDrawStream } from '../draw-stream.mjs';
 import { inspectCapabilities, fitDrawingBuffer } from '../capabilities.mjs';
@@ -319,6 +320,68 @@ export class AfterframeRenderer {
       this.renderScratch=scratch;
     }
   }
+  waitForSubmission(signal,deadline=performance.now()+140){return waitForSubmission(this.gl,signal,deadline);}
+  async preparePipelines(scene,camera,{signal,budgetMs=140}={}){
+    if(!Number.isFinite(budgetMs)||budgetMs<0)throw new RangeError('Expected a finite, nonnegative preparation budget');
+    const steps=this.preparePipelineSteps(scene,camera,signal,performance.now()+budgetMs);
+    try{
+      let step=steps.next();
+      while(!step.done)step=steps.next(await step.value);
+    }finally{steps.return();}
+  }
+  // Only for an unpresented canvas, after linking. Some drivers specialize
+  // shaders for the actual vertex layout and framebuffer on the first draw.
+  // Exercise one triangle per program through the normal draw fiber, with
+  // independent GPU checkpoints so another visible surface can keep drawing.
+  *preparePipelineSteps(scene,camera,signal,deadline=performance.now()+140){
+    const gl=this.gl,programs=this.programs;
+    const valid=()=>performance.now()<deadline&&!this.disposed&&!this.lost&&!signal?.aborted&&
+      programs===this.programs&&!this.activeTarget&&!this.info.render.frame&&!gl.isContextLost();
+    if(!Number.isFinite(deadline)||!valid()||!gl.fenceSync||!gl.clientWaitSync||!gl.deleteSync)return;
+    if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
+    if(!camera.parent)camera.updateMatrixWorld();
+    const list=new RenderList(),frame=collectLighting(scene,camera,this),seen=new Set();
+    try{
+      if(frame.shadow){
+        this.renderShadow(scene,frame,list);
+        if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
+      }
+      frameList(list,scene,camera,false,this.batches);
+      for(const items of [list.opaque,list.alpha])for(let i=0;i<items.length;){
+        // Use the actual merged vertex layout. A single source mesh has a
+        // different transform/instance shader and cannot prime the batch.
+        let item=items[i],count=0;
+        if(this.instanceBatches.size&&item.o.isInstancedMesh){
+          count=prepareInstanceRun(this.instanceBatches,items,i,camera);
+          if(count)item=this.instanceBatches.get(item.o).item;
+        }else if(items===list.opaque&&this.batches.size){
+          count=prepareTransformRun(this.batches,items,i,camera);
+          if(count)item=this.batches.get(item.o).batch.item;
+        }
+        i+=count||1;
+        const {o,m,group}=item;
+        if(!o.isMesh||m.wireframe||o.onBeforeRender!==Mesh.prototype.onBeforeRender||
+           o.onAfterRender!==Mesh.prototype.onAfterRender)continue;
+        const {program}=programs.prepare(m,o,frame,false);
+        if(seen.has(program)||!program.isReady())continue;
+        const range=o.geometry.drawRange;
+        const start=Math.max(group?.start??0,range?.start??0);
+        if(start+3>(group?.start??0)+(group?.count??Infinity)||start+3>(range?.start??0)+(range?.count??Infinity))continue;
+        seen.add(program);
+        this.submit({o,m,group:{start,count:3}},scene,camera,frame);
+        if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
+      }
+    }finally{list.clear();}
+  }
+  renderShadow(scene,frame,list){
+    drawShadow(this,frame,shadowCamera=>{
+      const shadowFrame={key:0,local:[],directional:[],token:{},u:{viewMatrix:shadowCamera.matrixWorldInverse,
+        projectionMatrix:shadowCamera.projectionMatrix,cameraPosition:shadowCamera.position}};
+      frameList(list,scene,shadowCamera,true);
+      for(const item of list.opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
+      list.clear();
+    },scene);
+  }
   renderPass(scene,camera,{list,lights}){
     // With shadows disabled the light and visibility walks see the same
     // world state. Shadow callbacks can edit that state, so keep a late
@@ -326,13 +389,7 @@ export class AfterframeRenderer {
     const separate=this.shadowMap.enabled;
     const frame=separate?collectLighting(scene,camera,this,null,lights)
       :frameList(list,scene,camera,false,this.batches,this,lights);
-    if(frame.shadow)drawShadow(this,frame,shadowCamera=>{
-      const shadowFrame={key:0,local:[],directional:[],token:{},u:{viewMatrix:shadowCamera.matrixWorldInverse,
-        projectionMatrix:shadowCamera.projectionMatrix,cameraPosition:shadowCamera.position}};
-      frameList(list,scene,shadowCamera,true);
-      for(const item of list.opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
-      list.clear();
-    },scene);
+    if(frame.shadow)this.renderShadow(scene,frame,list);
     if(separate)frameList(list,scene,camera,false,this.batches);
     const {opaque,glass,alpha}=list;
     const drawList=(list,f,transforms)=>{
