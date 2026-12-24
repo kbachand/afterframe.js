@@ -153,6 +153,47 @@ Supply a separate writable `Float32Array(3)` for `film.uniforms.quality.value`. 
 
 See [vector operations and sparse attribute writes](vector-graphs.md) and [measured node update costs](../benchmarks/node-fibers/README.md).
 
+## Share GPU feedback across canvases
+
+A dashboard can keep its chart renderers independent and still limit bursts of GPU profiling. Use one group for canvases driven by the same animation clock. Pass the **same requestAnimationFrame timestamp** to every visible chart. For several passes on a single context, use one fiber around the entire pass chain.
+
+```js
+import {createCarbonFiber, createCarbonGroup} from './src/engine/index.js';
+
+const group = createCarbonGroup({maxQueriesPerFrame: 2});
+const panels = charts.map(chart => ({
+  chart,
+  fiber: createCarbonFiber(chart.renderer.getContext(), {
+    group, targetMs: 1000 / 60, maxScale: 1.2
+  })
+}));
+
+// Call from the application's existing animation loop.
+function drawPanels(time) {
+  for (const {chart, fiber} of panels) {
+    if (!chart.visible) continue;
+    const measuring = fiber.begin(time);
+    try {
+      chart.draw(fiber.values[0]);
+    } finally {
+      if (measuring) fiber.end();
+    }
+  }
+}
+
+// Call fiber.reset() when pausing a panel and fiber.dispose() on removal.
+```
+
+The default limit is two new GPU timer queries per timestamp. Choose an integer from 1 to 32. Waiting views keep their place across frames, so later charts in a fixed draw order also get sampled. Results are polled asynchronously. A busy group may sample a chart less frequently than its requested `sampleEvery`. Missing or invalid GPU timings stay unknown. CPU and cadence feedback still run. The group never queues a draw, starts a clock or waits for a fence.
+
+Only optional supersampling is coordinated. While multiple panels are active, at most one can move up a tier per 550 ms. A promotion needs recent reports from all active panels, combined CPU cost at most 70% of the requesting panel's frame budget and projected combined **known** GPU cost at most 75%. Local pressure and recovery remain independent. Set `maxScale: 1` to keep the base resolution as the ceiling. External `monitor.record()` samples have no shared timestamp and keep their independent policy.
+
+For an occasional diagnostic read, `group.sample(time, out)` fills an optional reusable object with `active`, `reported`, `timed`, `cpuMs` and `gpuMs`. Views idle for 250 ms and reports older than two seconds are excluded from cost totals. The costs sum recent per-view averages. Overlapping driver work means these estimates cannot measure whole-device utilisation or display latency. Compare `timed` to `active` before interpreting GPU totals. Use one group per worker. Groups do not exchange contexts or send messages between threads.
+
+### Check a multi-view integration
+
+Run `node --test test/carbon-group.test.mjs` for the fixed-order 15-view load, inactive views, mixed timer support and joint promotion decisions. To exercise six live WebGL contexts, set `AFTERFRAME_PLAYWRIGHT_ROOT` to a local project with Playwright installed and `AFTERFRAME_BROWSER` to `edge`, `chromium`, `firefox` or `webkit`. Run `node --test test/pipeline-preparation-browser.test.mjs`. The test checks the peak query count, draw counts for each view, GL errors and cleanup. A peak of zero is expected when the browser withholds timer queries.
+
 ## Starting a second canvas
 
 A driver may specialize a linked shader for its first actual vertex layout and framebuffer. If another canvas is already animating, that burst of work can interrupt it. After linking, call `preparePipelines` **once on a new, hidden canvas**. Keep its CSS dimensions measurable with `visibility: hidden`. Configure the camera, drawing buffer and lights first.
@@ -173,9 +214,9 @@ async function reveal(renderer, scene, camera, signal) {
 }
 ```
 
-The renderer submits the shadow pass when present, then exercises a triangle from each eligible opaque or transparent mesh program through its normal draw fiber. It uses the current transform and instance batches. It skips wireframes, transmission, and meshes with custom render callbacks. Preparation writes to the drawing buffer. Always draw the complete scene before revealing the canvas. Keep the other canvas on its regular animation clock.
+With one linked program and shadows disabled, preparation returns immediately. There is no other pipeline to interleave. Otherwise the renderer submits the shadow pass when present, then exercises a triangle from each eligible opaque or transparent mesh program through its normal draw fiber. It uses the current transform and instance batches. It skips wireframes, transmission, and meshes with custom render callbacks. Preparation writes to the drawing buffer. Always draw the complete scene before revealing the canvas. Keep the other canvas on its regular animation clock.
 
-Carbon checks a WebGL 2 fence between submissions. Every poll has a zero driver wait. The browser runs other work between polls. `budgetMs` defaults to 140 and bounds optional preparation across all programs. A value of zero skips it. The budget cannot interrupt a command already submitted to the driver. Missing sync support, cancellation, context loss, a changed render target or a normal render ends preparation. Keep the scene and camera stable during the call.
+Carbon checks a WebGL 2 fence between submissions. Every poll has a zero driver wait. The first check yields to a browser task. If the driver is still busy, retries back off from 1 ms to 4 ms. The browser runs other work between polls. `budgetMs` defaults to 140 and bounds optional preparation across all programs. A value of zero skips it. The budget cannot interrupt a command already submitted to the driver. Missing sync support, cancellation, context loss, a changed render target or a normal render ends preparation. Keep the scene and camera stable during the call.
 
 `waitForSubmission(signal, deadline)` is optional. It reports whether the GPU reached a marker after previously submitted work. The deadline is an absolute `performance.now()` time, defaulting to 140 ms from the call. A false result means completion was unconfirmed. It is safe to continue normal rendering when the context is healthy. This signal does not measure display presentation. Keep fences out of steady-state animation.
 

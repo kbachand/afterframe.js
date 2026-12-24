@@ -1,3 +1,4 @@
+import {joinCarbonGroup} from './carbon_group.js';
 import {createGpuTimer} from '../draw-stream.mjs';
 
 // The live source has the same sampling contract as a timeline. It never
@@ -10,7 +11,7 @@ const now = () => performance.now();
 
 /** Optional host-level feedback. One begin/end pair covers every pass of a frame. */
 export function createFrameFeedback(gl, {
-  targetMs = 1000 / 60, minScale = .8, sampleEvery = 5, clock = now, maxScale
+  targetMs = 1000 / 60, minScale = .8, sampleEvery = 5, clock = now, maxScale, group
 } = {}) {
   const extended = maxScale !== undefined;
   if (!extended) maxScale = 1;
@@ -19,6 +20,8 @@ export function createFrameFeedback(gl, {
       !Number.isFinite(maxScale) || maxScale < 1 || maxScale > 1.5 ||
       !Number.isInteger(sampleEvery) || sampleEvery < 1 || sampleEvery > 60 ||
       typeof clock !== 'function') throw new RangeError('Invalid frame feedback options');
+  const port = joinCarbonGroup(group);
+  let nextProbe = 0;
   let timer, measuring = false, active = false, disposed = false;
   let started, previous, elapsed, count, cpu, gpu, queries, misses, cpuHot, gpuHot;
   let frames, recovery, cooldown, revision = 0, reason, pending, age, unavailable;
@@ -41,6 +44,8 @@ export function createFrameFeedback(gl, {
     age = 0;
   }
   function reset() {
+    port?.reset();
+    nextProbe = 0;
     stopTimer();
     unavailable = active = false;
     previous = undefined;
@@ -53,7 +58,7 @@ export function createFrameFeedback(gl, {
     revision++;
   }
   reset();
-  function accept(interval, submit, device) {
+  function accept(interval, submit, device, activeFrame = false) {
     if (!(interval > 0 && interval < 250 && Number.isFinite(submit) && submit >= 0)) {
       interrupt();
       return;
@@ -85,6 +90,7 @@ export function createFrameFeedback(gl, {
     values.gpuValid = Number(valid);
     values.cpuLoad = values.cpuMs / targetMs;
     values.gpuLoad = values.gpuMs / targetMs;
+    if (activeFrame) port?.report(values);
     const missed = misses >= count * .45;
     const busyCPU = cpuHot >= count * .5;
     const busyGPU = valid && gpuHot >= queries * .6;
@@ -131,8 +137,12 @@ export function createFrameFeedback(gl, {
       if (backoff && !retreat) backoff--;
       if (!spare) healthyWindows = 0;
       else if (++healthyWindows >= (valid ? 3 : 6)) {
-        values.tier++;
-        healthyWindows = 0;
+        // Stagger optional supersampling. Neighbours can deny extra pixels,
+        // never lower this view's authored resolution or skip a frame.
+        if (!activeFrame || !port || port.promote(targetMs, projected)) {
+          values.tier++;
+          healthyWindows = 0;
+        }
       }
       values.scale *= factor(values.tier);
     }
@@ -145,16 +155,22 @@ export function createFrameFeedback(gl, {
     if (previous !== undefined && (time <= previous || time - previous >= 250)) {
       interrupt();
       previous = undefined;
+      port?.reset();
+      nextProbe = frames;
       stopTimer();
     }
     active = true;
-    if (gl && !unavailable && frames % sampleEvery === 0) {
+    port?.touch(time);
+    if (gl && !unavailable && (port ? frames >= nextProbe : frames % sampleEvery === 0)) {
       if (!timer) {
         try { timer = createGpuTimer(gl, {capacity:1}); }
         catch { unavailable = true; }
         if (!timer?.supported) unavailable = true;
       }
-      if (!unavailable && !pending) measuring = timer.begin();
+      if (!unavailable && !pending && (!port || port.request())) {
+        measuring = timer.begin();
+        nextProbe = frames + sampleEvery;
+      }
     }
     started = clock();
     timestamp = time;
@@ -178,7 +194,7 @@ export function createFrameFeedback(gl, {
       else if (age >= 12) stopTimer();
     }
     frames++;
-    if (previous !== undefined) accept(timestamp - previous, duration, device);
+    if (previous !== undefined) accept(timestamp - previous, duration, device, true);
     previous = timestamp;
     return true;
   }

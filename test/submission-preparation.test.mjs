@@ -46,3 +46,21 @@ test('loss, cancellation, wait failure and timeouts all release the fence once',
     if(reason==='lost'||reason==='cancelled')assert.equal(gl.calls.length,3);
   }
 });
+
+test('a fast driver can finish on the first browser task without a fixed timer',async()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'scheduler');
+  let probes=0,priority;
+  Object.defineProperty(globalThis,'scheduler',{configurable:true,value:{
+    async postTask(run,options){probes++;priority=options.priority;run();}
+  }});
+  try{
+    const gl=context(2);
+    assert.equal(await waitForSubmission(gl,undefined,performance.now()+1000),true);
+    assert.equal(probes,1);
+    assert.equal(priority,'user-visible');
+    assert.deepEqual(gl.calls.slice(2),[['poll',true,0,0],['delete',true]]);
+  }finally{
+    if(descriptor)Object.defineProperty(globalThis,'scheduler',descriptor);
+    else delete globalThis.scheduler;
+  }
+});
