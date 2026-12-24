@@ -152,3 +152,31 @@ Supply a separate writable `Float32Array(3)` for `film.uniforms.quality.value`. 
 - The target accepts 4–100 ms, the scale floor .5–1, and the sampling interval 1–60 frames. Test the thresholds on target hardware. Browser privacy settings, driver queueing, compositing and screen refresh affect the estimates. A frame can miss its deadline even with adequate reported GPU headroom.
 
 See [vector operations and sparse attribute writes](vector-graphs.md) and [measured node update costs](../benchmarks/node-fibers/README.md).
+
+## Starting a second canvas
+
+A driver may specialize a linked shader for its first actual vertex layout and framebuffer. If another canvas is already animating, that burst of work can interrupt it. After linking, call `preparePipelines` **once on a new, hidden canvas**. Keep its CSS dimensions measurable with `visibility: hidden`. Configure the camera, drawing buffer and lights first.
+
+```js
+async function reveal(renderer, scene, camera, signal) {
+  const canvas = renderer.domElement;
+  canvas.style.visibility = 'hidden';
+  await renderer.compileAsync(scene, camera);
+  if (signal.aborted) return;
+  await renderer.preparePipelines(scene, camera, {signal, budgetMs: 120});
+  if (signal.aborted || renderer.getContext().isContextLost()) return;
+  renderer.render(scene, camera);
+  await renderer.waitForSubmission(signal);
+  if (!signal.aborted && !renderer.getContext().isContextLost()) {
+    canvas.style.visibility = 'visible';
+  }
+}
+```
+
+The renderer submits the shadow pass when present, then exercises a triangle from each eligible opaque or transparent mesh program through its normal draw fiber. It uses the current transform and instance batches. It skips wireframes, transmission, and meshes with custom render callbacks. Preparation writes to the drawing buffer. Always draw the complete scene before revealing the canvas. Keep the other canvas on its regular animation clock.
+
+Carbon checks a WebGL 2 fence between submissions. Every poll has a zero driver wait. The browser runs other work between polls. `budgetMs` defaults to 140 and bounds optional preparation across all programs. A value of zero skips it. The budget cannot interrupt a command already submitted to the driver. Missing sync support, cancellation, context loss, a changed render target or a normal render ends preparation. Keep the scene and camera stable during the call.
+
+`waitForSubmission(signal, deadline)` is optional. It reports whether the GPU reached a marker after previously submitted work. The deadline is an absolute `performance.now()` time, defaulting to 140 ms from the call. A false result means completion was unconfirmed. It is safe to continue normal rendering when the context is healthy. This signal does not measure display presentation. Keep fences out of steady-state animation.
+
+Measure frame intervals on the already-running canvas alongside time to first complete frame on the new canvas. Compare the final pixels with an ordinary render at the same pose and resolution. Results depend on browser, driver and scene complexity.

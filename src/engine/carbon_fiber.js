@@ -2,6 +2,36 @@ import {createFrameFeedback} from './frame_feedback.js';
 import {compileVectorGraph} from './vector_graph.js';
 import {createNodeFiber} from './node_fiber.js';
 
+// A cold draw can leave deferred driver work in front of a second canvas.
+// Fence just the submitted batch. Never spin or wait inside the driver, and
+// abandon optional warmup promptly if the context cannot report completion.
+export async function waitForSubmission(gl,signal,deadline) {
+  if (!Number.isFinite(deadline) || signal?.aborted || performance.now() >= deadline || gl.isContextLost() ||
+      !gl.fenceSync || !gl.clientWaitSync || !gl.deleteSync) return false;
+  let fence;
+  try {
+    fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+    if (!fence) return false;
+    gl.flush();
+    do {
+      await new Promise(resolve => setTimeout(resolve,4));
+      if (signal?.aborted || gl.isContextLost()) return false;
+      const status = gl.clientWaitSync(fence,0,0);
+      if (status !== gl.TIMEOUT_EXPIRED) {
+        return status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED;
+      }
+    } while (performance.now() < deadline);
+    return false;
+  } catch {
+    // Fences are optional. A broken sync implementation still gets a full draw.
+    return false;
+  } finally {
+    if (fence) {
+      try { gl.deleteSync(fence); } catch { /* Context already released. */ }
+    }
+  }
+}
+
 // Extend plain records without executing accessors or masking invalid
 // prototypes before the vector compiler validates its inputs.
 function withControl(record, control) {
