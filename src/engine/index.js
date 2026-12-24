@@ -16,3 +16,6 @@ export {createFiber} from './fiber.js';
 export {createNodeFiber} from './node_fiber.js';
 export {compileVectorGraph} from './vector_graph.js';
 export {createAttributeUpdates, createInstanceUpdates} from './instance_updates.js';
+export {createSeriesChart} from './series_chart.js';
+export {mountSeriesChart} from './series_view.js';
+export {createHeightField} from './height_field.js';
