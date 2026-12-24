@@ -56,9 +56,11 @@ The [city](examples/instance-cells/city.js) has 1,892 buildings. Switch from **F
 
 ### Phase Field
 
-[![Forty-nine opal lamps moving in brass cradles](docs/images/phase-field.png)](docs/node-fibers.md)
+[![Forty-nine opal lamps moving in copper cradles](docs/images/phase-field.png)](docs/node-fibers.md)
 
 [Play the sculpture](http://127.0.0.1:8000/examples/node-fibers/). Tap an opal lamp to send a wave of light through the array. Drag across the recessed sockets to layer ripples, or pause to hold a shape and move the sun. A [vector graph](docs/vector-graphs.md) connects the direction, color and strength of the light.
+
+[Frame input](docs/interaction.md) combines drag and pinch events before a camera update. In a [96-frame camera comparison](benchmarks/orbit-input/README.md), twelve mouse moves took 12.08 µs per frame versus 33.54 µs in the earlier implementation. The new path keeps the same camera poses.
 
 ### Penumbra
 

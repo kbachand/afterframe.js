@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectCapabilities, fitDrawingBuffer } from '../src/capabilities.mjs';
+import { inspectCapabilities, fitDrawingBuffer, detailPixelRatio } from '../src/capabilities.mjs';
 
 const gl = {
   drawArraysInstanced() {}, isContextLost: () => false,
@@ -56,4 +56,20 @@ test('bounds HDR multi-pass surfaces by both working memory and hardware limits'
     width:375,height:640,bytesPerPixel:12,attachmentBytes:2880000,budgetBytes:48*1024*1024
   });
   assert.throws(()=>planPassResolution(small,300,300,1,{samples:-1}),RangeError);
+});
+
+test('detail canvases keep native phone pixels and bound multisample storage on large displays', () => {
+  for (const cores of [2,16]) {
+    const profile = inspectCapabilities(gl,{navigator:{hardwareConcurrency:cores}});
+    assert.equal(detailPixelRatio(profile,302,269,3),3);
+    assert.equal(detailPixelRatio(profile,430,382,1),2);
+    assert.equal(detailPixelRatio(profile,302,269,4),3);
+    for (const [w,h] of [[854,491],[1200,1100],[8000,4000]]) {
+      const ratio = detailPixelRatio(profile,w,h,3);
+      const buffer = fitDrawingBuffer(profile,w,h,ratio);
+      assert.ok(buffer.width*buffer.height*40 <= (profile.compact ? 48 : 192)*1024*1024);
+      assert.ok(buffer.width <= profile.maxWidth && buffer.height <= profile.maxHeight);
+    }
+    assert.throws(() => detailPixelRatio(profile,300,0,2), RangeError);
+  }
 });

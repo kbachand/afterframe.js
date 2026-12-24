@@ -7,6 +7,7 @@ export * from './appearance.js';
 export * from './graph.js';
 export {partitionInstances, partitionInstanceSteps} from './instance_cells.js';
 export * from './controls.js';
+export {createSurfaceInput} from './surface_input.js';
 export * from './shaders.js';
 export * from './passes.js';
 export * from './renderer.js';

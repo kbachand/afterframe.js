@@ -70,3 +70,20 @@ export function planPassResolution(profile, width, height, ratio, {hdr=true, sam
   const plan = fitDrawingBuffer({...profile, pixelBudget:limit}, width, height, ratio);
   return {...plan, bytesPerPixel:perPixel, attachmentBytes:plan.width * plan.height * perPixel, budgetBytes};
 }
+
+// For small, fine-detail canvases, supersample up to 2x on standard screens
+// and keep native density through 3x on phones. Large screens don't spend
+// the entire pixel budget on supersampling. Reserve colour, depth and MSAA
+// storage using the same conservative allowance as planPassResolution.
+export function detailPixelRatio(profile, width, height, density = 1) {
+  if (![width,height,density,width*height].every(n => Number.isFinite(n) && n > 0)) {
+    throw new RangeError('Expected positive display dimensions and pixel ratio');
+  }
+  const area = width*height;
+  const extra = Math.sqrt((profile.compact ? 850000 : 1950000)/area);
+  const target = Math.max(Math.min(density,3), Math.min(2,extra));
+  const bytes = (profile.compact ? 48 : 192) * 1024 * 1024;
+  const limit = Math.min(profile.pixelBudget, Math.floor(bytes / (8 * (1 + Math.min(profile.maxSamples,4)))));
+  return Math.min(target, profile.maxWidth/width, profile.maxHeight/height,
+    limit/width, limit/height, Math.sqrt(limit/area));
+}
