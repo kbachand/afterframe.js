@@ -89,9 +89,17 @@ if (root) test('pipeline preparation preserves pixels and yields to the first re
           if (actual[i] > actual[i + 1]) amber++;
           if (actual[i] < actual[i + 1]) teal++;
         }
-        const takeover = [];
+        const single = fixture('single');
+        single.scene.remove(single.scene.children[2]);
+        await compile(single);
+        await single.renderer.preparePipelines(single.scene, single.camera);
+        const solo = [single.renderer.info.programs.length, single.draws.length];
+        single.render();
+        solo.push(single.draws.length);
+        const takeover = [], panels = [live, warm, single];
         for (const mode of ['target', 'frame', 'abort']) {
           const f = fixture(mode), cancel = new AbortController();
+          panels.push(f);
           await compile(f);
           const steps = f.renderer.preparePipelineSteps(f.scene, f.camera, cancel.signal, performance.now() + 1500);
           const first = steps.next();
@@ -108,14 +116,47 @@ if (root) test('pipeline preparation preserves pixels and yields to the first re
           if (target) { f.renderer.setRenderTarget(null); target.dispose(); }
           takeover.push({mode, completed, done: next.done, preserved, extra: f.draws.length - count, error: f.gl.getError()});
         }
-        return {work, before, sequence, frame, hooks: warm.hooks, different, amber, teal, takeover,
+        const hooks = warm.hooks.slice();
+        // Reuse all six real contexts. Browsers without timers should still
+        // draw every chart, with no synthetic GPU measurement.
+        const group = A.createCarbonGroup();
+        let queries = 0, peak = 0;
+        const fibers = panels.map(({gl}) => {
+          const begin = gl.beginQuery;
+          gl.beginQuery = function(...args) { queries++; return begin.apply(this, args); };
+          return A.createCarbonFiber(gl, {group, maxScale: 1});
+        });
+        const start = panels.map(f => f.draws.length);
+        let last;
+        try {
+          for (let i = 0; i < 12; i++) {
+            last = await new Promise(resolve => requestAnimationFrame(resolve));
+            queries = 0;
+            panels.forEach((f, index) => {
+              const fiber = fibers[index];
+              if (!fiber.begin(last)) throw Error('Missed measurement');
+              try { f.renderer.render(f.scene, f.camera); } finally { fiber.end(); }
+            });
+            peak = Math.max(peak, queries);
+          }
+          if (group.sample(last).active !== 6) throw Error('Missing panel');
+        } finally { fibers.forEach(f => f.dispose()); }
+        const panelDraws = panels.map((f, i) => f.draws.length - start[i]);
+        const groupErrors = panels.map(f => f.gl.getError());
+        return {peak, panelDraws, groupErrors, remaining: group.sample(last).active,
+          solo, work, before, sequence, frame, hooks, different, amber, teal, takeover,
           errors: [live.gl.getError(), warm.gl.getError()]};
       } finally {
         for (const renderer of renderers) renderer.dispose();
       }
     });
     t.diagnostic(JSON.stringify(result));
+    assert.deepEqual(result.solo, [1, 0, 2]);
     assert.equal(result.frame, 0);
+    assert.ok(result.peak <= 2);
+    assert.equal(result.remaining, 0);
+    assert.deepEqual(result.panelDraws, [36, 36, 24, 36, 36, 36]);
+    assert.deepEqual(result.groupErrors, [0, 0, 0, 0, 0, 0]);
     assert.deepEqual(result.before, []);
     assert.deepEqual(result.hooks, ['before', 'after']);
     assert.equal(result.work.length, 2);

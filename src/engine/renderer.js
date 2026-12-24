@@ -337,6 +337,9 @@ export class AfterframeRenderer {
     const gl=this.gl,programs=this.programs;
     const valid=()=>performance.now()<deadline&&!this.disposed&&!this.lost&&!signal?.aborted&&
       programs===this.programs&&!this.activeTarget&&!this.info.render.frame&&!gl.isContextLost();
+    // A single linked pipeline has no competing batches to separate.
+    // Leave its only submission to the real frame, avoiding an extra fence.
+    if(!this.shadowMap.enabled&&this.info.programs.length===1)return;
     if(!Number.isFinite(deadline)||!valid()||!gl.fenceSync||!gl.clientWaitSync||!gl.deleteSync)return;
     if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
     if(!camera.parent)camera.updateMatrixWorld();

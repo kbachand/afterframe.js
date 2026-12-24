@@ -13,13 +13,22 @@ export async function waitForSubmission(gl,signal,deadline) {
     fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
     if (!fence) return false;
     gl.flush();
+    // WebGL must return to the event loop before a fence can signal.
+    // Start with a task, then back off only while this submission is busy.
+    // A new submission gets its own fast probe even after a slow pipeline.
+    let delay = 0;
     do {
-      await new Promise(resolve => setTimeout(resolve,4));
-      if (signal?.aborted || gl.isContextLost()) return false;
+      if (delay === 0 && globalThis.scheduler?.postTask) {
+        await globalThis.scheduler.postTask(() => {}, {priority:'user-visible'});
+      } else {
+        await new Promise(resolve => setTimeout(resolve,delay));
+      }
+      if (signal?.aborted || performance.now() >= deadline || gl.isContextLost()) return false;
       const status = gl.clientWaitSync(fence,0,0);
       if (status !== gl.TIMEOUT_EXPIRED) {
         return status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED;
       }
+      delay = Math.min(4,delay ? delay * 2 : 1);
     } while (performance.now() < deadline);
     return false;
   } catch {
