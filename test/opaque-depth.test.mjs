@@ -119,6 +119,28 @@ test('live material changes suspend and resume the opt-ins without a version bum
   }
 });
 
+test('only intact untextured basic surfaces can omit the cutoff without an explicit hint', () => {
+  const material = new MeshBasicMaterial();
+  const { submit, renderer } = fixture(material);
+  const source = () => {
+    const program = submit()[0].program;
+    return renderer.info.programs.find(entry => entry.program === program).fragmentShader.source;
+  };
+  assert.doesNotMatch(source(), /\bdiscard\b/);
+  for (const [key, value] of Object.entries({
+    alphaTest: .3, transparent: true, opacity: .5, map: new DataTexture(), alphaMap: new DataTexture()
+  })) {
+    const original = material[key];
+    material[key] = value;
+    assert.match(source(), /\bdiscard\b/);
+    material[key] = original;
+    assert.doesNotMatch(source(), /\bdiscard\b/);
+  }
+  material.onBeforeCompile = shader => { shader.fragmentShader += '\n// extended'; };
+  material.needsUpdate = true;
+  assert.match(source(), /\bdiscard\b/);
+});
+
 test('basic and custom shaders ignore opaque depth hints', () => {
   for (const material of [new MeshBasicMaterial(), new ShaderMaterial({
     vertexShader: 'void main(){gl_Position=vec4(position,1.);}',

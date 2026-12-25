@@ -101,6 +101,11 @@ test('camera composition only handles grouped built-ins and preserves function a
     assert.equal(composeCameraPair(material, recipe(vertex, {[key]: {value: 1}})), false);
   }
   assert.equal(composeCameraPair({...material, precomposeCamera: false}, recipe()), false);
+  const basic = {isMeshBasicMaterial: true};
+  assert.equal(composeCameraPair(basic, recipe()), true);
+  assert.equal(composeCameraPair({...basic, precomposeCamera: false}, recipe()), false);
+  assert.equal(composeCameraPair(basic, recipe(vertex, {projectionMatrix:{}})), false);
+  assert.equal(composeCameraPair({isMeshStandardMaterial:true}, recipe()), false);
   const input = recipe('mat4 copy = transpose(projectionMatrix*viewMatrix);');
   assert.equal(composeCameraPair(material, input), true);
   assert.match(input.vertexShader, /transpose\(afClipFromWorld\)/);

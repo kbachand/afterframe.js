@@ -26,7 +26,7 @@ For geometry work in isolation, `BufferGeometry.computeBoundingSphereSteps()` an
 
 ## Reuse the camera transform
 
-In a custom `ShaderMaterial` with world-space positions, this expression makes the camera pair explicit.
+When writing a `ShaderMaterial` or replacing the vertex shader of a `MeshBasicMaterial` in `onBeforeCompile`, group the camera matrices explicitly for world-space positions.
 
 ```glsl
 gl_Position = (projectionMatrix * viewMatrix) * worldPosition;

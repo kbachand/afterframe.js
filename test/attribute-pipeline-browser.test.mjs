@@ -92,6 +92,34 @@ if (root) test('prepared custom vectors and composed cameras match independent m
         }
         results.push({ms, different, lit, changes, error: gl.getError()});
       }
+      // A basic replacement follows the same composition rules as a shader
+      // material. Alternate it with the stock and opt-out paths on one mesh.
+      const panel = new A.Mesh(new A.PlaneGeometry(1, 1), new A.MeshBasicMaterial());
+      const single = new A.Scene();
+      single.add(panel);
+      const basic = panel.material;
+      const capture = () => {
+        renderer.render(single, camera);
+        if (renderer.info.render.calls !== 1) throw Error('Expected one opaque draw');
+        const bytes = new Uint8Array(canvas.width * canvas.height * 4);
+        gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+        return bytes;
+      };
+      const stock = capture();
+      basic.alphaTest = .25;
+      if (!stock.some(x => x) || capture().some((x, i) => stock[i] !== x)) throw Error('Stock coverage mismatch');
+      basic.alphaTest = 0;
+      basic.onBeforeCompile = shader => {
+        shader.vertexShader = 'void main(){gl_Position=(projectionMatrix * viewMatrix)*vec4(position,1.);}';
+        shader.fragmentShader = 'void main(){gl_FragColor=vec4(.75,1.,.25,1.);}';
+      };
+      basic.needsUpdate = true;
+      const composed = capture();
+      if (!renderer.info.programs.at(-1).getUniforms().some(u => u.name === 'afClipFromWorld')) {
+        throw Error('Expected a composed camera for the replacement vertex stage');
+      }
+      basic.precomposeCamera = false;
+      if (capture().some((x, i) => composed[i] !== x)) throw Error('Camera composition mismatch');
       const monitor = A.createFrameFeedback(gl, {sampleEvery: 4, targetMs: 20});
       // Use real RAF timestamps for the driver. Supply elapsed time to the
       // controller independently of the monitor's wall-clock CPU sample.
