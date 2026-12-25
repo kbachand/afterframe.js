@@ -8,13 +8,13 @@ function lightColor(out,light){return out.copy(light.color).multiplyScalar(light
 // A consistent layout for the common pass inputs. Keep each pass independent
 // for captures and nested renders. Shader names must not resolve through
 // Object.prototype (including "constructor" and "toString").
-function PassInputs(ground,sky,ambient,fog,output,renderer,camera){
+function PassInputs(ground,sky,ambient,fog,output,renderer,camera,scratch){
   this.afGround=ground;this.afSky=sky;this.afAmbient=ambient;
-  this.fogColor=output?fog?.color.clone().convertLinearToSRGB():fog?.color;
+  this.fogColor=output&&fog?(scratch.fog??=new Color()).copy(fog.color).convertLinearToSRGB():fog?.color;
   this.fogNear=fog?.near;this.fogFar=fog?.far;this.fogDensity=fog?.density;
   this.toneMappingExposure=renderer.toneMappingExposure;
   this.viewMatrix=camera.matrixWorldInverse;this.projectionMatrix=camera.projectionMatrix;
-  this.cameraPosition=world(camera,new Vector3());
+  this.cameraPosition=world(camera,scratch.eye??=new Vector3());
 }
 PassInputs.prototype=Object.create(null);
 
@@ -48,11 +48,13 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
   const fog=scene.fog;
   const output=!renderer.getRenderTarget(),tone=!!renderer.toneMapping&&output;
   const shadow=renderer.shadowMap.enabled&&directional[0]?.castShadow?directional[0]:null;
-  const u=new PassInputs(ground,sky,ambient,fog,output,renderer,camera);
+  const u=new PassInputs(ground,sky,ambient,fog,output,renderer,camera,scratch);
   for(let i=0;i<directional.length;i++){
-    const l=directional[i],prefix='directionalLights['+i+'].';
-    u[prefix+'direction']=world(l,new Vector3()).sub(l.target.getWorldPosition(aim)).transformDirection(view);
-    u[prefix+'color']=lightColor(new Color(),l);
+    const l=directional[i], slots=scratch.directional??=[];
+    const slot=slots[i]??={direction:new Vector3(),color:new Color(),
+      axis:'directionalLights['+i+'].direction',tint:'directionalLights['+i+'].color'};
+    u[slot.axis]=world(l,slot.direction).sub(l.target.getWorldPosition(aim)).transformDirection(view);
+    u[slot.tint]=lightColor(slot.color,l);
   }
   if(local.length){
     const n=4*local.length;
@@ -61,8 +63,8 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
       cone:new Float32Array(n),spread:new Float32Array(local.length)};
     const {pos,color,cone,spread}=vectors;
     u.afLamps=pos;u.afEmission=color;u.afCone=cone;u.afSpread=spread;
-    local.forEach((l,i)=>{
-      const k=4*i;
+    for(let i=0;i<local.length;i++){
+      const l=local[i],k=4*i;
       world(l,at).applyMatrix4(view).toArray(pos,k);pos[k+3]=l.distance??0;
       lightColor(scratch.tint??=new Color(),l).multiplyScalar(l.isRectAreaLight?l.width*l.height*.35:1).toArray(color,k);
       color[k+3]=l.decay??2;
@@ -71,7 +73,7 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
         l.target.getWorldPosition(aim).applyMatrix4(view).sub(at).normalize().toArray(cone,k);
         cone[k+3]=Math.cos(l.angle);spread[i]=Math.max(cone[k+3]+.00001,Math.cos(l.angle*(1-l.penumbra)));
       }
-    });
+    }
   }
   // A supplied comparison target can opt into shader interpolation. Include
   // this in the pass key so warmup and subsequent filter changes stay coherent.
@@ -127,12 +129,20 @@ export function drawShadow(renderer,f,draw,scene){
 
 // Homogeneous clip planes. Absolute plane length is retained so the inner
 // test needs only one world radius per mesh, even with non-uniform scaling.
-export function clipPlanes(camera){
-  const a=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).elements,planes=[];
-  for(const s of [1,-1])for(let j=0;j<3;j++){
+export function clipPlanes(camera,scratch={}){
+  // A render list or compact view owns its planes. Callers without scratch
+  // still get a self-contained snapshot, including during nested rendering.
+  const clip=scratch.frustumMatrix??=new Matrix4();
+  const planes=scratch.frustumPlanes??=[[],[],[],[],[],[]];
+  const a=clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).elements;
+  for(let i=0;i<6;i++){
+    const j=i%3,s=i<3?1:-1,p=planes[i];
     const x=a[3]+s*a[j],y=a[7]+s*a[j+4],z=a[11]+s*a[j+8];
-    planes.push([x,y,z,a[15]+s*a[j+12],Math.hypot(x,y,z)]);
-  }return planes;
+    p[0]=x;p[1]=y;p[2]=z;p[3]=a[15]+s*a[j+12];
+    // Axis-aligned projections have only one non-zero component per normal.
+    p[4]=x===0&&y===0?Math.abs(z):x===0&&z===0?Math.abs(y):y===0&&z===0?Math.abs(x):Math.hypot(x,y,z);
+  }
+  return planes;
 }
 export function culled(object,planes){
   if(!object.frustumCulled)return false;

@@ -503,6 +503,18 @@ export class Matrix4 extends Matrix {
   }
   determinant() {
     const a = this.elements;
+    // World transforms are affine. Expand along the same column as the
+    // projective path so nearly singular transforms keep their winding.
+    if (a[3] === 0 && a[7] === 0 && a[11] === 0 && a[15] === 1) {
+      const det = a[0] * (a[5] * a[10] - a[9] * a[6])
+        - a[1] * (a[4] * a[10] - a[8] * a[6])
+        + a[2] * (a[4] * a[9] - a[8] * a[5]);
+      // Singular and extreme matrices retain the original signed zero and
+      // non-finite behavior. All omitted triple products must fit a Number.
+      if (det !== 0 && Math.abs(a[4]) + Math.abs(a[5]) + Math.abs(a[6]) +
+          Math.abs(a[8]) + Math.abs(a[9]) + Math.abs(a[10]) +
+          Math.abs(a[12]) + Math.abs(a[13]) + Math.abs(a[14]) < 1e100) return det;
+    }
     return a[0] * cofactor(a, 0, 0) + a[1] * cofactor(a, 1, 0) + a[2] * cofactor(a, 2, 0) + a[3] * cofactor(a, 3, 0);
   }
   invert() {

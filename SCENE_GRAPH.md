@@ -200,6 +200,8 @@ The [browser comparison](test/transform-batch.test.mjs) uses three differently s
 
 ## Reduce shading on overlapping opaque triangles
 
+Stock `MeshStandardMaterial` and `MeshPhysicalMaterial` surfaces with no color or alpha map can skip the alpha cutoff automatically. The material must be fully opaque, with the default blending mode, depth testing, depth and color writes enabled, and no wireframe, transmission or alpha test. The renderer checks the original shader stages, chunks, defines and uniforms before removing the cutoff. This uses one draw. Keep setting `material.needsUpdate = true` when changing shader code or features.
+
 Use `solidCoverage` on a standard or physical material only when every covered sample can write depth. It removes the stock alpha discard from the linked shader and lets the GPU reject occluded fragments earlier. The material can still use color, normal, bump and roughness textures. For example, a solid engine housing with a costly finish can use the following setup.
 
 ```js

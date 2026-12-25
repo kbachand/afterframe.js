@@ -51,7 +51,7 @@ function frameList(list,scene,camera,shadow=false,batches=null,renderer=null,scr
   let planes;
   function visit(o){
     if(!o.geometry||!o.material||!o.layers.test(camera.layers)||(shadow&&!o.castShadow))return;
-    if(o.frustumCulled&&culled(o,planes??=clipPlanes(camera)))return;
+    if(o.frustumCulled&&culled(o,planes??=clipPlanes(camera,list)))return;
     // Only the projected depth participates in the stable draw order.
     const e=camera.matrixWorldInverse.elements,v=o.matrixWorld.elements,x=v[12],y=v[13],z=v[14];
     const w=1/(x*e[3]+y*e[7]+z*e[11]+e[15]);

@@ -81,7 +81,7 @@ During translation, the view can pack a slightly wider frustum. It reuses those 
 
 A wider margin can reduce packing, buffer updates and CPU time. It can also submit extra offscreen instances, so `mesh.count` may exceed the count obtained with exact refinement. Compare CPU time, GPU time and uploaded bytes while panning in both directions. Start with a few frames of travel, and leave the margin at zero for a camera that mostly rotates.
 
-Refined views test boundary boxes in groups of up to 32, using one bit per row. Whole cells that change position within the previous draw can move with a single copy per attribute. Both paths preserve source order and picking IDs.
+Refined views test boundary boxes in groups of up to 32, using one bit per row. For boundary cells with at most 64 active rows, the view checks the two visibility masks and the packed offset before copying. If all three match, a moving camera can reuse the rows without widening the frustum. Axis-aligned planes test only the relevant component at the original tolerance. Whole cells that change position within the previous draw can move with a single copy per attribute. Both paths preserve source order and picking IDs.
 
 ## Choose a rendering path
 
