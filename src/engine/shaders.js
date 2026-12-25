@@ -213,10 +213,18 @@ void main(){
   #include <lights_physical_fragment>
   vec3 nWorld=normal*mat3(viewMatrix),rWorld=reflect(-geometryViewDir,normal)*mat3(viewMatrix);
   float facing=clamp(dot(normal,geometryViewDir),0.,1.);
+  #ifndef AF_SKIP_SKY
   vec3 afIrradiance=afAmbient+mix(afGround,afSky,clamp(nWorld.y*.5+.5,0.,1.));
+  #else
+  vec3 afIrradiance=afAmbient;
+  #endif
   #include <irradiance_fragment>
   reflectedLight.indirectDiffuse=material.base*afIrradiance/PI;
+  #ifndef AF_SKIP_SKY
   vec3 afReflection=mix(afGround,afSky,smoothstep(-.45,.67,rWorld.y))/PI;
+  #else
+  vec3 afReflection=vec3(0.);
+  #endif
   float afSoftbox=pow(max(dot(rWorld,normalize(vec3(-.48,.86,.22))),0.),mix(180.,2.,material.rough));
   afReflection+=vec3(1.6,1.5,1.42)*afSoftbox;
   vec3 afF=mix(material.f0,vec3(1.),pow(1.-facing,5.));

@@ -2,6 +2,8 @@
 
 The benchmark measures the CPU time it takes to submit one moving batch. Each engine renders the same 576 cubes through its own scene graph and instancing API. The test uses matching custom shaders to keep lighting cost equal.
 
+[Updated lighting tests](../../docs/ambient-lighting.md) cover stock physical materials, matching shaders and camera movement.
+
 ## Single draws and sustained submission
 
 For a scene with offscreen objects, see the [large-field comparison](visibility.md). Here all 576 cubes are visible and the three engines issue the same draw. Each GPU column shows milliseconds per render. The CPU column shows milliseconds per submission during the isolated run. Each number is the median of six run medians.
