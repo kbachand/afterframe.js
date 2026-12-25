@@ -5,10 +5,11 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import {
   AdditiveBlending, AfterframeRenderer, Color, DataTexture, DirectionalLight, DoubleSide,
-  InstancedMesh, Mesh, MeshBasicMaterial, Scene,
+  AmbientLight, HemisphereLight, InstancedMesh, Mesh, MeshBasicMaterial, Scene,
   MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry, ShaderMaterial
 } from '../src/engine/index.js';
 import { createPrograms } from '../src/engine/program_store.js';
+import { collectLighting } from '../src/engine/lighting.js';
 
 // Record the state seen by each command, keeping the actual program cache,
 // renderer submission, draw range and material state transitions in the loop.
@@ -465,6 +466,93 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
   }
 });
 
+test('stock lighting follows visible hemispheres and probes without invalidating the material', () => {
+  for (const Type of [MeshStandardMaterial, MeshPhysicalMaterial]) {
+    for (const startWithSky of [true, false]) {
+      const material = new Type(), {renderer} = fixture(material);
+      const camera = new OrthographicCamera(), scene = new Scene(), scratch = {};
+      const object = new Mesh(new PlaneGeometry(), material);
+      const hemisphere = new HemisphereLight(0xffffff, 0x335577, 1.5);
+      const ambient = new AmbientLight(0xffffff, .4);
+      scene.add(ambient, new DirectionalLight(0xffcc88, .8), hemisphere);
+      renderer.shadowMap = {enabled:false};
+      renderer.activeTarget = null;
+      const programs = new Map(), version = material.version;
+      const check = sky => {
+        const frame = collectLighting(scene,camera,renderer,null,scratch);
+        assert.equal(frame.skyLight, sky);
+        assert.equal(frame.u.afAmbient.r, .4);
+        if (!sky) {
+          assert.deepEqual(frame.u.afSky, new Color(0));
+          assert.deepEqual(frame.u.afGround, new Color(0));
+        }
+        const entry = renderer.programs.prepare(material,object,frame);
+        const source = entry.program.fragmentShader.source;
+        assert.equal(/#define AF_SKIP_SKY 1/.test(source), !sky);
+        assert.match(source,/vec3 afIrradiance=afAmbient;/);
+        assert.match(source,/afReflection\+=vec3/);
+        if (programs.has(sky)) assert.equal(entry, programs.get(sky));
+        programs.set(sky, entry);
+        return frame;
+      };
+      hemisphere.visible = startWithSky;
+      check(startWithSky);
+      hemisphere.visible = !startWithSky;
+      check(!startWithSky);
+      hemisphere.visible = true;
+      assert.equal(check(true).u.afSky.r, 1.5);
+      hemisphere.intensity = 0;
+      check(true);
+      hemisphere.layers.set(1);
+      check(false);
+      hemisphere.intensity = 2;
+      camera.layers.enable(1);
+      assert.equal(check(true).u.afSky.r, 2);
+      scene.remove(hemisphere);
+      check(false);
+      scene.environment = {userData:{irradiance:{base:new Color(0x776655),top:new Color(0xffffff)}}};
+      assert.equal(check(true).u.afSky.r, 2.3);
+      scene.environmentIntensity = 0;
+      check(true);
+      scene.environment = {userData:{}};
+      check(false);
+      assert.equal(material.version, version);
+      assert.equal(renderer.info.programs.length, 2);
+      assert.notEqual(programs.get(true).program, programs.get(false).program);
+    }
+  }
+});
+
+test('custom lighting retains both sky inputs across scene changes', () => {
+  const camera = new OrthographicCamera(), scene = new Scene();
+  const hemisphere = new HemisphereLight(0xffffff, 0x335577, 1.5);
+  scene.add(hemisphere);
+  const custom = new ShaderMaterial({
+    vertexShader:'void main(){gl_Position=vec4(position,1.);}',
+    fragmentShader:'uniform vec3 afGround,afSky;void main(){gl_FragColor=vec4(afGround+afSky,1.);}'
+  });
+  for (const material of [new MeshPhysicalMaterial(), custom]) {
+    if (material.isMeshStandardMaterial) material.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <irradiance_fragment>',
+        'afIrradiance+=afGround+afSky;');
+    };
+    const {renderer} = fixture(material), object = new Mesh(new PlaneGeometry(),material);
+    renderer.shadowMap = {enabled:false};
+    let first;
+    for (const visible of [false,true,false]) {
+      hemisphere.visible = visible;
+      const frame = collectLighting(scene,camera,renderer);
+      const entry = renderer.programs.prepare(material,object,frame);
+      first ??= entry;
+      if (material === custom) assert.equal(entry, first);
+      const source = entry.program.fragmentShader.source;
+      assert.doesNotMatch(source,/#define AF_SKIP_SKY 1/);
+      if (material.isMeshStandardMaterial) assert.match(source,/afIrradiance\+=afGround\+afSky;/);
+    }
+    assert.equal(renderer.info.programs.length, 1);
+  }
+});
+
 test('physical variants follow live sheen and coat and retain custom lighting hooks', () => {
   const m=new MeshPhysicalMaterial(), {renderer,submit}=fixture(m);
   const object=new Mesh(new PlaneGeometry(),m);
@@ -595,10 +683,10 @@ test('only lit stock surfaces share view terms across lights', () => {
   }
 });
 
-test('first-match extensions still patch the active sheen and clearcoat expressions', () => {
+test('first-match extensions still patch the active sheen, coat and sky expressions', () => {
   const material = new MeshPhysicalMaterial({sheen:.5,clearcoat:.4});
   material.onBeforeCompile = recipe => {
-    for (const name of ['sheenSpecularIndirect','clearcoatSpecularIndirect']) {
+    for (const name of ['sheenSpecularIndirect','clearcoatSpecularIndirect','afIrradiance','afReflection']) {
       const declaration = 'vec3 ' + name + '=';
       recipe.fragmentShader = recipe.fragmentShader.replace(declaration, declaration + '2.*');
     }
@@ -608,5 +696,7 @@ test('first-match extensions still patch the active sheen and clearcoat expressi
   const fragment = renderer.info.programs[0].fragmentShader.source;
   assert.match(fragment, /vec3 sheenSpecularIndirect=2\.\*sheen\*/);
   assert.match(fragment, /vec3 clearcoatSpecularIndirect=2\.\*material\.clearcoat\*/);
+  assert.match(fragment, /vec3 afIrradiance=2\.\*afAmbient\+mix/);
+  assert.match(fragment, /vec3 afReflection=2\.\*mix/);
   assert.doesNotMatch(fragment, /#define AF_SKIP_/);
 });

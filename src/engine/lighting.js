@@ -28,6 +28,9 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
   const ambient=(scratch.ambient??=new Color()).setScalar(0);
   const view=camera.matrixWorldInverse;
   const probe=scene.environment?.userData?.irradiance;
+  // Only a probe or a visible hemisphere contributes to the ground/sky pair.
+  // Presence, not intensity, keeps animated lights on a stable program.
+  let skyLight=!!probe;
   if(probe){
     const energy=2.30*(scene.environmentIntensity??1);
     ground.copy(probe.base).multiplyScalar(energy);sky.copy(probe.top).multiplyScalar(energy);
@@ -36,7 +39,7 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
     if(visit)visit(o);
     if(!o.isLight||!o.layers.test(camera.layers))return;
     if(o.isAmbientLight)ambient.add(lightColor(scratch.tint??=new Color(),o));
-    else if(o.isHemisphereLight){ground.add((scratch.tint??=new Color()).copy(o.groundColor).multiplyScalar(o.intensity));sky.add(lightColor(scratch.tint,o));}
+    else if(o.isHemisphereLight){skyLight=true;ground.add((scratch.tint??=new Color()).copy(o.groundColor).multiplyScalar(o.intensity));sky.add(lightColor(scratch.tint,o));}
     else if(o.isDirectionalLight)directional.push(o);
     else if(o.isSpotLight||o.isPointLight||o.isRectAreaLight)local.push(o);
   });
@@ -80,7 +83,7 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
   const atlas=shadow?.shadow.map?.depthTexture;
   const linearShadow=atlas?.compareFunction!=null&&(atlas.minFilter===LinearFilter||atlas.magFilter===LinearFilter);
   const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0)+32*Number(linearShadow));
-  return {u,key,token:{},output,tone,shadow,linearShadow,directional,local,fog};
+  return {u,key,token:{},output,tone,shadow,linearShadow,skyLight,directional,local,fog};
 }
 // A cache key certifies only the caster inputs. The renderer owns the
 // projection and the lifetime of the actual depth attachment.

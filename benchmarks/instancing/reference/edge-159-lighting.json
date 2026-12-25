@@ -1,0 +1,3034 @@
+{
+  "baseline": "ed1aa637bed716312f565475fad965e8c919eba3",
+  "browser": "Edge 159.0.4402.78",
+  "device": "NVIDIA GeForce GTX 1080 Ti",
+  "platform": "Windows, ANGLE D3D11",
+  "versions": {
+    "three": "0.188.0",
+    "babylon": "9.40.0"
+  },
+  "units": "Median microseconds per render, 96 queries per entry",
+  "stock": {
+    "lite": [
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 2,
+        "largestChannelChange": 1,
+        "changedChannels": 6,
+        "entries": {
+          "prior-A": {
+            "cpu": 45,
+            "gpu": 28.096,
+            "hash": [
+              "66ea5abf",
+              "edc2a273",
+              "b82fef6e",
+              "abff58ec",
+              "6c1b5a3d"
+            ]
+          },
+          "new-A": {
+            "cpu": 48.75,
+            "gpu": 26.112,
+            "hash": [
+              "66ea5abf",
+              "1e8559c",
+              "b82fef6e",
+              "9799e025",
+              "d55e5a3d"
+            ]
+          },
+          "prior-B": {
+            "cpu": 50,
+            "gpu": 28.88,
+            "hash": [
+              "66ea5abf",
+              "1e8559c",
+              "b82fef6e",
+              "9799e025",
+              "d55e5a3d"
+            ]
+          },
+          "new-B": {
+            "cpu": 45,
+            "gpu": 25.6,
+            "hash": [
+              "66ea5abf",
+              "edc2a273",
+              "b82fef6e",
+              "abff58ec",
+              "6c1b5a3d"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 2,
+        "largestChannelChange": 0,
+        "changedChannels": 0,
+        "entries": {
+          "new-B": {
+            "cpu": 37.5,
+            "gpu": 75.264,
+            "hash": [
+              "66ea5abf",
+              "1e8559c",
+              "b82fef6e",
+              "9799e025",
+              "d55e5a3d"
+            ]
+          },
+          "prior-B": {
+            "cpu": 42.5,
+            "gpu": 78.336,
+            "hash": [
+              "66ea5abf",
+              "1e8559c",
+              "b82fef6e",
+              "9799e025",
+              "d55e5a3d"
+            ]
+          },
+          "new-A": {
+            "cpu": 40,
+            "gpu": 75.264,
+            "hash": [
+              "66ea5abf",
+              "1e8559c",
+              "b82fef6e",
+              "9799e025",
+              "d55e5a3d"
+            ]
+          },
+          "prior-A": {
+            "cpu": 41.25,
+            "gpu": 77.824,
+            "hash": [
+              "66ea5abf",
+              "1e8559c",
+              "b82fef6e",
+              "9799e025",
+              "d55e5a3d"
+            ]
+          }
+        }
+      }
+    ],
+    "high": [
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 2,
+        "largestChannelChange": 1,
+        "changedChannels": 7,
+        "entries": {
+          "prior-A": {
+            "cpu": 57.5,
+            "gpu": 123.384,
+            "hash": [
+              "223aa2a9",
+              "cc924d3",
+              "5bab687b",
+              "91b0f23f",
+              "d0e572e5"
+            ]
+          },
+          "new-A": {
+            "cpu": 65,
+            "gpu": 112.128,
+            "hash": [
+              "b3dd23fc",
+              "cc924d3",
+              "5bab687b",
+              "91b0f23f",
+              "d0e572e5"
+            ]
+          },
+          "prior-B": {
+            "cpu": 58.75,
+            "gpu": 123.392,
+            "hash": [
+              "223aa2a9",
+              "a08f2cdf",
+              "5bab687b",
+              "91b0f23f",
+              "d0e572e5"
+            ]
+          },
+          "new-B": {
+            "cpu": 57.5,
+            "gpu": 112.64,
+            "hash": [
+              "b3dd23fc",
+              "cc924d3",
+              "5bab687b",
+              "91b0f23f",
+              "d0e572e5"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 2,
+        "largestChannelChange": 1,
+        "changedChannels": 25,
+        "entries": {
+          "new-B": {
+            "cpu": 50,
+            "gpu": 584.192,
+            "hash": [
+              "223aa2a9",
+              "a08f2cdf",
+              "b1b687b",
+              "bb1b5b9",
+              "d0e572e5"
+            ]
+          },
+          "prior-B": {
+            "cpu": 55,
+            "gpu": 585.984,
+            "hash": [
+              "b3dd23fc",
+              "cc924d3",
+              "5bab687b",
+              "91b0f23f",
+              "d0e572e5"
+            ]
+          },
+          "new-A": {
+            "cpu": 56.25,
+            "gpu": 567.04,
+            "hash": [
+              "223aa2a9",
+              "a08f2cdf",
+              "5bab687b",
+              "91b0f23f",
+              "d0e572e5"
+            ]
+          },
+          "prior-A": {
+            "cpu": 52.5,
+            "gpu": 580.608,
+            "hash": [
+              "b3dd23fc",
+              "cc924d3",
+              "5bab687b",
+              "91b0f23f",
+              "d0e572e5"
+            ]
+          }
+        }
+      }
+    ],
+    "lite-layers": [
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 2,
+        "largestChannelChange": 1,
+        "changedChannels": 3,
+        "entries": {
+          "prior-A": {
+            "cpu": 40,
+            "gpu": 163.328,
+            "hash": [
+              "3ffbee73",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          },
+          "new-A": {
+            "cpu": 40,
+            "gpu": 147.456,
+            "hash": [
+              "aa4493b0",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          },
+          "prior-B": {
+            "cpu": 40,
+            "gpu": 163.84,
+            "hash": [
+              "aa4493b0",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          },
+          "new-B": {
+            "cpu": 45,
+            "gpu": 148.48,
+            "hash": [
+              "aa4493b0",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 2,
+        "largestChannelChange": 1,
+        "changedChannels": 3,
+        "entries": {
+          "new-B": {
+            "cpu": 40,
+            "gpu": 92.672,
+            "hash": [
+              "3ffbee73",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          },
+          "prior-B": {
+            "cpu": 38.75,
+            "gpu": 102.4,
+            "hash": [
+              "aa4493b0",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          },
+          "new-A": {
+            "cpu": 42.5,
+            "gpu": 93.696,
+            "hash": [
+              "aa4493b0",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          },
+          "prior-A": {
+            "cpu": 40,
+            "gpu": 102.4,
+            "hash": [
+              "aa4493b0",
+              "3269df5c",
+              "5e8261ef",
+              "87ef1f06",
+              "1a29efa7"
+            ]
+          }
+        }
+      }
+    ],
+    "high-layers": [
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 2,
+        "largestChannelChange": 1,
+        "changedChannels": 15,
+        "entries": {
+          "prior-A": {
+            "cpu": 52.5,
+            "gpu": 882.936,
+            "hash": [
+              "ed1caf90",
+              "e7f28775",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          },
+          "new-A": {
+            "cpu": 55,
+            "gpu": 814.08,
+            "hash": [
+              "6d3cdb90",
+              "e7f28775",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          },
+          "prior-B": {
+            "cpu": 55,
+            "gpu": 881.152,
+            "hash": [
+              "6d3cdb90",
+              "e7f28775",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          },
+          "new-B": {
+            "cpu": 55,
+            "gpu": 815.624,
+            "hash": [
+              "6d3cdb90",
+              "e7f28775",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 2,
+        "largestChannelChange": 1,
+        "changedChannels": 21,
+        "entries": {
+          "new-B": {
+            "cpu": 60,
+            "gpu": 283.568,
+            "hash": [
+              "ed1caf90",
+              "d55b1642",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          },
+          "prior-B": {
+            "cpu": 57.5,
+            "gpu": 314.368,
+            "hash": [
+              "6d3cdb90",
+              "e7f28775",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          },
+          "new-A": {
+            "cpu": 57.5,
+            "gpu": 283.648,
+            "hash": [
+              "6d3cdb90",
+              "e7f28775",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          },
+          "prior-A": {
+            "cpu": 55,
+            "gpu": 314.368,
+            "hash": [
+              "6d3cdb90",
+              "e7f28775",
+              "f6153b09",
+              "a92fef85",
+              "a8521427"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "matched": {
+    "lite": [
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 16,
+        "rotation": 0,
+        "entries": {
+          "baseline": {
+            "cpu": 10,
+            "gpu": 7.04,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "afterframe": {
+            "cpu": 10.937,
+            "gpu": 7.04,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "three": {
+            "cpu": 11.25,
+            "gpu": 9.088,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "babylon": {
+            "cpu": 25.156,
+            "gpu": 9.152,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 16,
+        "rotation": 2,
+        "entries": {
+          "three": {
+            "cpu": 11.406,
+            "gpu": 30.176,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "babylon": {
+            "cpu": 25.781,
+            "gpu": 30.112,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "baseline": {
+            "cpu": 11.562,
+            "gpu": 30.4,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "afterframe": {
+            "cpu": 11.562,
+            "gpu": 29.92,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 16,
+        "rotation": 1,
+        "entries": {
+          "afterframe": {
+            "cpu": 12.344,
+            "gpu": 30.944,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "three": {
+            "cpu": 12.812,
+            "gpu": 31.296,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "babylon": {
+            "cpu": 28.594,
+            "gpu": 32,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "baseline": {
+            "cpu": 12.812,
+            "gpu": 30.592,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 16,
+        "rotation": 3,
+        "entries": {
+          "babylon": {
+            "cpu": 25,
+            "gpu": 6.577,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "baseline": {
+            "cpu": 11.094,
+            "gpu": 6.462,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "afterframe": {
+            "cpu": 10.938,
+            "gpu": 8.382,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          },
+          "three": {
+            "cpu": 11.25,
+            "gpu": 8.446,
+            "hash": [
+              "783bbee4",
+              "f847b627",
+              "ddc15083"
+            ]
+          }
+        }
+      }
+    ],
+    "high": [
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 16,
+        "rotation": 0,
+        "entries": {
+          "baseline": {
+            "cpu": 29.688,
+            "gpu": 43.968,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "afterframe": {
+            "cpu": 28.75,
+            "gpu": 43.008,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "three": {
+            "cpu": 30.938,
+            "gpu": 48.128,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "babylon": {
+            "cpu": 44.687,
+            "gpu": 48.128,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 16,
+        "rotation": 2,
+        "entries": {
+          "three": {
+            "cpu": 25.156,
+            "gpu": 34.665,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "babylon": {
+            "cpu": 38.438,
+            "gpu": 34.624,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "baseline": {
+            "cpu": 24.219,
+            "gpu": 34.672,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "afterframe": {
+            "cpu": 24.375,
+            "gpu": 34.522,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 16,
+        "rotation": 1,
+        "entries": {
+          "afterframe": {
+            "cpu": 25.938,
+            "gpu": 43.904,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "three": {
+            "cpu": 26.25,
+            "gpu": 44.159,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "babylon": {
+            "cpu": 38.75,
+            "gpu": 48.316,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "baseline": {
+            "cpu": 26.562,
+            "gpu": 48.128,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 16,
+        "rotation": 3,
+        "entries": {
+          "babylon": {
+            "cpu": 40.625,
+            "gpu": 34.967,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "baseline": {
+            "cpu": 27.344,
+            "gpu": 35.07,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "afterframe": {
+            "cpu": 27.812,
+            "gpu": 37.823,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          },
+          "three": {
+            "cpu": 27.187,
+            "gpu": 38.197,
+            "hash": [
+              "2a7fdb9d",
+              "bf2db5d0",
+              "b1529d7f"
+            ]
+          }
+        }
+      }
+    ],
+    "lite-metal": [
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 8,
+        "rotation": 0,
+        "entries": {
+          "baseline": {
+            "cpu": 16.25,
+            "gpu": 101.824,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "afterframe": {
+            "cpu": 17.187,
+            "gpu": 101.056,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "three": {
+            "cpu": 22.5,
+            "gpu": 101.376,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "babylon": {
+            "cpu": 54.063,
+            "gpu": 101.76,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 8,
+        "rotation": 2,
+        "entries": {
+          "three": {
+            "cpu": 23.75,
+            "gpu": 17.536,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "babylon": {
+            "cpu": 57.5,
+            "gpu": 17.662,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "baseline": {
+            "cpu": 17.5,
+            "gpu": 17.92,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "afterframe": {
+            "cpu": 18.125,
+            "gpu": 18.256,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 8,
+        "rotation": 1,
+        "entries": {
+          "afterframe": {
+            "cpu": 30.625,
+            "gpu": 17.496,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "three": {
+            "cpu": 33.75,
+            "gpu": 17.664,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "babylon": {
+            "cpu": 83.75,
+            "gpu": 18.176,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "baseline": {
+            "cpu": 28.438,
+            "gpu": 18.1,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 540,
+        "posesPerQuery": 8,
+        "rotation": 3,
+        "entries": {
+          "babylon": {
+            "cpu": 52.188,
+            "gpu": 20.71,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "baseline": {
+            "cpu": 17.5,
+            "gpu": 20.476,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "afterframe": {
+            "cpu": 18.125,
+            "gpu": 21.628,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          },
+          "three": {
+            "cpu": 24.062,
+            "gpu": 21.372,
+            "hash": [
+              "5d203808",
+              "93b7940a",
+              "c8977aa2"
+            ]
+          }
+        }
+      }
+    ],
+    "high-metal": [
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 8,
+        "rotation": 0,
+        "entries": {
+          "baseline": {
+            "cpu": 27.5,
+            "gpu": 82.42,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "afterframe": {
+            "cpu": 27.5,
+            "gpu": 82.554,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "three": {
+            "cpu": 34.688,
+            "gpu": 84.594,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "babylon": {
+            "cpu": 65.938,
+            "gpu": 85.244,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 8,
+        "rotation": 2,
+        "entries": {
+          "three": {
+            "cpu": 37.188,
+            "gpu": 71.598,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "babylon": {
+            "cpu": 65,
+            "gpu": 71.68,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "baseline": {
+            "cpu": 29.375,
+            "gpu": 71.53,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "afterframe": {
+            "cpu": 27.5,
+            "gpu": 71.42,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 8,
+        "rotation": 1,
+        "entries": {
+          "afterframe": {
+            "cpu": 33.75,
+            "gpu": 71.168,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "three": {
+            "cpu": 40,
+            "gpu": 72.104,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "babylon": {
+            "cpu": 68.125,
+            "gpu": 72.928,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "baseline": {
+            "cpu": 34.375,
+            "gpu": 71.596,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 1080,
+        "posesPerQuery": 8,
+        "rotation": 3,
+        "entries": {
+          "babylon": {
+            "cpu": 61.563,
+            "gpu": 83.196,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "baseline": {
+            "cpu": 29.688,
+            "gpu": 81.916,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "afterframe": {
+            "cpu": 29.375,
+            "gpu": 82.812,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          },
+          "three": {
+            "cpu": 33.75,
+            "gpu": 84.396,
+            "hash": [
+              "79740b46",
+              "45c6e58",
+              "c9cda0ff"
+            ]
+          }
+        }
+      }
+    ],
+    "lite-field": [
+      {
+        "width": 960,
+        "height": 480,
+        "posesPerQuery": 8,
+        "rotation": 0,
+        "entries": {
+          "baseline": {
+            "cpu": 34.375,
+            "gpu": 27.57,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "afterframe": {
+            "cpu": 36.562,
+            "gpu": 23.488,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "three": {
+            "cpu": 69.063,
+            "gpu": 42.112,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "babylon": {
+            "cpu": 106.562,
+            "gpu": 37.76,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 480,
+        "posesPerQuery": 8,
+        "rotation": 2,
+        "entries": {
+          "three": {
+            "cpu": 87.187,
+            "gpu": 32.896,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "babylon": {
+            "cpu": 122.188,
+            "gpu": 29.684,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "baseline": {
+            "cpu": 44.375,
+            "gpu": 18.522,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "afterframe": {
+            "cpu": 43.125,
+            "gpu": 18.476,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 480,
+        "posesPerQuery": 8,
+        "rotation": 1,
+        "entries": {
+          "afterframe": {
+            "cpu": 44.375,
+            "gpu": 21.76,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "three": {
+            "cpu": 87.5,
+            "gpu": 39.616,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "babylon": {
+            "cpu": 152.812,
+            "gpu": 29.566,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "baseline": {
+            "cpu": 45.313,
+            "gpu": 18.304,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          }
+        }
+      },
+      {
+        "width": 960,
+        "height": 480,
+        "posesPerQuery": 8,
+        "rotation": 3,
+        "entries": {
+          "babylon": {
+            "cpu": 103.437,
+            "gpu": 34.556,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "baseline": {
+            "cpu": 35,
+            "gpu": 21.628,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "afterframe": {
+            "cpu": 36.25,
+            "gpu": 21.5,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          },
+          "three": {
+            "cpu": 74.375,
+            "gpu": 37.692,
+            "hash": [
+              568189253,
+              2643219409,
+              1596606577
+            ]
+          }
+        }
+      }
+    ],
+    "high-field": [
+      {
+        "width": 1920,
+        "height": 960,
+        "posesPerQuery": 8,
+        "rotation": 0,
+        "entries": {
+          "baseline": {
+            "cpu": 35,
+            "gpu": 242.816,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "afterframe": {
+            "cpu": 35,
+            "gpu": 261.568,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "three": {
+            "cpu": 72.812,
+            "gpu": 232.704,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "babylon": {
+            "cpu": 109.063,
+            "gpu": 236.288,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 960,
+        "posesPerQuery": 8,
+        "rotation": 2,
+        "entries": {
+          "three": {
+            "cpu": 108.75,
+            "gpu": 54.464,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "babylon": {
+            "cpu": 157.812,
+            "gpu": 44.518,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "baseline": {
+            "cpu": 50.313,
+            "gpu": 41.6,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "afterframe": {
+            "cpu": 49.375,
+            "gpu": 41.728,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 960,
+        "posesPerQuery": 8,
+        "rotation": 1,
+        "entries": {
+          "afterframe": {
+            "cpu": 43.125,
+            "gpu": 41.6,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "three": {
+            "cpu": 95,
+            "gpu": 54.528,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "babylon": {
+            "cpu": 152.5,
+            "gpu": 45.376,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "baseline": {
+            "cpu": 47.5,
+            "gpu": 41.6,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          }
+        }
+      },
+      {
+        "width": 1920,
+        "height": 960,
+        "posesPerQuery": 8,
+        "rotation": 3,
+        "entries": {
+          "babylon": {
+            "cpu": 97.813,
+            "gpu": 50.684,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "baseline": {
+            "cpu": 36.562,
+            "gpu": 46.972,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "afterframe": {
+            "cpu": 41.25,
+            "gpu": 46.972,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          },
+          "three": {
+            "cpu": 74.688,
+            "gpu": 53.116,
+            "hash": [
+              1157862714,
+              4022169550,
+              1706573229
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "notes": "Each launch rotates all four contexts for matched controls. Stock measurements use a shared context and reverse the second run. Early measurements precede a material cache key adjustment. All timings are microseconds per render.",
+  "matchedPowerSamples": {
+    "P8": 34,
+    "P0": 150,
+    "P2": 19,
+    "P5": 21
+  },
+  "earlier": {
+    "stock": {
+      "lite": [
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 2,
+          "largestChannelChange": 1,
+          "changedChannels": 6,
+          "entries": {
+            "prior-A": {
+              "cpu": 51.25,
+              "gpu": 28.672,
+              "hash": [
+                "66ea5abf",
+                "edc2a273",
+                "b82fef6e",
+                "abff58ec",
+                "6c1b5a3d"
+              ]
+            },
+            "new-A": {
+              "cpu": 51.25,
+              "gpu": 26.112,
+              "hash": [
+                "66ea5abf",
+                "1e8559c",
+                "b82fef6e",
+                "9799e025",
+                "d55e5a3d"
+              ]
+            },
+            "prior-B": {
+              "cpu": 55,
+              "gpu": 28.648,
+              "hash": [
+                "66ea5abf",
+                "1e8559c",
+                "b82fef6e",
+                "9799e025",
+                "d55e5a3d"
+              ]
+            },
+            "new-B": {
+              "cpu": 60,
+              "gpu": 26.112,
+              "hash": [
+                "66ea5abf",
+                "edc2a273",
+                "b82fef6e",
+                "abff58ec",
+                "6c1b5a3d"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 2,
+          "largestChannelChange": 0,
+          "changedChannels": 0,
+          "entries": {
+            "new-B": {
+              "cpu": 45,
+              "gpu": 25,
+              "hash": [
+                "66ea5abf",
+                "1e8559c",
+                "b82fef6e",
+                "9799e025",
+                "d55e5a3d"
+              ]
+            },
+            "prior-B": {
+              "cpu": 55,
+              "gpu": 27.632,
+              "hash": [
+                "66ea5abf",
+                "1e8559c",
+                "b82fef6e",
+                "9799e025",
+                "d55e5a3d"
+              ]
+            },
+            "new-A": {
+              "cpu": 42.5,
+              "gpu": 24.56,
+              "hash": [
+                "66ea5abf",
+                "1e8559c",
+                "b82fef6e",
+                "9799e025",
+                "d55e5a3d"
+              ]
+            },
+            "prior-A": {
+              "cpu": 50,
+              "gpu": 27.12,
+              "hash": [
+                "66ea5abf",
+                "1e8559c",
+                "b82fef6e",
+                "9799e025",
+                "d55e5a3d"
+              ]
+            }
+          }
+        }
+      ],
+      "high": [
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 2,
+          "largestChannelChange": 1,
+          "changedChannels": 30,
+          "entries": {
+            "prior-A": {
+              "cpu": 102.5,
+              "gpu": 103.936,
+              "hash": [
+                "223aa2a9",
+                "a08f2cdf",
+                "b1b687b",
+                "bb1b5b9",
+                "d0e572e5"
+              ]
+            },
+            "new-A": {
+              "cpu": 105,
+              "gpu": 94.72,
+              "hash": [
+                "b3dd23fc",
+                "cc924d3",
+                "5bab687b",
+                "91b0f23f",
+                "d0e572e5"
+              ]
+            },
+            "prior-B": {
+              "cpu": 105,
+              "gpu": 104.928,
+              "hash": [
+                "b3dd23fc",
+                "cc924d3",
+                "5bab687b",
+                "91b0f23f",
+                "d0e572e5"
+              ]
+            },
+            "new-B": {
+              "cpu": 106.25,
+              "gpu": 95.744,
+              "hash": [
+                "b3dd23fc",
+                "cc924d3",
+                "5bab687b",
+                "91b0f23f",
+                "d0e572e5"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 2,
+          "largestChannelChange": 1,
+          "changedChannels": 30,
+          "entries": {
+            "new-B": {
+              "cpu": 65,
+              "gpu": 88.52,
+              "hash": [
+                "223aa2a9",
+                "a08f2cdf",
+                "b1b687b",
+                "bb1b5b9",
+                "d0e572e5"
+              ]
+            },
+            "prior-B": {
+              "cpu": 66.25,
+              "gpu": 97.264,
+              "hash": [
+                "b3dd23fc",
+                "cc924d3",
+                "5bab687b",
+                "91b0f23f",
+                "d0e572e5"
+              ]
+            },
+            "new-A": {
+              "cpu": 72.5,
+              "gpu": 88.56,
+              "hash": [
+                "b3dd23fc",
+                "cc924d3",
+                "5bab687b",
+                "91b0f23f",
+                "d0e572e5"
+              ]
+            },
+            "prior-A": {
+              "cpu": 67.5,
+              "gpu": 97.776,
+              "hash": [
+                "b3dd23fc",
+                "cc924d3",
+                "5bab687b",
+                "91b0f23f",
+                "d0e572e5"
+              ]
+            }
+          }
+        }
+      ],
+      "lite-layers": [
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 2,
+          "largestChannelChange": 1,
+          "changedChannels": 3,
+          "entries": {
+            "prior-A": {
+              "cpu": 62.5,
+              "gpu": 88.064,
+              "hash": [
+                "3ffbee73",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            },
+            "new-A": {
+              "cpu": 57.5,
+              "gpu": 80.128,
+              "hash": [
+                "aa4493b0",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            },
+            "prior-B": {
+              "cpu": 62.5,
+              "gpu": 87.8,
+              "hash": [
+                "aa4493b0",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            },
+            "new-B": {
+              "cpu": 63.75,
+              "gpu": 79.36,
+              "hash": [
+                "aa4493b0",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 2,
+          "largestChannelChange": 1,
+          "changedChannels": 3,
+          "entries": {
+            "new-B": {
+              "cpu": 45,
+              "gpu": 73.072,
+              "hash": [
+                "3ffbee73",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            },
+            "prior-B": {
+              "cpu": 47.5,
+              "gpu": 80.84,
+              "hash": [
+                "aa4493b0",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            },
+            "new-A": {
+              "cpu": 47.5,
+              "gpu": 72.688,
+              "hash": [
+                "aa4493b0",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            },
+            "prior-A": {
+              "cpu": 51.25,
+              "gpu": 81.392,
+              "hash": [
+                "aa4493b0",
+                "3269df5c",
+                "5e8261ef",
+                "87ef1f06",
+                "1a29efa7"
+              ]
+            }
+          }
+        }
+      ],
+      "high-layers": [
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 2,
+          "largestChannelChange": 1,
+          "changedChannels": 52,
+          "entries": {
+            "prior-A": {
+              "cpu": 81.25,
+              "gpu": 303.872,
+              "hash": [
+                "ed1caf90",
+                "d55b1642",
+                "f6153b09",
+                "3b6651e8",
+                "c8e68bd4"
+              ]
+            },
+            "new-A": {
+              "cpu": 83.75,
+              "gpu": 274.424,
+              "hash": [
+                "6d3cdb90",
+                "e7f28775",
+                "f6153b09",
+                "a92fef85",
+                "a8521427"
+              ]
+            },
+            "prior-B": {
+              "cpu": 85,
+              "gpu": 303.616,
+              "hash": [
+                "6d3cdb90",
+                "e7f28775",
+                "f6153b09",
+                "a92fef85",
+                "a8521427"
+              ]
+            },
+            "new-B": {
+              "cpu": 78.75,
+              "gpu": 273.92,
+              "hash": [
+                "ed1caf90",
+                "e7f28775",
+                "f6153b09",
+                "a92fef85",
+                "a8521427"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 2,
+          "largestChannelChange": 1,
+          "changedChannels": 52,
+          "entries": {
+            "new-B": {
+              "cpu": 92.5,
+              "gpu": 264.176,
+              "hash": [
+                "ed1caf90",
+                "d55b1642",
+                "f6153b09",
+                "3b6651e8",
+                "c8e68bd4"
+              ]
+            },
+            "prior-B": {
+              "cpu": 90,
+              "gpu": 292.336,
+              "hash": [
+                "ed1caf90",
+                "e7f28775",
+                "f6153b09",
+                "a92fef85",
+                "a8521427"
+              ]
+            },
+            "new-A": {
+              "cpu": 90,
+              "gpu": 263.672,
+              "hash": [
+                "6d3cdb90",
+                "e7f28775",
+                "f6153b09",
+                "a92fef85",
+                "a8521427"
+              ]
+            },
+            "prior-A": {
+              "cpu": 85,
+              "gpu": 293.36,
+              "hash": [
+                "6d3cdb90",
+                "e7f28775",
+                "f6153b09",
+                "a92fef85",
+                "a8521427"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "matched": {
+      "lite": [
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 16,
+          "rotation": 0,
+          "entries": {
+            "baseline": {
+              "cpu": 13.594,
+              "gpu": 6.976,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "afterframe": {
+              "cpu": 13.906,
+              "gpu": 7.04,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "three": {
+              "cpu": 14.688,
+              "gpu": 9.152,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "babylon": {
+              "cpu": 32.187,
+              "gpu": 9.149,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 16,
+          "rotation": 2,
+          "entries": {
+            "three": {
+              "cpu": 11.25,
+              "gpu": 5.312,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "babylon": {
+              "cpu": 25.469,
+              "gpu": 5.426,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "baseline": {
+              "cpu": 10.625,
+              "gpu": 6.848,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "afterframe": {
+              "cpu": 11.25,
+              "gpu": 6.738,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 16,
+          "rotation": 1,
+          "entries": {
+            "afterframe": {
+              "cpu": 12.344,
+              "gpu": 5.352,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "three": {
+              "cpu": 14.219,
+              "gpu": 5.428,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "babylon": {
+              "cpu": 29.219,
+              "gpu": 6.784,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "baseline": {
+              "cpu": 13.125,
+              "gpu": 6.766,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 16,
+          "rotation": 3,
+          "entries": {
+            "babylon": {
+              "cpu": 28.438,
+              "gpu": 5.368,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "baseline": {
+              "cpu": 12.656,
+              "gpu": 5.312,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "afterframe": {
+              "cpu": 12.5,
+              "gpu": 6.784,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            },
+            "three": {
+              "cpu": 13.125,
+              "gpu": 6.848,
+              "hash": [
+                "783bbee4",
+                "f847b627",
+                "ddc15083"
+              ]
+            }
+          }
+        }
+      ],
+      "high": [
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 16,
+          "rotation": 0,
+          "entries": {
+            "baseline": {
+              "cpu": 34.219,
+              "gpu": 43.84,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "afterframe": {
+              "cpu": 37.344,
+              "gpu": 43.424,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "three": {
+              "cpu": 36.406,
+              "gpu": 48.384,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "babylon": {
+              "cpu": 60.156,
+              "gpu": 48.415,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 16,
+          "rotation": 2,
+          "entries": {
+            "three": {
+              "cpu": 26.094,
+              "gpu": 34.624,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "babylon": {
+              "cpu": 40.312,
+              "gpu": 34.495,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "baseline": {
+              "cpu": 25.625,
+              "gpu": 33.875,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "afterframe": {
+              "cpu": 25.781,
+              "gpu": 33.792,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 16,
+          "rotation": 1,
+          "entries": {
+            "afterframe": {
+              "cpu": 30.781,
+              "gpu": 34.489,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "three": {
+              "cpu": 33.281,
+              "gpu": 34.816,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "babylon": {
+              "cpu": 46.875,
+              "gpu": 34.128,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "baseline": {
+              "cpu": 31.406,
+              "gpu": 34.157,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 16,
+          "rotation": 3,
+          "entries": {
+            "babylon": {
+              "cpu": 57.812,
+              "gpu": 34.624,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "baseline": {
+              "cpu": 35,
+              "gpu": 34.708,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "afterframe": {
+              "cpu": 36.094,
+              "gpu": 34.112,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            },
+            "three": {
+              "cpu": 38.75,
+              "gpu": 33.915,
+              "hash": [
+                "2a7fdb9d",
+                "bf2db5d0",
+                "b1529d7f"
+              ]
+            }
+          }
+        }
+      ],
+      "lite-metal": [
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 8,
+          "rotation": 0,
+          "entries": {
+            "baseline": {
+              "cpu": 23.125,
+              "gpu": 20.6,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "afterframe": {
+              "cpu": 26.562,
+              "gpu": 20.476,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "three": {
+              "cpu": 30.312,
+              "gpu": 21.244,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "babylon": {
+              "cpu": 66.875,
+              "gpu": 21.61,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 8,
+          "rotation": 2,
+          "entries": {
+            "three": {
+              "cpu": 23.438,
+              "gpu": 16.754,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "babylon": {
+              "cpu": 47.5,
+              "gpu": 16.74,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "baseline": {
+              "cpu": 17.813,
+              "gpu": 17.272,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "afterframe": {
+              "cpu": 16.875,
+              "gpu": 17.152,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 8,
+          "rotation": 1,
+          "entries": {
+            "afterframe": {
+              "cpu": 18.75,
+              "gpu": 17.792,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "three": {
+              "cpu": 24.687,
+              "gpu": 17.92,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "babylon": {
+              "cpu": 57.813,
+              "gpu": 18.56,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "baseline": {
+              "cpu": 20,
+              "gpu": 18.432,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 540,
+          "posesPerQuery": 8,
+          "rotation": 3,
+          "entries": {
+            "babylon": {
+              "cpu": 55.937,
+              "gpu": 16.64,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "baseline": {
+              "cpu": 19.687,
+              "gpu": 16.512,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "afterframe": {
+              "cpu": 20.313,
+              "gpu": 16.872,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            },
+            "three": {
+              "cpu": 23.75,
+              "gpu": 17.278,
+              "hash": [
+                "5d203808",
+                "93b7940a",
+                "c8977aa2"
+              ]
+            }
+          }
+        }
+      ],
+      "high-metal": [
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 8,
+          "rotation": 0,
+          "entries": {
+            "baseline": {
+              "cpu": 31.562,
+              "gpu": 67.798,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "afterframe": {
+              "cpu": 32.5,
+              "gpu": 67.712,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "three": {
+              "cpu": 38.75,
+              "gpu": 69.706,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "babylon": {
+              "cpu": 64.063,
+              "gpu": 69.504,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 8,
+          "rotation": 2,
+          "entries": {
+            "three": {
+              "cpu": 34.375,
+              "gpu": 68.608,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "babylon": {
+              "cpu": 59.062,
+              "gpu": 68.608,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "baseline": {
+              "cpu": 28.125,
+              "gpu": 68.608,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "afterframe": {
+              "cpu": 28.125,
+              "gpu": 68.468,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 8,
+          "rotation": 1,
+          "entries": {
+            "afterframe": {
+              "cpu": 32.812,
+              "gpu": 91.26,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "three": {
+              "cpu": 40,
+              "gpu": 92.544,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "babylon": {
+              "cpu": 67.188,
+              "gpu": 93.882,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "baseline": {
+              "cpu": 32.812,
+              "gpu": 91.904,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 1080,
+          "posesPerQuery": 8,
+          "rotation": 3,
+          "entries": {
+            "babylon": {
+              "cpu": 65,
+              "gpu": 68.736,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "baseline": {
+              "cpu": 28.125,
+              "gpu": 67.712,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "afterframe": {
+              "cpu": 28.75,
+              "gpu": 68.608,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            },
+            "three": {
+              "cpu": 30.937,
+              "gpu": 69.606,
+              "hash": [
+                "79740b46",
+                "45c6e58",
+                "c9cda0ff"
+              ]
+            }
+          }
+        }
+      ],
+      "lite-field": [
+        {
+          "width": 960,
+          "height": 480,
+          "posesPerQuery": 8,
+          "rotation": 0,
+          "entries": {
+            "baseline": {
+              "cpu": 40.625,
+              "gpu": 20.456,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "afterframe": {
+              "cpu": 42.187,
+              "gpu": 17.522,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "three": {
+              "cpu": 79.688,
+              "gpu": 30.716,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "babylon": {
+              "cpu": 115,
+              "gpu": 28.404,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 480,
+          "posesPerQuery": 8,
+          "rotation": 2,
+          "entries": {
+            "three": {
+              "cpu": 75.313,
+              "gpu": 31.27,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "babylon": {
+              "cpu": 109.375,
+              "gpu": 28.608,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "baseline": {
+              "cpu": 43.75,
+              "gpu": 17.482,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "afterframe": {
+              "cpu": 36.875,
+              "gpu": 17.408,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 480,
+          "posesPerQuery": 8,
+          "rotation": 1,
+          "entries": {
+            "afterframe": {
+              "cpu": 39.375,
+              "gpu": 25.216,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "three": {
+              "cpu": 83.125,
+              "gpu": 43.89,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "babylon": {
+              "cpu": 134.063,
+              "gpu": 33.472,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "baseline": {
+              "cpu": 43.437,
+              "gpu": 20.438,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            }
+          }
+        },
+        {
+          "width": 960,
+          "height": 480,
+          "posesPerQuery": 8,
+          "rotation": 3,
+          "entries": {
+            "babylon": {
+              "cpu": 125.938,
+              "gpu": 29.632,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "baseline": {
+              "cpu": 41.875,
+              "gpu": 17.514,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "afterframe": {
+              "cpu": 41.25,
+              "gpu": 17.386,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            },
+            "three": {
+              "cpu": 79.375,
+              "gpu": 31.092,
+              "hash": [
+                568189253,
+                2643219409,
+                1596606577
+              ]
+            }
+          }
+        }
+      ],
+      "high-field": [
+        {
+          "width": 1920,
+          "height": 960,
+          "posesPerQuery": 8,
+          "rotation": 0,
+          "entries": {
+            "baseline": {
+              "cpu": 42.5,
+              "gpu": 40.192,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "afterframe": {
+              "cpu": 44.687,
+              "gpu": 40.684,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "three": {
+              "cpu": 86.563,
+              "gpu": 43.568,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "babylon": {
+              "cpu": 136.25,
+              "gpu": 42.858,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 960,
+          "posesPerQuery": 8,
+          "rotation": 2,
+          "entries": {
+            "three": {
+              "cpu": 78.75,
+              "gpu": 51.82,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "babylon": {
+              "cpu": 122.5,
+              "gpu": 42.668,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "baseline": {
+              "cpu": 40,
+              "gpu": 40.512,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "afterframe": {
+              "cpu": 39.688,
+              "gpu": 40.576,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 960,
+          "posesPerQuery": 8,
+          "rotation": 1,
+          "entries": {
+            "afterframe": {
+              "cpu": 43.75,
+              "gpu": 40.576,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "three": {
+              "cpu": 87.813,
+              "gpu": 44.732,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "babylon": {
+              "cpu": 134.062,
+              "gpu": 44.018,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "baseline": {
+              "cpu": 43.437,
+              "gpu": 40.448,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            }
+          }
+        },
+        {
+          "width": 1920,
+          "height": 960,
+          "posesPerQuery": 8,
+          "rotation": 3,
+          "entries": {
+            "babylon": {
+              "cpu": 114.688,
+              "gpu": 42.984,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "baseline": {
+              "cpu": 41.563,
+              "gpu": 40.192,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "afterframe": {
+              "cpu": 43.438,
+              "gpu": 40.292,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            },
+            "three": {
+              "cpu": 81.25,
+              "gpu": 43.44,
+              "hash": [
+                1157862714,
+                4022169550,
+                1706573229
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "matchedPowerSamples": {
+      "P5": 2,
+      "P8": 5,
+      "P0": 185,
+      "P2": 19
+    }
+  }
+}

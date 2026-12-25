@@ -100,7 +100,10 @@ export function createPrograms(renderer,tex){
     const sharedBRDF=physical && m.sharedBRDF===true && frame.local.length+frame.directional.length>0;
     // The fallback may already be cached for an opacity change. An alpha
     // source or transmission also needs its own shader defines in that case.
-    const variant=frame.key*131072+(m.map?65536:0)+(m.alphaMap?32768:0)+(!depth&&m.transmission>0?16384:0)+
+    // Keep zero distinct and the combined key inside a signed 31-bit integer.
+    // Unlit, depth and explicit shader programs need no additional cache entry.
+    const pass=physical&&frame.skyLight===false ? -1-frame.key : frame.key;
+    const variant=pass*131072+(m.map?65536:0)+(m.alphaMap?32768:0)+(!depth&&m.transmission>0?16384:0)+
       (automatic?8192:0)+(sharedBRDF?4096:0)+(bounded?2048:0)+(omitLobes?1024:0)+(omitShadow?512:0)+
       (physical&&m.sheen===0?256:0)+(physical&&m.clearcoat===0?128:0)+(solid?64:0)+
       (o.transformBatch?32:0)+(depth?16:0)+(o.isPoints?8:0)+(o.geometry?.attributes.color?4:0)+
@@ -134,6 +137,7 @@ export function createPrograms(renderer,tex){
     }
     let defines=features(m,o,frame,depth,omitShadow);
     if(stock){
+      if(frame.skyLight===false)defines+='#define AF_SKIP_SKY 1\n';
       // Even a single shadowed directional light benefits from rejecting
       // zero incidence before its filter. Extensions may implement backlighting.
       if((frame.shadow&&!omitShadow)||frame.local.length+frame.directional.length>1)defines+='#define AF_STOCK_LIGHTING 1\n';
