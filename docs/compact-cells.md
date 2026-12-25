@@ -68,6 +68,21 @@ While the camera moves, the packed strategy samples one row from each crossing c
 
 Measured GPU pressure lowers the threshold for refinement. CPU pressure favors whole cells in motion. Without a GPU timer the view still uses available CPU data and local geometry. A stationary camera can reuse an exact result after three unchanged updates. Switching modes can shift packed rows, so resolve picking IDs before updating again. Automatic views use the same shared box cache and displacement allowance as `refine: true`. Use the boolean options to force a consistent strategy for a specific workload.
 
+## Reuse a packed draw during a pan
+
+For moving cameras that keep the same orientation, try a small `reuseMargin` in world units. This option requires automatic refinement and defaults to zero.
+
+```js
+// One unit is four frames of travel at 0.25 world units per frame.
+const view = cells.createView({refine: 'auto', monitor: carbon.monitor, reuseMargin: 1});
+```
+
+During translation, the view can pack a slightly wider frustum. It reuses those rows only while all six current planes have identical normals and tolerances in field space and the saved frustum contains the current one. Changed counts, layers and visibility still take effect immediately. A change of direction that rotates the planes triggers fresh clipping. After three stationary updates the margin clears.
+
+A wider margin can reduce packing, buffer updates and CPU time. It can also submit extra offscreen instances, so `mesh.count` may exceed the count obtained with exact refinement. Compare CPU time, GPU time and uploaded bytes while panning in both directions. Start with a few frames of travel, and leave the margin at zero for a camera that mostly rotates.
+
+Refined views test boundary boxes in groups of up to 32, using one bit per row. Whole cells that change position within the previous draw can move with a single copy per attribute. Both paths preserve source order and picking IDs.
+
 ## Choose a rendering path
 
 - Each view reserves space for the snapshot's full capacity. The packed arrays use 64 bytes per matrix, 4 bytes per source ID and optionally 12 bytes per RGB color, plus per-cell bookkeeping and GPU buffers. Geometry and material remain shared.

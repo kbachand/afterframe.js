@@ -435,3 +435,116 @@ test('cooperatively prepared bounds match lazy boxes, including displacement and
   }
   assert.throws(() => partition('auto'), TypeError);
 });
+
+test('boundary blocks retain sign bits, partial tails and conjunctions of crossing planes', () => {
+  const source = field(Array.from({length:99}, (_, i) => i % 32 === 31 || i === 98 ? 1 : 5));
+  for (let i = 0; i < source.count; i++) source.instanceMatrix.array[16*i+13] = i === 63 ? 5 : 1;
+  const cells = partitionInstances(source, {cellSize:8});
+  const view = cells.createView({refine:true}), camera = eye(2);
+  assert.equal(cells.children.length, 1);
+  for (const [count, visible] of [[99,[31,95,98]], [96,[31,95]], [64,[31]], [31,[]], [32,[31]], [99,[31,95,98]]]) {
+    cells.count = count;
+    view.update(camera);
+    assert.deepEqual(ids(view), visible);
+    for (const [i, id] of visible.entries()) {
+      assert.equal(view.mesh.instanceColor.array[i*3], Math.fround(id / 99));
+      assert.equal(view.mesh.instanceMatrix.array[i*16+13], 1);
+    }
+  }
+  cells.dispose();
+});
+
+test('moving complete cells move picking IDs, matrices and RGB as one changed span', () => {
+  const source = field(Array.from({length:96}, (_, i) => i % 3 * 4 + i / 100));
+  const cells = partitionInstances(source, {cellSize:4}), camera = eye(20);
+  const view = cells.createView({refine:true});
+  const {instanceMatrix:m, instanceColor:c} = view.mesh;
+  assert.equal(view.update(camera), 96);
+  m.clearUpdateRanges(); c.clearUpdateRanges();
+  cells.children[0].visible = false;
+  assert.equal(view.update(camera), 64);
+  assert.deepEqual(m.updateRanges, [{start:0,count:64*16}]);
+  assert.deepEqual(c.updateRanges, [{start:0,count:64*3}]);
+  for (let i = 0; i < 64; i++) {
+    const id = i % 32 * 3 + (i < 32 ? 1 : 2);
+    assert.equal(view.sourceId(i), id);
+    assert.equal(m.array[i*16+12], source.instanceMatrix.array[id*16+12]);
+    assert.equal(c.array[i*3], source.instanceColor.array[id*3]);
+  }
+  cells.children[0].visible = true;
+  assert.equal(view.update(camera), 96);
+  assert.equal(view.sourceId(95), 95);
+  cells.dispose();
+});
+
+test('translation reuse only spans contained views and settles back to exact bounds', () => {
+  const source = field(Array.from({length:512}, (_, i) => i / 2));
+  const cells = partitionInstances(source, {cellSize:256}), camera = eye(2);
+  for (const reuseMargin of [-1, NaN, Infinity, true]) {
+    assert.throws(() => cells.createView({refine:'auto', reuseMargin}), TypeError);
+  }
+  assert.throws(() => cells.createView({refine:true, reuseMargin:1}), TypeError);
+  const view = cells.createView({refine:'auto', reuseMargin:1});
+  const exact = cells.createView({refine:true});
+  const move = x => {
+    camera.position.x = x;
+    view.update(camera);
+    exact.update(camera);
+    const visible = new Set(ids(view));
+    assert.ok(ids(exact).every(id => visible.has(id)), 'a visible row disappeared');
+  };
+  for (let i = 0; i < 6; i++) move(10 + i * .5);
+  assert.equal(view.refining, true);
+  move(26);
+  const version = view.mesh.instanceMatrix.version;
+  assert.ok(view.mesh.count > exact.mesh.count);
+  for (const x of [26.5,27,25.5,25]) {
+    move(x);
+    assert.equal(view.mesh.instanceMatrix.version, version);
+  }
+  move(24.5);
+  assert.ok(view.mesh.instanceMatrix.version > version);
+  for (let i = 0; i < 3; i++) move(24.5);
+  assert.deepEqual(ids(view), ids(exact));
+  for (const x of [26,26.4,26.8]) move(x);
+  camera.zoom = .75;
+  camera.updateProjectionMatrix();
+  move(26.9);
+  assert.deepEqual(ids(view), ids(exact));
+  for (const x of [30,30.1,30.2]) move(x);
+  camera.rotation.y = .2;
+  move(30.3);
+  assert.deepEqual(ids(view), ids(exact));
+  cells.dispose();
+});
+
+test('translation cache respects projection, transformed parents, layers and density edits', () => {
+  const source = field(Array.from({length:640}, (_, i) => i % 105 - 42));
+  const cells = partitionInstances(source, {cellSize:22, displacement:.35});
+  const view = cells.createView({refine:'auto', reuseMargin:1}), exact = cells.createView({refine:true});
+  const camera = new PerspectiveCamera(47, 1.3, .25, 70), group = new Group();
+  camera.position.z = 10;
+  group.add(view.mesh, exact.mesh);
+  group.scale.set(1.4, .8, 1.7);
+  let refined = 0;
+  for (let i = 0; i < 130; i++) {
+    if (i % 17 === 0) group.rotation.y += .06;
+    if (i % 23 === 0) camera.rotation.y += .05;
+    camera.position.x = Math.sin(i * .04) * 9;
+    cells.count = 400 + i * 31 % 241;
+    cells.children[2].visible = i % 7 !== 0;
+    cells.children[1].layers.mask = i % 5 ? 1 : 2;
+    view.update(camera);
+    exact.update(camera);
+    if (view.refining) refined++;
+    const visible = new Set(ids(view));
+    assert.equal(visible.size, view.mesh.count);
+    assert.ok(ids(exact).every(id => visible.has(id)));
+    for (const [j,id] of ids(view).entries()) {
+      assert.ok(id < cells.count);
+      assert.equal(view.mesh.instanceColor.array[j*3], source.instanceColor.array[id*3]);
+    }
+  }
+  assert.ok(refined > 50);
+  cells.dispose();
+});

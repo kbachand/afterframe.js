@@ -77,12 +77,13 @@ function depthOf(o,m,cache){
 // Round the camera inputs as uniformMatrix4fv would, then form the product
 // once per pass. Linked programs retain the last uploaded matrix independently.
 const projection = {elements:new Float32Array(16)}, view = {elements:new Float32Array(16)};
-function clipFromWorld(camera) {
+function clipFromWorld(camera, scratch) {
   projection.elements.set(camera.projectionMatrix.elements);
   view.elements.set(camera.matrixWorldInverse.elements);
   // The product belongs to this pass. A nested draw can reuse the same
   // camera with a different pose before the outer draw resumes.
-  return new Matrix4().multiplyMatrices(projection, view);
+  const matrix = scratch ? (scratch.clip ??= new Matrix4()) : new Matrix4();
+  return matrix.multiplyMatrices(projection, view);
 }
 export class AfterframeRenderer {
   constructor({canvas,context,alpha=false,limitPixels=false,...attributes}={}){
@@ -264,7 +265,7 @@ export class AfterframeRenderer {
     const end=Math.min(count,(range.start+range.count)*step,group?(group.start+group.count)*step:Infinity);
     if(end<=start||instances===0)return;
     const u=frame.u;
-    if(variant.composed && !u.afClipFromWorld)u.afClipFromWorld=clipFromWorld(camera);
+    if(variant.composed && !u.afClipFromWorld)u.afClipFromWorld=clipFromWorld(camera,frame.scratch);
     if(o.transformBatch){
       const batch=o.transformBatch;
       u.afViews=batch.views;u.afWorlds=batch.worlds;u.afNormals=batch.normals;
@@ -392,9 +393,19 @@ export class AfterframeRenderer {
     const separate=this.shadowMap.enabled;
     const frame=separate?collectLighting(scene,camera,this,null,lights)
       :frameList(list,scene,camera,false,this.batches,this,lights);
+    // The outer pass owns its scratch until submission including any nested draws.
+    // Captures and depth passes use independent inputs.
+    frame.scratch=lights;
     if(frame.shadow)this.renderShadow(scene,frame,list);
     if(separate)frameList(list,scene,camera,false,this.batches);
     const {opaque,glass,alpha}=list;
+    // One direct draw needs no grouping, capture, list iteration or closures.
+    if(opaque.length===1&&!alpha.length&&!glass.length&&!this.instanceBatches.size&&!this.batches.size){
+      this.clear(scene,frame);
+      this.submit(opaque[0],scene,camera,frame);
+      this.enableWrites();
+      return;
+    }
     const drawList=(list,f,transforms)=>{
       for(let i=0;i<list.length;){
         let item=list[i],count=0;

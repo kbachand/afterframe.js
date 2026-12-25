@@ -100,6 +100,34 @@ function updatePlanes(out, planes, e) {
   return same;
 }
 
+// Cache a slightly wider frustum during translation. Reuse requires the
+// same plane normals and tolerance, and a containing offset for every
+// plane. Rotation, projection or scale changes fall back to a fresh test.
+class TranslationCache {
+  current = new Float64Array(48);
+  padded = false;
+
+  constructor(margin) { this.margin = margin; }
+
+  update(local, planes, same, refining, prior, quiet) {
+    const current = this.current;
+    if (same && refining === prior && !(this.padded && quiet === 3)) return true;
+    let parallel = !same && refining && prior, contains = true;
+    for (let k = 0; parallel && k < 48; k += 8) {
+      parallel = current[k] === local[k] && current[k+1] === local[k+1] &&
+        current[k+2] === local[k+2] && current[k+7] === local[k+7];
+      if (!(current[k+3] <= local[k+3])) contains = false;
+    }
+    if (parallel && contains) return true;
+    local.set(current);
+    this.padded = parallel;
+    if (parallel) {
+      for (let i = 0; i < 6; i++) local[i*8+3] += this.margin * planes[i][4];
+    }
+    return false;
+  }
+}
+
 // A negative result rejects a complete box. Otherwise only the planes
 // crossing the parent box can possibly reject an individual instance.
 function crossingPlanes(p, x, y, z, hx, hy, hz) {
@@ -124,6 +152,35 @@ function outside(p, b, k, mask) {
     mask ^= 1 << bit;
   }
   return false;
+}
+
+// Test up to 32 consecutive rows against one plane at a time. The plane
+// coefficients stay in registers, even for cells spanning several planes.
+// Bit j corresponds to row j, including the sign bit for a full block.
+function visibleBits(p, b, start, count, mask) {
+  let result = 0xffffffff >>> (32 - count);
+  while (mask && result) {
+    const bit = 31 - Math.clz32(mask), i = bit * 8;
+    const x = p[i], y = p[i+1], z = p[i+2], d = p[i+3];
+    const rx = p[i+4], ry = p[i+5], rz = p[i+6], epsilon = p[i+7];
+    let rejected = 0;
+    for (let j = 0, k = start; j < count; j++, k += 6) {
+      const distance = x*b[k] + y*b[k+1] + z*b[k+2] + d;
+      const radius = rx*b[k+3] + ry*b[k+4] + rz*b[k+5];
+      rejected |= (distance < -radius - epsilon) << j;
+    }
+    result &= ~rejected;
+    mask ^= 1 << bit;
+  }
+  return result;
+}
+
+// Fixed-size row copy avoids constructing temporary typed-array views.
+function copyMatrix(dst, i, src, j) {
+  dst[i] = src[j]; dst[i+1] = src[j+1]; dst[i+2] = src[j+2]; dst[i+3] = src[j+3];
+  dst[i+4] = src[j+4]; dst[i+5] = src[j+5]; dst[i+6] = src[j+6]; dst[i+7] = src[j+7];
+  dst[i+8] = src[j+8]; dst[i+9] = src[j+9]; dst[i+10] = src[j+10]; dst[i+11] = src[j+11];
+  dst[i+12] = src[j+12]; dst[i+13] = src[j+13]; dst[i+14] = src[j+14]; dst[i+15] = src[j+15];
 }
 
 // Estimates choose a strategy only. A row is removed exclusively by its
@@ -189,15 +246,17 @@ class CompactView {
   #color;
   #probe;
   #planes;
+  #translation;
   #budget;
   #refining;
   #ranges = [];
   #used = 0;
 
-  constructor(owner, field, ids, capacity, views, refine, monitor) {
+  constructor(owner, field, ids, capacity, views, refine, monitor, reuseMargin) {
     this.#field = field;
     this.#refining = refine === true;
     if (refine === 'auto') this.#budget = new BoundaryBudget(field.geometry, monitor);
+    if (reuseMargin) this.#translation = new TranslationCache(reuseMargin);
     if (refine) {
       field.boxes ??= instanceBounds(field, ids, capacity);
       this.#planes = new Float64Array(48);
@@ -257,10 +316,11 @@ class CompactView {
           cell.onBeforeRender !== Mesh.prototype.onBeforeRender || cell.onAfterRender !== Mesh.prototype.onAfterRender)
         throw new TypeError('Compact views require intact instance cells');
     }
-    const local = this.#planes, budget = this.#budget;
-    const same = local && updatePlanes(local, planes, mesh.matrixWorld.elements);
+    const local = this.#planes, budget = this.#budget, translation = this.#translation;
+    const same = local && updatePlanes(translation ? translation.current : local, planes, mesh.matrixWorld.elements);
     const refine = budget ? budget.choose(same) : this.#refining;
-    const unchanged = same && refine === this.#refining;
+    const unchanged = translation ? translation.update(local, planes, same, refine, this.#refining, budget.quiet) :
+      same && refine === this.#refining;
     this.#refining = refine;
     const active = mesh.visible && mesh.material.visible && mesh.layers.test(camera.layers);
     let offset = 0, boundary = 0, rejected = 0;
@@ -304,21 +364,35 @@ class CompactView {
         run.count = run.kept = 0;
         continue;
       }
+      // If a previously complete cell moves within the old live prefix,
+      // every destination changes (source IDs are unique in that prefix).
+      // Beyond the prefix a hidden row may still be resident, so compare it.
+      if (!mask && !first && n === source.length && run.count === n && offset + n <= mesh.count) {
+        this.#ids.set(source, offset);
+        matrix.array.set(cell.instanceMatrix.array, offset * 16);
+        if (color) color.array.set(cell.instanceColor.array, offset * 3);
+        this.#dirty(offset, n);
+        offset += n;
+        continue;
+      }
       offset += first;
-      // An unchanged cell or shorter prefix needs no buffer inspection.
-      // A newly exposed row can still be resident after a density change.
-      for (let j = first; j < n; j++) {
-        if (mask && outside(local, field.boxes, run.base + j * 6, mask)) continue;
-        const dst = offset++;
-        if (this.#ids[dst] === source[j]) continue;
-        this.#ids[dst] = source[j];
-        const m = cell.instanceMatrix.array;
-        for (let k = 0; k < 16; k++) matrix.array[dst * 16 + k] = m[j * 16 + k];
-        if (color) {
-          const c = cell.instanceColor.array;
-          for (let k = 0; k < 3; k++) color.array[dst * 3 + k] = c[j * 3 + k];
+      for (let base = first; base < n; base += 32) {
+        const width = Math.min(32, n - base);
+        let bits = mask ? visibleBits(local, field.boxes, run.base + base * 6, width, mask) : 0xffffffff >>> (32 - width);
+        // Consume low bits first to preserve the stable picking order.
+        while (bits) {
+          const j = base + 31 - Math.clz32(bits & -bits);
+          bits &= bits - 1;
+          const dst = offset++;
+          if (this.#ids[dst] === source[j]) continue;
+          this.#ids[dst] = source[j];
+          copyMatrix(matrix.array, dst * 16, cell.instanceMatrix.array, j * 16);
+          if (color) {
+            const c = cell.instanceColor.array;
+            for (let k = 0; k < 3; k++) color.array[dst * 3 + k] = c[j * 3 + k];
+          }
+          this.#dirty(dst);
         }
-        this.#dirty(dst);
       }
       run.kept = offset - start;
       run.count = run.kept === n ? n : 0;
@@ -327,7 +401,7 @@ class CompactView {
         rejected += n - run.kept;
       }
     }
-    if (budget && !same && active) budget.observe(boundary, rejected);
+    if (budget && !same && !unchanged && active) budget.observe(boundary, rejected);
     if (this.#used) {
       this.#publish(matrix, 'matrix');
       if (color) this.#publish(color, 'color');
@@ -337,12 +411,12 @@ class CompactView {
     return offset;
   }
 
-  #dirty(index) {
+  #dirty(index, length = 1) {
     const last = this.#ranges[this.#used - 1];
-    if (last && last.end === index) { last.end++; return; }
+    if (last && last.end === index) { last.end += length; return; }
     const range = this.#ranges[this.#used++] ??= {matrix:{}, color:{}};
     range.start = index;
-    range.end = index + 1;
+    range.end = index + length;
   }
 
   #publish(attribute, key) {
@@ -372,7 +446,7 @@ class CompactView {
   #release = () => {
     this.mesh.removeEventListener('dispose', this.#release);
     this.#views.delete(this);
-    this.#views = this.#field = this.#ids = this.#runs = this.#probe = this.#planes = this.#budget = null;
+    this.#views = this.#field = this.#ids = this.#runs = this.#probe = this.#planes = this.#budget = this.#translation = null;
     this.#ranges.length = 0;
     this.mesh.count = 0;
     this.mesh.removeFromParent();
@@ -473,7 +547,9 @@ class InstanceCells extends Group {
     if (Number.isInteger(index) && index >= 0 && index < (cell?.count ?? 0)) return this.#ids.get(cell)?.[index];
   }
 
-  createView({refine = false, monitor} = {}) {
+  createView({refine = false, monitor, reuseMargin = 0} = {}) {
+    if (!Number.isFinite(reuseMargin) || reuseMargin < 0 || (reuseMargin > 0 && refine !== 'auto'))
+      throw new TypeError('Expected a nonnegative reuse margin for auto refinement');
     if (typeof refine !== 'boolean' && refine !== 'auto') throw new TypeError('Expected boolean or auto refinement');
     if (monitor !== undefined && (refine !== 'auto' || !Number.isSafeInteger(monitor?.revision) ||
         typeof monitor.signals?.sample !== 'function')) throw new TypeError('Expected a frame monitor with auto refinement');
@@ -487,7 +563,7 @@ class InstanceCells extends Group {
           cell.count > ids.length || !!cell.instanceColor !== field.rgb || cell.castShadow)
         throw new TypeError('Compact views require intact instance cells');
     }
-    return new CompactView(this, field, this.#ids, this.#capacity, this.#views, refine, monitor);
+    return new CompactView(this, field, this.#ids, this.#capacity, this.#views, refine, monitor, reuseMargin);
   }
 
   clone() {

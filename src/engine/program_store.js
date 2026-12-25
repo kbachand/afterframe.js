@@ -5,7 +5,7 @@ import {UniformsUtils} from './appearance.js';
 import {BackSide,DoubleSide,NormalBlending} from './constants.js';
 
 const maps=['map','normalMap','bumpMap','alphaMap','roughnessMap','metalnessMap','emissiveMap','aoMap'];
-// Color passes require the author's guarantee of unbroken coverage.
+// Lit color passes require the author's guarantee of unbroken coverage.
 // An untextured stock shadow caster has that property by construction.
 function solidSurface(m,depth){
   if(depth)return m.alphaTest===0&&m.opacity>=0&&!m.map&&!m.alphaMap;
@@ -39,8 +39,10 @@ function features(m,o,frame,depth,omitShadow){
 // other multiplication orders, local declarations, macros and overrides alone.
 // Parentheses matter here, e.g. a pair can be the sole argument to a function.
 export function composeCameraPair(material, recipe) {
+  // A basic material can supply a full vertex replacement in onBeforeCompile.
+  // The stock stages contain directives and must go through chunk expansion.
   const vertex = recipe.vertexShader, uniforms = recipe.uniforms;
-  if (material.precomposeCamera === false || !material.isShaderMaterial ||
+  if (material.precomposeCamera === false || !(material.isShaderMaterial || material.isMeshBasicMaterial) ||
       !vertex.includes('projectionMatrix') || /#|\/\*|\/\//.test(vertex) ||
       /\bafClipFromWorld\b/.test(vertex + '\n' + recipe.fragmentShader) ||
       Object.keys(material.defines ?? {}).length ||
@@ -78,7 +80,11 @@ export function createPrograms(renderer,tex){
   function prepare(m,o,frame,depth=false,receiveShadow){
     let variants=byMaterial.get(m);
     // Hot cache by material version, scene lighting and vertex layout.
-    const solid=solidSurface(m,depth);
+    // Untextured stock Basic gets its alpha entirely from opacity. Keep the
+    // predicate in the variant key so a cutoff change cannot reuse this path.
+    const plain=!depth && m.isMeshBasicMaterial && !m.map && !m.alphaMap &&
+      m.opacity===1 && m.alphaTest===0 && !m.transparent;
+    const solid=plain || solidSurface(m,depth);
     // These zero crossings select distinct variants even when an application
     // animates a scalar without incrementing the material version.
     const physical=!depth && m.isMeshStandardMaterial;
@@ -101,10 +107,14 @@ export function createPrograms(renderer,tex){
     const recipe={vertexShader:lib.vertexShader,fragmentShader:lib.fragmentShader,
       uniforms:m.isShaderMaterial?m.uniforms:UniformsUtils.clone(lib.uniforms)};
     m.onBeforeCompile?.(recipe,renderer);
-    const composed = !depth && composeCameraPair(m, recipe);
+    const composed = !depth && (m.isShaderMaterial || recipe.vertexShader !== lib.vertexShader) && composeCameraPair(m, recipe);
     const stock=physical && stockStages(recipe,m);
     let opaque=false;
-    if(solid&&(!depth||recipe.fragmentShader===ShaderLib.depth.fragmentShader)){
+    if(plain){
+      // Coverage guarantees never extend to custom chunks, sources or uniforms.
+      // This specialization does not opt unlit meshes into a second pass.
+      if(stockStages(recipe,m))recipe.fragmentShader=recipe.fragmentShader.replace(alphaCheck,'');
+    }else if(solid&&(!depth||recipe.fragmentShader===ShaderLib.depth.fragmentShader)){
       const fragment=recipe.fragmentShader.replace(alphaCheck,'');
       if(fragment!==recipe.fragmentShader&&!/\b(discard|gl_FragDepth)\b/.test(fragment)){
         recipe.fragmentShader=fragment;

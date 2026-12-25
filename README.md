@@ -87,7 +87,7 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 ## Guides
 
 - [Frame preparation](docs/frame-preparation.md) spreads setup work across browser tasks. [Frame feedback](docs/frame-feedback.md) connects CPU and GPU timings to live scene adjustments.
-- [Adaptive depth passes](docs/adaptive-depth.md) compare both draw paths with Carbon's GPU timings. [Automatic mesh refinement](docs/compact-cells.md) balances boundary checks against the geometry saved. [Compare CPU and GPU costs](docs/visibility-costs.md).
+- [Adaptive depth passes](docs/adaptive-depth.md) compare both draw paths with Carbon's GPU timings. [Automatic mesh refinement](docs/compact-cells.md) balances boundary checks against the geometry saved. [Compare CPU and GPU costs](docs/draw-costs.md) for single batches, overlapping geometry and moving cameras.
 - [Custom lighting](docs/shared-brdf.md) shares view-dependent reflection terms across lights while keeping per-light transmission.
 - [Opaque surface depth options](SCENE_GRAPH.md#reduce-shading-on-overlapping-opaque-triangles) reduce hidden shading and expose the cost of an optional depth pass.
 - [Instance cells](docs/instance-cells.md) let the camera skip entire regions of a large static layout. [Incremental mesh preparation](docs/instance-cells.md#prepare-a-large-mesh-across-browser-tasks) spreads normals and spatial partitioning across browser tasks. [Instance batches](docs/instance-batches.md) combine adjacent groups of moving copies while preserving transparent order.
