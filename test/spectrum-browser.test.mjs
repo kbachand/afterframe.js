@@ -17,11 +17,12 @@ if (root) test('spectrum renders on demand, links exact samples and keeps the sl
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
-      if (url.origin !== origin || !/^\/(examples\/spectrum\/(index\.html|main\.mjs|atlas\.css)|src\/(engine\/)?[\w-]+\.m?js)$/.test(url.pathname)) {
+      if (url.origin !== origin || !/^\/(examples\/spectrum\/(index\.html|main\.mjs|atlas\.css)|docs\/brand\/(afterframe-dark|mark)\.svg|src\/(engine\/)?[\w-]+\.m?js)$/.test(url.pathname)) {
         return route.abort();
       }
       const body = await readFile(new URL('..' + url.pathname, import.meta.url));
-      return route.fulfill({body,contentType:url.pathname.endsWith('.html')?'text/html':url.pathname.endsWith('.css')?'text/css':'text/javascript'});
+      const types = {html:'text/html',css:'text/css',svg:'image/svg+xml'};
+      return route.fulfill({body,contentType:types[url.pathname.split('.').pop()] ?? 'text/javascript'});
     });
     await page.addInitScript(() => {
       window.metrics = {draws:0, allocations:0};
@@ -38,6 +39,8 @@ if (root) test('spectrum renders on demand, links exact samples and keeps the sl
       requestAnimationFrame(() => requestAnimationFrame(() => resolve({...window.metrics}))))));
     const url = origin + '/examples/spectrum/index.html';
     await page.goto(url);
+    const logo = page.getByRole('img', {name:'Afterframe.js', exact:true});
+    await logo.evaluate(image => image.decode());
     assert.deepEqual(errors, []);
     await page.waitForFunction(() => document.querySelector('#strength').value === '77.2');
     const metrics = await settle();
@@ -65,6 +68,8 @@ if (root) test('spectrum renders on demand, links exact samples and keeps the sl
     assert.deepEqual(await settle(), paused);
     await page.setViewportSize({width:320,height:780});
     await settle();
+    assert.ok(await logo.evaluate(image => image.width > 0 &&
+      image.getBoundingClientRect().right < image.nextElementSibling.getBoundingClientRect().left));
     // Keep layout fixed while moving to a denser display. The chart must
     // get another frame even though its size observer won't fire.
     await canvas.scrollIntoViewIfNeeded();

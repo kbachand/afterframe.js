@@ -2,9 +2,9 @@
 :root{color-scheme:dark;--muted:#a4b3ca;--mint:#76f4d1;--line:#2b384e;--chart-surface:#111e32}
 body{margin:0;background:#070e1b;color:#f5f9ff;font:15px/1.45 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
 main{width:min(1540px,94%);margin:auto;padding:clamp(15px,3.2vh,42px) 1.2%}
-header,footer,.legend,.brand,.views,.ramp,.axis,label,.minor{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.brand{font-size:20px;font-weight:660;letter-spacing:-.6px;color:#f4f8ff}
-.brand svg{fill:var(--mint);width:28px}
+header,footer,.legend,.views,.ramp,.axis,label,.minor{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{min-height:29px}
+.brand{width:168px;height:auto}
 header>span,.minor,footer,.axis,.ramp,.labels span{font:12px/1.35 Consolas,monospace;color:var(--muted)}
 header>span,.minor{letter-spacing:1.7px;text-transform:uppercase}
 .workspace{margin:26px 0 18px;display:grid;grid-template-columns:minmax(0,1fr) clamp(325px,27%,420px);background:#101b2d;border:1px solid var(--line);border-radius:18px;overflow:hidden}
@@ -47,7 +47,7 @@ input{width:100%;margin:5px 0 16px;accent-color:var(--mint);min-height:30px}
 }
 @media(max-width:600px){
   main{width:96%;padding:14px 1.5%}
-  .brand{font-size:17px;gap:6px}.brand svg{width:22px}
+  .brand{width:136px}
   header>span,.minor,footer,.ramp,.labels span{font-size:10px;letter-spacing:0}
   .workspace{margin:16px 0 12px}
   .primary,aside{padding:20px 16px}
