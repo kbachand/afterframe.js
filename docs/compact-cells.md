@@ -42,6 +42,32 @@ The first refined view builds one axis-aligned box per instance in the partition
 
 The boxes cost 48 bytes per instance, shared across refined views until the partition is disposed. Initial preparation takes time proportional to the snapshot capacity. Unchanged camera planes, counts and packed offsets let a view reuse previous boundary results. With moving cameras, the extra CPU work and buffer changes can outweigh the vertices saved. Compare frame times and triangle counts against the default `cells.createView()` on your target devices.
 
+## Let the view choose at runtime
+
+Use `refine: 'auto'` when the amount of geometry at the camera edges varies. The view still packs one mesh. It switches between including complete visible cells and checking individual boundary boxes. Read `view.refining` after `update` to see which strategy produced the current rows.
+
+```js
+// Reuse the frame monitor already timing the complete render.
+const view = cells.createView({refine: 'auto', monitor: carbon.monitor});
+parent.add(view.mesh);
+
+function draw(time) {
+  const measuring = carbon.begin(time);
+  try {
+    view.update(camera);
+    renderer.render(scene, camera);
+  } finally {
+    if (measuring) carbon.end();
+  }
+}
+```
+
+If the host already calls `begin` and `end`, put the update inside that frame and omit the extra timing pair. Pass a `createFrameFeedback` result directly as `monitor`, or omit the option entirely. Dispose the view before disposing its monitor. Several views can read one monitor. Each reads the latest CPU and GPU loads once per feedback revision and starts no timer of its own.
+
+While the camera moves, the packed strategy samples one row from each crossing cell with multiple active instances. It uses the estimated number of rejected rows and the vertices per instance to decide whether full boundary testing is worth the CPU time. Three favorable updates enable refinement on the next move. Six low-return updates switch back. Refinement measures the actual rejected rows. Sample estimates never remove geometry. A row can be excluded only by a conservative test of its cell or its own box.
+
+Measured GPU pressure lowers the threshold for refinement. CPU pressure favors whole cells in motion. Without a GPU timer the view still uses available CPU data and local geometry. A stationary camera can reuse an exact result after three unchanged updates. Switching modes can shift packed rows, so resolve picking IDs before updating again. Automatic views use the same shared box cache and displacement allowance as `refine: true`. Use the boolean options to force a consistent strategy for a specific workload.
+
 ## Choose a rendering path
 
 - Each view reserves space for the snapshot's full capacity. The packed arrays use 64 bytes per matrix, 4 bytes per source ID and optionally 12 bytes per RGB color, plus per-cell bookkeeping and GPU buffers. Geometry and material remain shared.
@@ -51,3 +77,5 @@ The boxes cost 48 bytes per instance, shared across refined views until the part
 - `view.dispose()` removes that mesh and releases its renderer resources. `cells.dispose()` also disposes every remaining view. Both preserve the source, geometry and material.
 
 Run `node --test test/compact-cells.test.mjs test/instance-cells.test.mjs` from the repository root to check visibility, density, picking, transforms and cleanup.
+
+For large fields, pass `prepareBounds: true` to `partitionInstanceSteps` alongside `cellSize`. This creates the six Float64 bounds per instance (48 bytes) during the existing incremental copy. It avoids scanning the entire field synchronously when the first refined or automatic view is created. Leave it off for packed-only views.

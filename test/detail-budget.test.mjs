@@ -73,3 +73,95 @@ test('extra detail stays optional and updating a composer size and scale allocat
   composer.setSize(400,300);
   assert.deepEqual(log.slice(2),[[500,375],[500,375]]);
 });
+
+function measure(fiber, windows, gpu, cpu=2, interval=20) {
+  for(let n=0; n<windows; n++){
+    const revision=fiber.monitor.revision;
+    for(let i=0;i<200 && revision===fiber.monitor.revision;i++){
+      fiber.monitor.record(interval,cpu,typeof gpu==='function'?gpu(i):gpu);
+    }
+    assert.equal(fiber.monitor.revision,revision+1);
+    fiber.sync();
+  }
+}
+
+test('project at the actual attachment ceiling and forget unsupported detail on a larger pass',()=>{
+  const budget=createDetailBudget(full,{ratioCap:1,fineDetail:true,composite:true});
+  const fiber=createCarbonFiber(null,{targetMs:20,maxScale:budget.maxScale});
+  const monitor=fiber.monitor;
+  assert.equal(budget.scaleLimit,1);
+  const sample=(w,h)=>{
+    const ratio=budget.sample(fiber.values[0],w,h,2,4)[0];
+    monitor.setScaleLimit(budget.scaleLimit);
+    return ratio;
+  };
+  assert.equal(sample(1600,900),1);
+  const cap=budget.scaleLimit;
+  assert.ok(cap>1.09&&cap<1.10);
+  measure(fiber,3,10);
+  assert.equal(monitor.scale,cap);
+  assert.equal(monitor.tier,0,'a partial increment cannot promote a separate material');
+  assert.ok(Math.abs(sample(1600,900)-cap)<1e-6);
+  assert.equal(sample(1920,1080),1);
+  measure(fiber,10,3);
+  assert.equal(monitor.scale,1);
+  assert.equal(monitor.tier,0);
+  assert.equal(sample(360,480),1);
+  measure(fiber,2,3);
+  assert.equal(monitor.scale,1);
+  measure(fiber,1,3);
+  assert.equal(monitor.scale,1.25);
+  for(const bad of [0,.99,2.01,Infinity,NaN,null])assert.throws(()=>monitor.setScaleLimit(bad),RangeError);
+  fiber.dispose();
+});
+
+test('a bounded surface can earn one stable intermediate step with GPU evidence',()=>{
+  for(const [profile,load,middle,fullStep] of [[full,9,1.125,1.25],[compact,10.56,1.0625,1.125]]){
+    const budget=createDetailBudget(profile,{ratioCap:1});
+    const fiber=createCarbonFiber(null,{targetMs:20,maxScale:budget.maxScale});
+    const monitor=fiber.monitor;
+    budget.sample(1,390,410,2);
+    monitor.setScaleLimit(budget.scaleLimit);
+    measure(fiber,1,load);
+    measure(fiber,2,2);
+    assert.equal(monitor.scale,middle,'the cheapest safe proposal wins across the window streak');
+    assert.equal(monitor.tier,0);
+    measure(fiber,8,load*middle**2);
+    assert.equal(monitor.scale,middle,'no repeated tiny resizes');
+    measure(fiber,3,3);
+    assert.equal(monitor.scale,fullStep);
+    assert.equal(monitor.tier,1);
+    measure(fiber,1,18);
+    assert.equal(monitor.scale,1);
+    assert.equal(monitor.level,0);
+    fiber.dispose();
+  }
+});
+
+test('mixed, bursty and missing GPU readings cannot buy speculative intermediate detail',()=>{
+  const fiber=createCarbonFiber(null,{targetMs:20,maxScale:2});
+  const monitor=fiber.monitor;
+  monitor.setScaleLimit(2);
+  measure(fiber,5,null);
+  measure(fiber,1,9);
+  assert.equal(monitor.scale,1);
+  measure(fiber,8,i=>i===1?16:8.8);
+  assert.equal(monitor.scale,1,'room in the mean but a peak would miss cadence');
+  measure(fiber,6,null);
+  assert.equal(monitor.scale,1);
+  measure(fiber,3,9);
+  assert.equal(monitor.scale,1.125);
+  measure(fiber,1,28,3,36);
+  assert.equal(monitor.scale,1);
+  assert.equal(monitor.level,0);
+  measure(fiber,10,3);
+  assert.equal(monitor.scale,1,'overload backs off even after an intermediate step');
+  fiber.reset();
+  measure(fiber,6,3);
+  assert.equal(monitor.scale,1.5);
+  measure(fiber,3,7.2);
+  assert.equal(monitor.scale,1.625);
+  measure(fiber,1,null);
+  assert.equal(monitor.scale,1.5);
+  fiber.dispose();
+});

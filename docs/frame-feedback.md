@@ -80,6 +80,7 @@ function draw(time, width, height) {
   try {
     const [scene, output] = budget.sample(fiber.values[0], width, height,
       devicePixelRatio, composer.readBuffer.samples);
+    fiber.monitor.setScaleLimit(budget.scaleLimit);
     if (width !== renderer.width || height !== renderer.height || output !== renderer.getPixelRatio())
       renderer.setDrawingBufferSize(width, height, output);
     if (width !== composer.width || height !== composer.height || scene !== composer.pixelRatio)
@@ -96,6 +97,14 @@ The result contains the scene ratio, visible output ratio, effective multiplier 
 The ceiling is 1.25× on compact profiles, 1.12× at one reported core or 1 GiB and 1.5× otherwise. Set `software: true` for a known software renderer to turn off increases. Low fragment precision and small maximum surface dimensions also prevent increases. `fineDetail: true` lets a capable profile request up to 2×. Beyond 1.5× each step requires three more windows with live GPU readings, zero missed intervals, projected GPU load below 48% and CPU load below 40%. The HIGH tier stays 2. The scale lane carries the finer increments. A missing GPU window or elevated load releases the extra steps.
 
 Small surfaces can supersample a standard display. High-density displays use at most 3× for extra detail. The planner accounts for area, both axes, multisampling and an optional intermediate colour/depth set. It reserves additional space for compositing. These bounds limit increases. Keep the renderer's pixel limits enabled for the base image. Recreate the budget when a context is restored. A bandwidth change should affect optional downloads independently of local image quality.
+
+### Projecting the cost of a real pass
+
+Call `fiber.monitor.setScaleLimit(budget.scaleLimit)` after sizing. The planner exposes the highest affordable multiplier for that display and pass, including its intermediate attachments. It starts at 1 before the first size is known. The limit applies to the next timing decision. The returned ratios already respect the limit on the current frame. A limit change restarts the promotion streak. The monitor keeps its configured maximum and accepts limits from 1 to 2.
+
+An example with a 20 ms frame budget shows why the extra signal matters. Suppose the current pass takes 9 ms on the GPU. Raising the scale from 1 to 1.25 projects 14.06 ms, above the 13.2 ms allowance. A 1.125 scale projects 11.39 ms and adds about 27% more pixels. With three clean measured windows the bounded pass can earn that smaller step. A target capped by memory at 1.1 can go straight to 1.1 if its timings allow. Its controller will stop requesting more pixels at that point.
+
+The controller allows one midpoint per regular step of at least 0.125. Midpoints need measured GPU timing, no missed intervals and projected load under 60% (44% above 1.5×). The smallest safe proposal in the qualifying streak wins. The projected worst GPU sample must also fit inside 92% of the frame budget for a bounded promotion. Only a completed regular step advances the material tier. Keep reading the scale lane for sizing. This adds no extra GPU probes.
 
 ### How promotion works
 

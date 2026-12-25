@@ -12,6 +12,7 @@ export * from './shaders.js';
 export * from './passes.js';
 export * from './renderer.js';
 export {watchDisplayDensity} from './display_density.js';
+export {createDepthBudget} from './depth_budget.js';
 export {createDetailBudget} from './detail_budget.js';
 export {createCarbonNetwork, sampleCarbonNetwork} from './carbon_network.js';
 export {createCarbonGroup} from './carbon_group.js';

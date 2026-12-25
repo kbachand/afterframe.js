@@ -85,7 +85,8 @@ export function createPrograms(renderer,tex){
     const omitShadow=physical && m.specializeShadows===true && !!frame.shadow && !(receiveShadow??o.receiveShadow);
     const omitLobes=physical && m.omitZeroLobes===true;
     const bounded=physical && m.boundedLights===true && frame.local.length>0;
-    const variant=frame.key*4096+(bounded?2048:0)+(omitLobes?1024:0)+(omitShadow?512:0)+
+    const sharedBRDF=physical && m.sharedBRDF===true && frame.local.length+frame.directional.length>0;
+    const variant=frame.key*8192+(sharedBRDF?4096:0)+(bounded?2048:0)+(omitLobes?1024:0)+(omitShadow?512:0)+
       (physical&&m.sheen===0?256:0)+(physical&&m.clearcoat===0?128:0)+(solid?64:0)+
       (o.transformBatch?32:0)+(depth?16:0)+(o.isPoints?8:0)+(o.geometry?.attributes.color?4:0)+
       (o.instanceColor?2:0)+(o.isInstancedMesh?1:0);
@@ -115,6 +116,10 @@ export function createPrograms(renderer,tex){
       // Even a single shadowed directional light benefits from rejecting
       // zero incidence before its filter. Extensions may implement backlighting.
       if((frame.shadow&&!omitShadow)||frame.local.length+frame.directional.length>1)defines+='#define AF_STOCK_LIGHTING 1\n';
+    }else if(sharedBRDF){
+      // Unlike stock lighting, an extension may add backlighting before or
+      // after RE_Direct. Only skip the zero-weight reflection inside it.
+      defines+='#define AF_SHARED_BRDF 1\n';
     }
     // Opt-in extensions can keep their custom directional response and
     // still reject local lights whose attenuation is exactly zero.

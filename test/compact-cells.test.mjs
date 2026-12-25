@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BoxGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshBasicMaterial,
-  OrthographicCamera, PerspectiveCamera, Raycaster, Vector3, partitionInstances
+  OrthographicCamera, PerspectiveCamera, Raycaster, Vector3, createFrameFeedback, partitionInstances
 } from '../src/engine/index.js';
 import {clipPlanes, culled} from '../src/engine/lighting.js';
 
@@ -271,6 +271,116 @@ test('refined boxes retain bounded motion, including exactly touching and near-p
   }
 });
 
+test('auto selects boundary checks when worthwhile and keeps stationary uploads stable', () => {
+  const source = field(Array.from({length:256}, (_, i) => i));
+  const cells = partitionInstances(source, {cellSize:512}), camera = eye(1);
+  const view = cells.createView({refine:'auto'});
+  assert.throws(() => cells.createView({refine:'auto', monitor:{}}), TypeError);
+  assert.throws(() => cells.createView({monitor:null}), TypeError);
+  // An individual probe only guides the next strategy. No estimated
+  // visibility can affect the packed result.
+  for (let i = 0; i < 3; i++) {
+    camera.position.x = i / 100;
+    assert.equal(view.update(camera), 256);
+    assert.equal(view.refining, false);
+  }
+  camera.position.x = .03;
+  assert.equal(view.update(camera), 2);
+  assert.equal(view.refining, true);
+  assert.deepEqual(ids(view), [0,1]);
+  const m = view.mesh.instanceMatrix;
+  const version = m.version;
+  m.clearUpdateRanges();
+  for (let i = 0; i < 20; i++) view.update(camera);
+  assert.equal(m.version, version);
+  assert.deepEqual(m.updateRanges, []);
+  camera.zoom = .001;
+  camera.updateProjectionMatrix();
+  for (let i = 0; i < 7; i++) {
+    camera.position.x++;
+    assert.equal(view.update(camera), 256);
+    assert.equal(view.refining, i < 6);
+  }
+  cells.dispose();
+});
+
+test('auto consumes each feedback revision once, respects CPU load and needs no GPU timer', () => {
+  const cells = partitionInstances(field(Array.from({length:60}, (_, i) => i)), {cellSize:80});
+  const camera = eye(1), feedback = createFrameFeedback(null, {targetMs:20});
+  let samples = 0;
+  const monitor = {
+    get revision() { return feedback.revision; },
+    signals:{sample(t, out) { samples++; return feedback.signals.sample(t, out); }}
+  };
+  const view = cells.createView({refine:'auto', monitor});
+  function record(cpu, gpu) {
+    for (let i = 0; i < 28; i++) feedback.record(20, cpu, gpu);
+  }
+  function move(n) {
+    for (let i = 0; i < n; i++) {
+      camera.position.x += .001;
+      view.update(camera);
+    }
+  }
+  record(2, null);
+  move(10);
+  assert.equal(samples, 1);
+  assert.equal(view.refining, false);
+  record(2, 17);
+  move(5);
+  assert.equal(samples, 2);
+  assert.equal(view.refining, true);
+  assert.deepEqual(ids(view), [0, 1]);
+  record(16, 17);
+  move(1);
+  assert.equal(view.refining, false);
+  assert.equal(view.mesh.count, 60);
+  record(13, null); // Within the CPU hysteresis band.
+  for (let i = 0; i < 5; i++) assert.equal(view.update(camera), 60);
+  record(2, null);
+  // A stationary camera can amortize refinement even on a timerless device.
+  assert.equal(view.update(camera), 2);
+  assert.equal(samples, 5);
+  assert.deepEqual(ids(view), [0,1]);
+  cells.dispose();
+  feedback.dispose();
+});
+
+test('automatic switches preserve exact rows during density, layer, transform and visibility edits', () => {
+  const source = field(Array.from({length:320}, (_, i) => (i * 19 % 97) - 48));
+  const cells = partitionInstances(source, {cellSize:15, displacement:.25}), camera = eye(7);
+  const monitor = createFrameFeedback(null, {targetMs:20});
+  const auto = cells.createView({refine:'auto', monitor});
+  const packed = cells.createView(), refined = cells.createView({refine:true});
+  const parent = new Group();
+  parent.add(auto.mesh, packed.mesh, refined.mesh);
+  const modes = new Set();
+  for (let i = 0; i < 180; i++) {
+    if (i % 15 === 0) {
+      for (let j = 0; j < 28; j++) monitor.record(20, i % 30 ? 17 : 2, 16);
+      parent.rotation.y = Math.sin(i) * 1.1;
+      parent.scale.x = .5 + Math.abs(Math.cos(i));
+    }
+    cells.count = i * 179 % 321;
+    cells.children[2].visible = i % 3 !== 0;
+    cells.children[1].layers.mask = i % 4 ? 1 : 2;
+    if (i % 15 < 7) camera.position.x = Math.sin(i) * 15;
+    auto.update(camera);
+    packed.update(camera);
+    refined.update(camera);
+    modes.add(auto.refining);
+    const expected = auto.refining ? refined : packed;
+    assert.deepEqual(ids(auto), ids(expected));
+    for (const [key,width] of [['instanceMatrix',16],['instanceColor',3]]) {
+      const end = auto.mesh.count * width;
+      assert.deepEqual(auto.mesh[key].array.subarray(0, end), expected.mesh[key].array.subarray(0, end));
+    }
+  }
+  assert.equal(modes.size, 2);
+  cells.dispose();
+  monitor.dispose();
+});
+
 test('refined visibility matches singleton cells through shear, rotation, scaling and density changes', () => {
   const source = field(Array.from({length:72}, (_, i) => i - 36), false);
   source.geometry.translate(.6, -.25, .31);
@@ -308,4 +418,20 @@ test('refined visibility matches singleton cells through shear, rotation, scalin
   }
   cells.dispose();
   singles.dispose();
+});
+
+test('cooperatively prepared bounds match lazy boxes, including displacement and scattered IDs', () => {
+  const source = field(Array.from({length: 1351}, (_, i) => ((i * 37) % 513) / 10 - 21));
+  const partition = prepareBounds => partitionInstances(source, {
+    cellSize: 3, maxInstancesPerCell: 65, displacement: .35, prepareBounds
+  }).createView({refine:true});
+  const a = partition(true), b = partition(false), camera = eye();
+  for (const x of [0, 5.4, -8, 2, 22]) {
+    camera.position.x = x;
+    a.update(camera);
+    b.update(camera);
+    assert.deepEqual(ids(a), ids(b));
+    assert.deepEqual(a.mesh.instanceColor.array, b.mesh.instanceColor.array);
+  }
+  assert.throws(() => partition('auto'), TypeError);
 });
