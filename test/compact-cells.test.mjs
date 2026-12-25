@@ -454,6 +454,71 @@ test('boundary blocks retain sign bits, partial tails and conjunctions of crossi
   cells.dispose();
 });
 
+test('reused visibility words survive a changing hidden tail before full inclusion', () => {
+  const source = field(Array.from({length:64}, (_,i) => i < 33 ? 1 : 6));
+  const cells = partitionInstances(source, {cellSize:8});
+  const view = cells.createView({refine:true}), camera = eye(2);
+  const prefix = n => Array.from({length:n}, (_,i) => i);
+  try {
+    for (const n of [64, 33, 51, 38, 64]) {
+      cells.count = n;
+      camera.position.x += .025;
+      view.update(camera);
+      assert.deepEqual(ids(view), prefix(33));
+    }
+    const all = eye(12);
+    view.update(all);
+    assert.deepEqual(ids(view), prefix(64));
+    assert.deepEqual(view.mesh.instanceMatrix.array, source.instanceMatrix.array);
+    assert.deepEqual(view.mesh.instanceColor.array, source.instanceColor.array);
+  } finally { cells.dispose(); }
+});
+
+test('moving boundary masks keep both sign bits and invalidate rows displaced by hidden cells', () => {
+  const xs = Array.from({length:128}, (_, i) => i % 64 === 63 ? 2.625 : i % 64 === 31 ? 1 : 6);
+  const cells = partitionInstances(field(xs), {cellSize:8, maxInstancesPerCell:64});
+  const view = cells.createView({refine:true}), camera = eye(2);
+  const {instanceMatrix:m, instanceColor:c} = view.mesh;
+  function move(x, expected) {
+    camera.position.x = x;
+    view.update(camera);
+    assert.deepEqual(ids(view), expected);
+    for (const [i, id] of expected.entries()) {
+      assert.equal(c.array[3*i], id / xs.length);
+      assert.equal(m.array[16*i+12], xs[id]);
+    }
+  }
+  move(0, [31,95]);
+  move(.25, [31,63,95,127]);
+  m.clearUpdateRanges(); c.clearUpdateRanges();
+  move(.375, [31,63,95,127]);
+  assert.deepEqual([m.updateRanges,c.updateRanges], [[],[]]);
+  cells.children[0].visible = false;
+  move(.5, [95,127]);
+  cells.children[0].visible = true;
+  move(.25, [31,63,95,127]);
+  move(20, []);
+  move(0, [31,95]);
+  cells.dispose();
+});
+
+test('boundary edits preserve gaps and coalesce changed spans across mask words', () => {
+  const xs = [...Array(30).fill(2.5), 1, 4, 1, 4, 2.5, 1, 4];
+  const cells = partitionInstances(field(xs), {cellSize:8});
+  const view = cells.createView({refine:true}), camera = eye(.5);
+  const {instanceMatrix:m, instanceColor:c} = view.mesh;
+  camera.position.x = 1.6;
+  view.update(camera);
+  assert.deepEqual(ids(view).slice(30), [30,32,34,35]);
+  m.clearUpdateRanges(); c.clearUpdateRanges();
+  camera.position.x = 3.4;
+  view.update(camera);
+  assert.deepEqual(ids(view).slice(30), [31,33,34,36]);
+  assert.deepEqual(m.updateRanges, [{start:30*16,count:2*16}, {start:33*16,count:16}]);
+  assert.deepEqual(c.updateRanges, [{start:30*3,count:2*3}, {start:33*3,count:3}]);
+  cells.dispose();
+});
+
 test('moving complete cells move picking IDs, matrices and RGB as one changed span', () => {
   const source = field(Array.from({length:96}, (_, i) => i % 3 * 4 + i / 100));
   const cells = partitionInstances(source, {cellSize:4}), camera = eye(20);

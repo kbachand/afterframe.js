@@ -5,7 +5,7 @@ import {UniformsUtils} from './appearance.js';
 import {BackSide,DoubleSide,NormalBlending} from './constants.js';
 
 const maps=['map','normalMap','bumpMap','alphaMap','roughnessMap','metalnessMap','emissiveMap','aoMap'];
-// Lit color passes require the author's guarantee of unbroken coverage.
+// Mapped or extended lit surfaces need an explicit coverage guarantee.
 // An untextured stock shadow caster has that property by construction.
 function solidSurface(m,depth){
   if(depth)return m.alphaTest===0&&m.opacity>=0&&!m.map&&!m.alphaMap;
@@ -88,11 +88,20 @@ export function createPrograms(renderer,tex){
     // These zero crossings select distinct variants even when an application
     // animates a scalar without incrementing the material version.
     const physical=!depth && m.isMeshStandardMaterial;
+    // Unmodified lit stages without either alpha source have constant
+    // coverage. Separate this from explicit coverage: an extension that
+    // changes opacity must not inherit the automatic path or a prepass.
+    const automatic=physical && !solid && !m.map && !m.alphaMap &&
+      m.opacity===1 && m.alphaTest===0 && !m.transparent && !m.transmission &&
+      m.blending===NormalBlending && m.depthTest && m.depthWrite && m.colorWrite && !m.wireframe;
     const omitShadow=physical && m.specializeShadows===true && !!frame.shadow && !(receiveShadow??o.receiveShadow);
     const omitLobes=physical && m.omitZeroLobes===true;
     const bounded=physical && m.boundedLights===true && frame.local.length>0;
     const sharedBRDF=physical && m.sharedBRDF===true && frame.local.length+frame.directional.length>0;
-    const variant=frame.key*8192+(sharedBRDF?4096:0)+(bounded?2048:0)+(omitLobes?1024:0)+(omitShadow?512:0)+
+    // The fallback may already be cached for an opacity change. An alpha
+    // source or transmission also needs its own shader defines in that case.
+    const variant=frame.key*131072+(m.map?65536:0)+(m.alphaMap?32768:0)+(!depth&&m.transmission>0?16384:0)+
+      (automatic?8192:0)+(sharedBRDF?4096:0)+(bounded?2048:0)+(omitLobes?1024:0)+(omitShadow?512:0)+
       (physical&&m.sheen===0?256:0)+(physical&&m.clearcoat===0?128:0)+(solid?64:0)+
       (o.transformBatch?32:0)+(depth?16:0)+(o.isPoints?8:0)+(o.geometry?.attributes.color?4:0)+
       (o.instanceColor?2:0)+(o.isInstancedMesh?1:0);
@@ -110,7 +119,9 @@ export function createPrograms(renderer,tex){
     const composed = !depth && (m.isShaderMaterial || recipe.vertexShader !== lib.vertexShader) && composeCameraPair(m, recipe);
     const stock=physical && stockStages(recipe,m);
     let opaque=false;
-    if(plain){
+    if(automatic && stock){
+      recipe.fragmentShader=recipe.fragmentShader.replace(alphaCheck,'');
+    }else if(plain){
       // Coverage guarantees never extend to custom chunks, sources or uniforms.
       // This specialization does not opt unlit meshes into a second pass.
       if(stockStages(recipe,m))recipe.fragmentShader=recipe.fragmentShader.replace(alphaCheck,'');

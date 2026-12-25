@@ -164,7 +164,15 @@ function visibleBits(p, b, start, count, mask) {
     const x = p[i], y = p[i+1], z = p[i+2], d = p[i+3];
     const rx = p[i+4], ry = p[i+5], rz = p[i+6], epsilon = p[i+7];
     let rejected = 0;
-    for (let j = 0, k = start; j < count; j++, k += 6) {
+    // An axis-aligned plane needs just one projected component. Keep the
+    // comparison in plane space with the same tolerance and rounding.
+    if ((x !== 0) + (y !== 0) + (z !== 0) === 1) {
+      const axis = x !== 0 ? 0 : y !== 0 ? 1 : 2;
+      const normal = p[i+axis], extent = p[i+axis+4];
+      for (let j = 0, k = start + axis; j < count; j++, k += 6) {
+        rejected |= (normal*b[k] + d < -extent*b[k+3] - epsilon) << j;
+      }
+    } else for (let j = 0, k = start; j < count; j++, k += 6) {
       const distance = x*b[k] + y*b[k+1] + z*b[k+2] + d;
       const radius = rx*b[k+3] + ry*b[k+4] + rz*b[k+5];
       rejected |= (distance < -radius - epsilon) << j;
@@ -278,7 +286,7 @@ class CompactView {
     this.#ids = new Uint32Array(capacity).fill(0xffffffff);
     let base = 0;
     this.#runs = Array.from(ids, ([cell, source]) => {
-      const run = {cell, source, base, offset:0, count:0, tested:0, kept:0};
+      const run = {cell, source, base, offset:0, count:0, tested:0, kept:0, lo:0, hi:0, cached:false};
       base += source.length * 6;
       return run;
     });
@@ -305,7 +313,7 @@ class CompactView {
     checkSource(mesh, field.bounded);
     camera.updateWorldMatrix(true, false);
     mesh.updateWorldMatrix(true, false);
-    const planes = clipPlanes(camera), probe = this.#probe;
+    const probe = this.#probe, planes = clipPlanes(camera, probe);
     probe.matrixWorld = mesh.matrixWorld;
     // Validate before publishing any writes. In particular an invalid count
     // must never cause a read beyond a cell's immutable source-ID array.
@@ -329,6 +337,7 @@ class CompactView {
       const run = this.#runs[i], {cell, source} = run;
       const n = cell.count;
       if (!active || !n || !cell.visible || !cell.layers.test(camera.layers)) {
+        run.cached = false;
         run.count = run.tested = 0;
         continue;
       }
@@ -358,6 +367,25 @@ class CompactView {
         if (culled(probe, planes)) mask = -1;
       }
       const start = offset;
+      // Cache both visibility words for short boundary runs. Identical
+      // masks at the same offset guarantee identical IDs, matrices and RGB.
+      // Cells that went inactive or used another path invalidate both words.
+      if (mask > 0 && n <= 64) {
+        const lo = visibleBits(local, field.boxes, run.base, Math.min(32, n), mask);
+        const hi = n > 32 ? visibleBits(local, field.boxes, run.base + 32 * 6, n - 32, mask) : 0;
+        if (run.cached && run.offset === start && run.lo === lo && run.hi === hi) {
+          offset += run.kept;
+          run.count = run.kept === n ? n : 0;
+          if (budget && n > 1) {
+            boundary += n;
+            rejected += n - run.kept;
+          }
+          continue;
+        }
+        run.lo = lo;
+        run.hi = hi;
+        run.cached = true;
+      } else run.cached = false;
       const first = !mask && run.offset === start ? Math.min(run.count, n) : 0;
       run.offset = start;
       if (mask < 0) {
@@ -378,21 +406,27 @@ class CompactView {
       offset += first;
       for (let base = first; base < n; base += 32) {
         const width = Math.min(32, n - base);
-        let bits = mask ? visibleBits(local, field.boxes, run.base + base * 6, width, mask) : 0xffffffff >>> (32 - width);
+        let bits = run.cached ? (base ? run.hi : run.lo) :
+          mask ? visibleBits(local, field.boxes, run.base + base * 6, width, mask) : 0xffffffff >>> (32 - width);
+        let changed = offset;
         // Consume low bits first to preserve the stable picking order.
         while (bits) {
           const j = base + 31 - Math.clz32(bits & -bits);
           bits &= bits - 1;
           const dst = offset++;
-          if (this.#ids[dst] === source[j]) continue;
+          if (this.#ids[dst] === source[j]) {
+            if (dst > changed) this.#dirty(changed, dst - changed);
+            changed = offset;
+            continue;
+          }
           this.#ids[dst] = source[j];
           copyMatrix(matrix.array, dst * 16, cell.instanceMatrix.array, j * 16);
           if (color) {
             const c = cell.instanceColor.array;
             for (let k = 0; k < 3; k++) color.array[dst * 3 + k] = c[j * 3 + k];
           }
-          this.#dirty(dst);
         }
+        if (offset > changed) this.#dirty(changed, offset - changed);
       }
       run.kept = offset - start;
       run.count = run.kept === n ? n : 0;

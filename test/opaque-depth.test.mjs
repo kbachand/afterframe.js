@@ -55,7 +55,7 @@ function fixture(material) {
 
 test('depth prepass reuses the visible program, vertex binding and indexed range', () => {
   for (const Type of [MeshStandardMaterial, MeshPhysicalMaterial]) {
-    const material = new Type();
+    const material = new Type({map: new DataTexture(new Uint8Array([255,255,255,255]), 1, 1)});
     const { submit, renderer } = fixture(material);
     const ordinary = submit();
     assert.deepEqual(ordinary.map(d => d.color), [true]);
@@ -80,6 +80,55 @@ test('depth prepass reuses the visible program, vertex binding and indexed range
     assert.deepEqual(renderer.info.render, { prepassCalls: 1, prepassTriangles: 2 });
     material.solidCoverage = false;
     assert.equal(submit()[0].program, ordinary[0].program);
+  }
+});
+
+test('stock opaque lit surfaces omit the cutoff without opting into a second draw', () => {
+  for (const Type of [MeshStandardMaterial, MeshPhysicalMaterial]) {
+    const material = new Type();
+    const { submit, renderer } = fixture(material);
+    const source = () => {
+      const draws = submit();
+      assert.deepEqual(draws.map(d => d.color), [material.colorWrite]);
+      return renderer.info.programs.find(entry => entry.program === draws[0].program).fragmentShader.source;
+    };
+    const cutoff = /\bdiscard\b/;
+    assert.doesNotMatch(source(), cutoff);
+    const version = material.version;
+    for (const [key, value] of Object.entries({
+      alphaTest: .1, opacity: .5, transparent: true, transmission: .4, wireframe: true,
+      map: new DataTexture(new Uint8Array(4)), alphaMap: new DataTexture(new Uint8Array(4)),
+      depthWrite: false, depthTest: false, colorWrite: false, blending: AdditiveBlending
+    })) {
+      const previous = material[key];
+      material[key] = value;
+      assert.match(source(), cutoff, key);
+      material[key] = previous;
+      assert.doesNotMatch(source(), cutoff, key);
+    }
+    material.alphaTest = .1;
+    assert.doesNotMatch(source(), /^#define USE_(MAP|ALPHAMAP|TRANSMISSION) /m);
+    for (const key of ['map', 'alphaMap', 'transmission']) {
+      const previous = material[key];
+      material[key] = key === 'transmission' ? .25 : new DataTexture(new Uint8Array(4));
+      assert.match(source(), new RegExp('^#define USE_' + key.toUpperCase() + ' 1', 'm'));
+      material[key] = previous;
+      assert.doesNotMatch(source(), /^#define USE_(MAP|ALPHAMAP|TRANSMISSION) /m);
+    }
+    material.alphaTest = 0;
+    material.depthPrepass = true;
+    assert.deepEqual(submit().map(d => d.color), [false, true]);
+    material.depthPrepass = false;
+    assert.doesNotMatch(source(), cutoff);
+    assert.equal(material.version, version);
+    for (const extend of [
+      shader => { shader.uniforms.alphaTest = {value: .8}; },
+      shader => { shader.fragmentShader = shader.fragmentShader.replace('if(diffuseColor.a', 'diffuseColor.a -= .8; if(diffuseColor.a'); }
+    ]) {
+      material.onBeforeCompile = extend;
+      material.needsUpdate = true;
+      assert.match(source(), cutoff);
+    }
   }
 });
 
