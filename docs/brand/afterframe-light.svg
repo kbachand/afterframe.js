@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1107 158" role="img" aria-label="Afterframe.js">
+  <title>Afterframe.js</title>
+  <defs>
+    <linearGradient id="crest" gradientUnits="userSpaceOnUse" x1="20" y1="136" x2="98" y2="0">
+      <stop stop-color="#5144fa"/>
+      <stop offset=".33" stop-color="#226dff"/>
+      <stop offset=".65" stop-color="#00b3f1"/>
+      <stop offset="1" stop-color="#13e8ba"/>
+    </linearGradient>
+    <linearGradient id="swell" gradientUnits="userSpaceOnUse" x1="86" y1="136" x2="145" y2="33">
+      <stop stop-color="#1675ff"/>
+      <stop offset=".44" stop-color="#00bdde"/>
+      <stop offset=".8" stop-color="#11d7ac"/>
+      <stop offset="1" stop-color="#74efa2"/>
+    </linearGradient>
+    <linearGradient id="peak" gradientUnits="userSpaceOnUse" x1="144" y1="142" x2="186" y2="100">
+      <stop stop-color="#00c9c5"/>
+      <stop offset=".58" stop-color="#1cd399"/>
+      <stop offset="1" stop-color="#a7ef60"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2=".82" y2="1">
+      <stop stop-color="white" stop-opacity=".48"/>
+      <stop offset=".63" stop-color="white" stop-opacity=".03"/>
+    </linearGradient>
+    <linearGradient id="signal" x1="0" y1=".85" x2="1" y2=".1">
+      <stop stop-color="#3153e7"/>
+      <stop offset=".51" stop-color="#007bad"/>
+      <stop offset="1" stop-color="#00866f"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(4 10) scale(.88)">
+    <path fill="url(#crest)" d="M0 136 78 0h40L40 136Z"/>
+    <path fill="url(#edge)" d="M78 0h40L44 60Z"/>
+    <path fill="#fff" opacity=".35" d="M78 0h40L78 2 0 136Z"/>
+    <path fill="#1a1aa5" opacity=".26" d="M0 136 78 70 40 136Z"/>
+    <path fill="#fff" opacity=".18" d="M0 136 78 70 44 101Z"/>
+    <path fill="url(#swell)" d="M67 136 131.5 23.5l20 35L107 136Z"/>
+    <path fill="url(#edge)" d="M131.5 23.5 151.5 58.5 94 89Z"/>
+    <path fill="#2142cd" opacity=".25" d="M67 136 127 101 107 136Z"/>
+    <path fill="#fff" opacity=".2" d="M67 136 127 101 96 121Z"/>
+    <path fill="#fff" opacity=".48" d="M131.5 23.5 151.5 58.5 131.5 27 67 136Z"/>
+    <path fill="url(#peak)" d="M134 136 165 82 196 136Z"/>
+    <path fill="#008486" opacity=".24" d="M165 82 174 136H134Z"/>
+  </g>
+  <g transform="translate(209 23)" fill="#101a32" fill-rule="evenodd">
+    <path d="M0 100 39 4h22l39 96H79.5l-7.8-20H28.1l-7.8 20ZM34.5 63.5H65L49.8 24Z"/>
+    <path id="f" transform="translate(96)" d="M11 100V43H0V27h11v-2C11 8 21 0 38 0h17l-9 16H40c-7 0-10.5 3-10.5 10v1H48l-8 16H29.5v57Z"/>
+    <path transform="translate(150)" d="M10.5 9H29v18h21v16H29v31.5c0 7 3.4 9.5 10 9.5h11v16H36c-16 0-25.5-7-25.5-24V43H0V27h10.5Z"/>
+    <path id="e" transform="translate(207)" d="M0 63.5C0 41 16.4 25 38 25 61 25 75 42 75 63.5l-.4 6H19C21 80.4 28.5 86 39.4 86c8.4 0 14.7-3.3 18.5-9L73 84.7C66.6 96 55 102 39 102 16.2 102 0 86.3 0 63.5ZM19.2 56H56c-1.3-9.5-8.3-15.5-18-15.5-10 0-16.5 5.6-18.8 15.5Z"/>
+    <path id="r" transform="translate(292)" d="M0 100V27h18v12c5-9.3 13.6-13 25-13h6l-7 18.5h-.6c-15 0-22.9 8.3-22.9 24.5v31Z"/>
+    <use href="#f" x="254"/>
+    <use href="#r" x="114"/>
+    <path transform="translate(457)" d="M0 63.5C0 41 15.3 25 35.5 25c11.1 0 19 4 24.2 10.9V27H78v73H59.7v-9.1C54.5 98.1 46.6 102 35.5 102 15.3 102 0 86 0 63.5Zm18.9 0c0 12.4 8 21.4 20.5 21.4 12 0 20.8-9 20.8-21.4S51.4 42 39.4 42c-12.5 0-20.5 9-20.5 21.5Z"/>
+    <path transform="translate(549)" d="M0 100V27h18v9.2C22.5 29.6 30.2 25 40.8 25c10.7 0 18.5 4.5 23 12.8C69.5 29.5 78.5 25 89.5 25c17.7 0 28.5 11.9 28.5 30.6V100H99.5V58.6c0-11.1-5.2-16.6-14.5-16.6-9.5 0-16.7 7.1-16.7 18.5V100H49.8V58.6c0-11.1-5.2-16.6-14.5-16.6-9.7 0-16.8 7.1-16.8 18.5V100Z"/>
+    <use href="#e" x="469"/>
+  </g>
+  <g transform="translate(215 23)" fill="url(#signal)">
+    <circle cx="766" cy="90" r="11"/>
+    <path d="M793 27h18.5v73.5c0 17.5-9.2 26.5-26.2 26.5H775v-16h7c7.8 0 11-3.4 11-11.1Z"/>
+    <path d="M787 16 798-3h20l-11 19Z"/>
+    <path transform="translate(822)" d="M0 79h18c1.6 6.2 7.5 9 16 9 8 0 12.5-2.5 12.5-7.5 0-4.5-4.2-6.2-14-8.4l-7-1.5C9.6 67.4 2 61.5 2 48.5 2 34.6 14.3 25 32.4 25 50 25 62.5 33.6 64 47.6H46.4c-1.3-5.2-6.6-8.5-14.5-8.5-7.1 0-11.5 3-11.5 7.6 0 4.3 3.7 6.2 12.7 8l7.5 1.6c16.7 3.6 24.4 9 24.4 22.1C65 93 52.4 102 33 102 13.8 102 1.5 93.2 0 79Z"/>
+  </g>
+</svg>

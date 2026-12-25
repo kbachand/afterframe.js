@@ -1,8 +1,24 @@
-# Afterframe.js · JavaScript 3D Library
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/afterframe-dark.svg">
+    <img src="docs/brand/afterframe-light.svg" width="504" alt="Afterframe.js">
+  </picture>
+</h1>
 
-Build interactive 3D scenes in the browser with a WebGL 2 renderer, physical materials and a small animation language. The runtime ships as standard ES modules with no third-party dependencies.
+<p align="center">
+  <strong>JavaScript 3D Library</strong><br>
+  Build interactive scenes in the browser with WebGL 2, physical materials and a small animation language.<br>
+  The runtime ships as standard ES modules with no third-party dependencies.
+</p>
 
-[Get started](GETTING_STARTED.md) · [Scene graph](SCENE_GRAPH.md) · [Shadow caching](SCENE_GRAPH.md#reuse-a-directional-shadow-while-the-camera-moves) · [Interactive charts](docs/charts.md) · [Examples](#more-examples) · [Benchmarks](BENCHMARKING.md)
+<p align="center">
+  <a href="GETTING_STARTED.md">Get&nbsp;started</a> &nbsp;
+  <a href="SCENE_GRAPH.md">Scene&nbsp;graph</a> &nbsp;
+  <a href="SCENE_GRAPH.md#reuse-a-directional-shadow-while-the-camera-moves">Shadow&nbsp;caching</a> &nbsp;
+  <a href="docs/charts.md">Interactive&nbsp;charts</a> &nbsp;
+  <a href="#more-examples">Examples</a> &nbsp;
+  <a href="BENCHMARKING.md">Benchmarks</a>
+</p>
 
 [![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
 
@@ -102,4 +118,4 @@ Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mes
 - [Testing and performance](BENCHMARKING.md) includes the Penumbra browser verifier and a cross-device measurement protocol. [Transform timings](benchmarks/transforms/README.md) cover static, partly animated and fully animated hierarchies. [Matched instancing results](benchmarks/instancing/README.md) include the workload, frame samples and competing engine versions. [Moving through a large scene](benchmarks/instancing/visibility.md) compares full batches, spatial groups and packed cells on the same camera path.
 - [Security](SECURITY.md) covers validation and resource ownership.
 
-Released under the [MIT License](LICENSE).
+[Afterframe.js logo files](docs/brand/) · Released under the [MIT License](LICENSE).
