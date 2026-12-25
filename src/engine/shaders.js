@@ -55,7 +55,7 @@ void main(){
 }`;
 
 const lightLoop = `
-#ifdef AF_STOCK_LIGHTING
+#if defined(AF_STOCK_LIGHTING) || defined(AF_SHARED_BRDF)
   // The view half of correlated Smith masking is constant across lights.
   // Compute this after all map and normal sampling, once per fragment.
   material.viewCos=max(.0005,dot(geometryNormal,geometryViewDir));
@@ -118,7 +118,7 @@ struct AfLight {vec3 direction;vec3 color;};
 struct AfResponse {vec3 directDiffuse;vec3 directSpecular;vec3 indirectDiffuse;vec3 indirectSpecular;};
 struct AfSurface {
   vec3 base;vec3 f0;float rough;vec3 sheenColor;float sheenRoughness;float clearcoat;float clearcoatRoughness;
-  #ifdef AF_STOCK_LIGHTING
+  #if defined(AF_STOCK_LIGHTING) || defined(AF_SHARED_BRDF)
     float viewCos;float alpha2;float viewMask;
   #endif
 };
@@ -163,10 +163,14 @@ uniform vec2 afViewport;
 void getDirectionalLightInfo(AfLight source,out AfLight light){light=source;}
 // GGX with a correlated Smith masking term and Schlick Fresnel.
 void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout AfResponse sum){
-  vec3 l=light.direction,h=normalize(l+v);
+  vec3 l=light.direction;
   float nl=clamp(dot(n,l),0.,1.);
+  #ifdef AF_SHARED_BRDF
+    if(nl==0.)return;
+  #endif
+  vec3 h=normalize(l+v);
   float nh=clamp(dot(n,h),0.,1.),vh=clamp(dot(v,h),0.,1.);
-  #ifdef AF_STOCK_LIGHTING
+  #if defined(AF_STOCK_LIGHTING) || defined(AF_SHARED_BRDF)
     float nv=s.viewCos,a2=s.alpha2,viewMask=s.viewMask;
   #else
     // Extensions may supply different normals and surfaces for every light.

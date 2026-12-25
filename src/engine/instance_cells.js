@@ -59,18 +59,22 @@ class Cell extends InstancedMesh {
 
 // Cache source-local boxes once, shared by all refined views. Use the
 // original scanned geometry bounds, even if a geometry cache is stale.
-function instanceBounds(field, ids, capacity) {
+function writeBounds(field, boxes, dst, a, k) {
   const {origin:o, half:h, displacement:d} = field;
+  for (let j = 0; j < 3; j++) {
+    const x = a[k+j], y = a[k+j+4], z = a[k+j+8];
+    boxes[dst+j] = x*o.x + y*o.y + z*o.z + a[k+j+12];
+    boxes[dst+j+3] = Math.abs(x)*h.x + Math.abs(y)*h.y + Math.abs(z)*h.z + d;
+  }
+}
+function instanceBounds(field, ids, capacity) {
   const boxes = new Float64Array(6 * capacity);
+  // Lay out boxes in cell order even when source IDs are scattered.
+  let dst = 0;
   for (const [cell, source] of ids) {
     const a = cell.instanceMatrix.array;
-    for (let i = 0; i < source.length; i++) {
-      const k = i * 16, dst = source[i] * 6;
-      for (let j = 0; j < 3; j++) {
-        const x = a[k+j], y = a[k+j+4], z = a[k+j+8];
-        boxes[dst+j] = x*o.x + y*o.y + z*o.z + a[k+j+12];
-        boxes[dst+j+3] = Math.abs(x)*h.x + Math.abs(y)*h.y + Math.abs(z)*h.z + d;
-      }
+    for (let i = 0; i < source.length; i++, dst += 6) {
+      writeBounds(field, boxes, dst, a, i * 16);
     }
   }
   return boxes;
@@ -98,16 +102,80 @@ function updatePlanes(out, planes, e) {
 
 // A negative result rejects a complete box. Otherwise only the planes
 // crossing the parent box can possibly reject an individual instance.
-function crossingPlanes(p, x, y, z, hx, hy, hz, mask) {
+function crossingPlanes(p, x, y, z, hx, hy, hz) {
   let crossing = 0;
   for (let k = 0, bit = 1; k < 48; k += 8, bit <<= 1) {
-    if (!(mask & bit)) continue;
     const distance = p[k]*x + p[k+1]*y + p[k+2]*z + p[k+3];
     const radius = p[k+4]*hx + p[k+5]*hy + p[k+6]*hz;
     if (distance < -radius - p[k+7]) return -1;
     if (distance < radius) crossing |= bit;
   }
   return crossing;
+}
+
+// Most boundary boxes meet only one plane. Visit only the set bits and
+// skip computing a child mask, since instances have no descendants.
+function outside(p, b, k, mask) {
+  while (mask) {
+    const bit = 31 - Math.clz32(mask), i = bit * 8;
+    const distance = p[i]*b[k] + p[i+1]*b[k+1] + p[i+2]*b[k+2] + p[i+3];
+    const radius = p[i+4]*b[k+3] + p[i+5]*b[k+4] + p[i+6]*b[k+5];
+    if (distance < -radius - p[i+7]) return true;
+    mask ^= 1 << bit;
+  }
+  return false;
+}
+
+// Estimates choose a strategy only. A row is removed exclusively by its
+// own conservative box test, never by another instance's sample.
+class BoundaryBudget {
+  sample = {};
+  moving = 0;
+  quiet = 0;
+  evidence = 0;
+  refine = false;
+  cpuBusy = false;
+  gpuBusy = false;
+
+  constructor(geometry, monitor) {
+    this.vertices = geometry.attributes.position.count;
+    this.monitor = monitor;
+  }
+
+  choose(same) {
+    const monitor = this.monitor;
+    if (monitor && monitor.revision !== this.revision) {
+      monitor.signals.sample(0, this.sample);
+      this.revision = monitor.revision;
+      const {cpuLoad, gpuValid, gpuLoad} = this.sample;
+      this.cpuBusy = cpuLoad > (this.cpuBusy ? .58 : .76);
+      this.gpuBusy = !!gpuValid && gpuLoad > (this.gpuBusy ? .52 : .7);
+    }
+    if (same) {
+      // One pack can be reused indefinitely for a stationary camera.
+      // Do not unpack already-refined rows just because the CPU got busy.
+      if (++this.quiet >= 3 && !this.cpuBusy && !this.refine) {
+        this.refine = true;
+        this.evidence = 0;
+      }
+    } else {
+      this.quiet = 0;
+      this.moving++;
+      if (this.cpuBusy || this.evidence <= -6) this.refine = false;
+      else if (this.evidence >= 3) this.refine = true;
+    }
+    return this.refine;
+  }
+
+  observe(boundary, rejected) {
+    if (this.cpuBusy) { this.evidence = 0; return; }
+    // Require both absolute savings and enough work saved per tested row.
+    // A measured GPU bottleneck lowers both thresholds. Keep hysteresis
+    // around marginal changes in the camera's clipping planes.
+    const threshold = this.gpuBusy ? Math.max(1024, boundary * 6) : Math.max(4096, boundary * 18);
+    if (rejected * this.vertices >= threshold) this.evidence = Math.min(3, Math.max(0, this.evidence) + 1);
+    else this.evidence = Math.max(-6, Math.min(0, this.evidence) - 1);
+  }
 }
 
 // Keep the partition independent of any particular camera. Each view owns
@@ -121,11 +189,15 @@ class CompactView {
   #color;
   #probe;
   #planes;
+  #budget;
+  #refining;
   #ranges = [];
   #used = 0;
 
-  constructor(owner, field, ids, capacity, views, refine) {
+  constructor(owner, field, ids, capacity, views, refine, monitor) {
     this.#field = field;
+    this.#refining = refine === true;
+    if (refine === 'auto') this.#budget = new BoundaryBudget(field.geometry, monitor);
     if (refine) {
       field.boxes ??= instanceBounds(field, ids, capacity);
       this.#planes = new Float64Array(48);
@@ -145,7 +217,12 @@ class CompactView {
     }
     this.#color = mesh.instanceColor;
     this.#ids = new Uint32Array(capacity).fill(0xffffffff);
-    this.#runs = Array.from(ids, ([cell, source]) => ({cell, source, offset:0, count:0}));
+    let base = 0;
+    this.#runs = Array.from(ids, ([cell, source]) => {
+      const run = {cell, source, base, offset:0, count:0, tested:0, kept:0};
+      base += source.length * 6;
+      return run;
+    });
     // Reuse the renderer's exact oriented-box test, including its tolerance.
     // The cells' own world matrices belong to the detached partition.
     this.#probe = {isInstancedMesh:true, isInstanceCell:true, frustumCulled:true, matrixWorld:mesh.matrixWorld};
@@ -156,6 +233,8 @@ class CompactView {
   sourceId(index) {
     if (this.#views && Number.isInteger(index) && index >= 0 && index < this.mesh.count) return this.#ids[index];
   }
+
+  get refining() { return this.#refining; }
 
   update(camera) {
     if (!this.#views) throw new Error('Compact view has been disposed');
@@ -178,10 +257,13 @@ class CompactView {
           cell.onBeforeRender !== Mesh.prototype.onBeforeRender || cell.onAfterRender !== Mesh.prototype.onAfterRender)
         throw new TypeError('Compact views require intact instance cells');
     }
-    const local = this.#planes;
-    const unchanged = local && updatePlanes(local, planes, mesh.matrixWorld.elements);
+    const local = this.#planes, budget = this.#budget;
+    const same = local && updatePlanes(local, planes, mesh.matrixWorld.elements);
+    const refine = budget ? budget.choose(same) : this.#refining;
+    const unchanged = same && refine === this.#refining;
+    this.#refining = refine;
     const active = mesh.visible && mesh.material.visible && mesh.layers.test(camera.layers);
-    let offset = 0;
+    let offset = 0, boundary = 0, rejected = 0;
     this.#used = 0;
     for (let i = 0; i < this.#runs.length; i++) {
       const run = this.#runs[i], {cell, source} = run;
@@ -197,8 +279,19 @@ class CompactView {
           continue;
         }
         const c = cell.boundingSphere.center, h = cell.halfSize;
-        mask = crossingPlanes(local, c.x, c.y, c.z, h.x, h.y, h.z, 63);
+        mask = crossingPlanes(local, c.x, c.y, c.z, h.x, h.y, h.z);
         run.tested = n;
+        if (mask > 0 && !refine) {
+          // Stagger probes across cells. A low-discrepancy phase also
+          // spreads them out when neighboring rows are spatially sorted.
+          if (!same && !budget.cpuBusy && n > 1) {
+            boundary += n;
+            const phase = (Math.imul(budget.moving, 0x9e3779b9) + Math.imul(i, 0x3c6ef35f)) >>> 0;
+            const j = Math.floor(phase * n / 0x100000000);
+            if (outside(local, field.boxes, run.base + j * 6, mask)) rejected += n;
+          }
+          mask = 0;
+        }
       } else {
         probe.boundingSphere = cell.boundingSphere;
         probe.halfSize = cell.halfSize;
@@ -215,10 +308,7 @@ class CompactView {
       // An unchanged cell or shorter prefix needs no buffer inspection.
       // A newly exposed row can still be resident after a density change.
       for (let j = first; j < n; j++) {
-        if (mask) {
-          const b = field.boxes, k = source[j] * 6;
-          if (crossingPlanes(local, b[k], b[k+1], b[k+2], b[k+3], b[k+4], b[k+5], mask) < 0) continue;
-        }
+        if (mask && outside(local, field.boxes, run.base + j * 6, mask)) continue;
         const dst = offset++;
         if (this.#ids[dst] === source[j]) continue;
         this.#ids[dst] = source[j];
@@ -232,7 +322,12 @@ class CompactView {
       }
       run.kept = offset - start;
       run.count = run.kept === n ? n : 0;
+      if (budget && mask && n > 1) {
+        boundary += n;
+        rejected += n - run.kept;
+      }
     }
+    if (budget && !same && active) budget.observe(boundary, rejected);
     if (this.#used) {
       this.#publish(matrix, 'matrix');
       if (color) this.#publish(color, 'color');
@@ -277,7 +372,7 @@ class CompactView {
   #release = () => {
     this.mesh.removeEventListener('dispose', this.#release);
     this.#views.delete(this);
-    this.#views = this.#field = this.#ids = this.#runs = this.#probe = this.#planes = null;
+    this.#views = this.#field = this.#ids = this.#runs = this.#probe = this.#planes = this.#budget = null;
     this.#ranges.length = 0;
     this.mesh.count = 0;
     this.mesh.removeFromParent();
@@ -318,8 +413,11 @@ class InstanceCells extends Group {
     this.layers.mask = source.layers.mask;
   }
 
-  *populate(source, buckets, displacement) {
-    let work = 0;
+  *populate(source, buckets, displacement, prepareBounds) {
+    const field = this.#field;
+    // Fuse optional box construction with the existing cooperative copy.
+    if (prepareBounds) field.boxes = new Float64Array(6 * source.count);
+    let work = 0, dst = 0;
     for (const {ids, bounds} of buckets) {
       // Account for per-cell object construction even with singleton buckets.
       work += 16;
@@ -339,6 +437,7 @@ class InstanceCells extends Group {
         if (++work >= 512) { work = 0; yield; }
         // Avoid allocating a temporary subarray per attribute and instance.
         const from = ids[i];
+        if (prepareBounds) { writeBounds(field, field.boxes, dst, matrices, 16 * from); dst += 6; }
         for (let j = 0; j < 16; j++) target[16 * i + j] = matrices[16 * from + j];
         if (rgb) for (let j = 0; j < 3; j++) rgb[3 * i + j] = colors[3 * from + j];
       }
@@ -374,8 +473,10 @@ class InstanceCells extends Group {
     if (Number.isInteger(index) && index >= 0 && index < (cell?.count ?? 0)) return this.#ids.get(cell)?.[index];
   }
 
-  createView({refine = false} = {}) {
-    if (typeof refine !== 'boolean') throw new TypeError('Expected a boolean refine option');
+  createView({refine = false, monitor} = {}) {
+    if (typeof refine !== 'boolean' && refine !== 'auto') throw new TypeError('Expected boolean or auto refinement');
+    if (monitor !== undefined && (refine !== 'auto' || !Number.isSafeInteger(monitor?.revision) ||
+        typeof monitor.signals?.sample !== 'function')) throw new TypeError('Expected a frame monitor with auto refinement');
     const field = this.#field;
     if (!field) throw new Error('Instance cells have been disposed');
     if (field.castShadow || field.material.onBeforeCompile !== field.hook)
@@ -386,7 +487,7 @@ class InstanceCells extends Group {
           cell.count > ids.length || !!cell.instanceColor !== field.rgb || cell.castShadow)
         throw new TypeError('Compact views require intact instance cells');
     }
-    return new CompactView(this, field, this.#ids, this.#capacity, this.#views, refine);
+    return new CompactView(this, field, this.#ids, this.#capacity, this.#views, refine, monitor);
   }
 
   clone() {
@@ -416,7 +517,8 @@ export function partitionInstances(source, options) {
 
 // The caller controls the time budget. Keep the source stable until completion.
 // No partial group is attached or uploaded if the caller abandons the iterator.
-export function* partitionInstanceSteps(source, {cellSize, maxInstancesPerCell = Infinity, displacement} = {}) {
+export function* partitionInstanceSteps(source, {cellSize, maxInstancesPerCell = Infinity, displacement, prepareBounds = false} = {}) {
+  if (typeof prepareBounds !== 'boolean') throw new TypeError('Expected boolean prepareBounds');
   if (!(Number.isFinite(cellSize) && cellSize > 0)) throw new RangeError('cellSize must be finite and positive');
   if (maxInstancesPerCell !== Infinity && !(Number.isSafeInteger(maxInstancesPerCell) && maxInstancesPerCell > 0)) {
     throw new RangeError('maxInstancesPerCell must be a positive integer or Infinity');
@@ -466,6 +568,6 @@ export function* partitionInstanceSteps(source, {cellSize, maxInstancesPerCell =
     bucket.ids.push(i);
   }
   const group = new InstanceCells(source, displacement, origin, half);
-  yield* group.populate(source, buckets, displacement);
+  yield* group.populate(source, buckets, displacement, prepareBounds);
   return group;
 }

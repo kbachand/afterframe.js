@@ -339,10 +339,22 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
         const specialized = frame();
         sphere.receiveShadow = true;
         const restored = frame();
-        lighting.push({ changes: changed(stock.pixels, general.pixels) +
+        // Backlighting belongs to the extension, even when GGX is exactly zero.
+        surface.onBeforeCompile = shader => {
+          const call = "RE_Direct( directLight,";
+          const scatter = "reflectedLight.directDiffuse += directLight.color * .17 * max(0., dot(-geometryNormal, directLight.direction));";
+          shader.fragmentShader = shader.fragmentShader.replace("#include <lights_fragment_begin>",
+            AF.ShaderChunk.lights_fragment_begin.replace(call, scatter + call));
+        };
+        surface.needsUpdate = true;
+        const backlit = frame();
+        surface.sharedBRDF = true;
+        const shared = frame();
+        lighting.push({ scatter: changed(restored.pixels, backlit.pixels),
+          changes: changed(stock.pixels, general.pixels) + changed(backlit.pixels, shared.pixels) +
           changed(noReceive.pixels, specialized.pixels) + changed(general.pixels, restored.pixels),
           levels: new Set(stock.pixels).size, error: stock.error || general.error ||
-            noReceive.error || specialized.error || restored.error });
+            noReceive.error || specialized.error || restored.error || backlit.error || shared.error });
         surface.dispose();
       }
       sphere.geometry.dispose();
@@ -361,6 +373,7 @@ if (root) test('WebGL preserves exact RGBA, depth ties, alpha cutouts and shadow
     assert.equal(result.filterChecks.restored, 0, 'restoring nearest restores the exact original image');
     for (const check of result.lighting) {
       assert(check.levels > 32, 'the lit sphere has visible color variation');
+      assert(check.scatter > 100, 'the extension adds visible backlighting');
       assert.equal(check.error, 0);
       assert.equal(check.changes, 0, 'stock GGX and the general extension give identical RGBA');
     }
@@ -401,7 +414,17 @@ test('physical variants follow live sheen and coat and retain custom lighting ho
   m.needsUpdate=true;
   const custom=source();
   assert.doesNotMatch(custom,/#define AF_(?:SKIP_COAT|SKIP_SHEEN|BOUNDED_LIGHTS|STOCK_LIGHTING) 1/);
+  assert.doesNotMatch(custom, /#define AF_SHARED_BRDF 1/);
+  const depth=renderer.programs.prepare(m,object,frame,true).program;
+  m.sharedBRDF=true;
+  const shared=source();
+  assert.match(shared,/#define AF_SHARED_BRDF 1/);
+  assert.doesNotMatch(shared,/#define AF_(?:STOCK_LIGHTING|BOUNDED_LIGHTS) 1/);
+  assert.equal(renderer.programs.prepare(m,object,frame,true).program,depth);
   m.boundedLights=true;
+  assert.match(source(),/#define AF_SHARED_BRDF 1/);
+  m.sharedBRDF=false;
+  assert.doesNotMatch(source(),/#define AF_SHARED_BRDF 1/);
   assert.match(source(),/#define AF_BOUNDED_LIGHTS 1/);
   assert.doesNotMatch(source(),/#define AF_STOCK_LIGHTING 1/);
   m.boundedLights=false;

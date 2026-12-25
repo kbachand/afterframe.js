@@ -11,7 +11,7 @@ export function createDetailBudget(profile, {ratioCap, software=false, composite
   // Keep sizing in double precision. A float32 DPR of 1.4 can lose a pixel
   // at an integral CSS boundary when the drawing buffer rounds down.
   const ratios = new Float64Array(4);
-  let w, h, density, samples, ceiling, base;
+  let w, h, density, samples, ceiling, base, scaleLimit = 1;
   // A negative sample count means direct output. Zero means a single-sample
   // intermediate target, which also consumes memory.
   function sample(scale,width,height,dpr,passSamples=-1) {
@@ -32,6 +32,7 @@ export function createDetailBudget(profile, {ratioCap, software=false, composite
       // Never trim the authored floor here. The normal renderer and pass
       // allocation limits still apply independently at every size.
       ceiling = Math.max(base, Math.min(limit,base*maxScale));
+      scaleLimit = Math.min(maxScale,ceiling/base);
     }
     const ratio = Math.min(ceiling,base*scale);
     ratios[0] = ratio;
@@ -40,5 +41,5 @@ export function createDetailBudget(profile, {ratioCap, software=false, composite
     ratios[3] = base;
     return ratios;
   }
-  return Object.freeze({maxScale,sample});
+  return Object.freeze({maxScale,sample,get scaleLimit(){return scaleLimit;}});
 }
