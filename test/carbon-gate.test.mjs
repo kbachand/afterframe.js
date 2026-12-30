@@ -93,3 +93,61 @@ test('failed and unsupported probes leave drawing available until reset',()=>{
   for(const options of [{maxWaitMs:0},{maxWaitMs:Infinity},{probeEvery:0},{probeEvery:1.5}])
     assert.throws(()=>createCarbonGate(null,options),RangeError);
 });
+
+function pipeline() {
+  const active=[],ready=new Set();
+  let made=0;
+  return {
+    active,ready, SYNC_GPU_COMMANDS_COMPLETE:1, ALREADY_SIGNALED:2, TIMEOUT_EXPIRED:4,
+    isContextLost(){return false;},
+    fenceSync(){
+      active.push(++made);
+      return made;
+    },
+    clientWaitSync(fence,flags,timeout){
+      if(fence!==active[0]||flags!==0||timeout!==0)return 5;
+      return ready.has(fence)?2:4;
+    },
+    deleteSync(fence){active.splice(active.indexOf(fence),1);}
+  };
+}
+
+test('two slots overlap adjacent frames and stop when both are pending',()=>{
+  const gl=pipeline(),gate=createCarbonGate(gl,{maxInFlight:2});
+  gate.submitted(0);
+  assert.equal(gate.ready(16),true);
+  assert.equal(gate.busy,false);
+  gate.submitted(16);
+  assert.equal(gate.ready(32),false);
+  assert.equal(gate.busy,true);
+  gate.submitted(32,true);
+  assert.deepEqual(gl.active,[1,2]);
+  gl.ready.add(1);
+  assert.equal(gate.ready(48),true);
+  gate.submitted(48,true);
+  assert.deepEqual(gl.active,[2,3]);
+  gl.ready.add(2);gl.ready.add(3);
+  assert.equal(gate.ready(64),true);
+  assert.deepEqual(gl.active,[]);
+  assert.equal(gate.busy,false);
+  gate.dispose();
+});
+
+test('two pending probes are released on failure, timeout, reset and teardown',()=>{
+  for(const reason of ['lost','timeout','reset','disposed','failed','null']){
+    const gl=pipeline(),gate=createCarbonGate(gl,{maxInFlight:2,maxWaitMs:80});
+    gate.submitted(0);
+    if(reason==='null')gl.fenceSync=()=>null;
+    gate.submitted(16);
+    if(reason==='lost')gl.isContextLost=()=>true;
+    if(reason==='failed')gl.clientWaitSync=()=>5;
+    if(reason==='reset')gate.reset();
+    if(reason==='disposed')gate.dispose();
+    assert.equal(gate.ready(reason==='timeout'?80:32),true);
+    assert.deepEqual(gl.active,[]);
+    gate.submitted(96);
+    assert.equal(gl.active.length,reason==='reset'?1:0);
+    gate.dispose();
+  }
+  for(const maxInFlight of [0,1.5,3,NaN,'2'])assert.throws(()=>createCarbonGate(null,{maxInFlight}),RangeError);
+});

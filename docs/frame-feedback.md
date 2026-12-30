@@ -355,7 +355,9 @@ Transport and effective throughput are different signals. Browsers may withhold 
 
 ## Nonblocking animation feedback
 
-`createCarbonGate(gl)` holds at most one WebGL 2 fence. Use one gate per context for optional animation. Keep input, simulation and required renders independent of the gate.
+`createCarbonGate(gl)` holds at most one WebGL 2 fence by default. Use one gate per context for optional animation. Keep input, simulation and required renders independent of the gate.
+
+Use `createCarbonGate(gl, {maxInFlight: 2})` when CPU submission overlaps GPU execution. A pending first probe leaves one more slot open. Two pending probes defer the next draw until the oldest completes. This can improve cadence at the cost of allowing one more frame of latency. Only 1 and 2 are supported. The gate controls sampled submissions. Set `probeEvery: 1` to probe every frame.
 
 ```js
 const gate = createCarbonGate(renderer.getContext());
