@@ -2,6 +2,27 @@
 
 Use `createFrameFeedback(gl)` for a moving scene with a variable workload. Wrap the entire frame, including simulation, shadow passes and postprocessing. Read the previous completed window before the next draw. The controller never changes the scene on its own.
 
+## Match a faster display
+
+Pass the browser's animation timestamp to `begin`. The following options work with both `createFrameFeedback` and `createCarbonFiber`.
+
+```js
+const feedback = createFrameFeedback(renderer.getContext(), {
+  targetMs: 1000 / 60,
+  maxScale: 1.5,
+  followCadence: true,
+  sampleEvery: 'auto'
+});
+```
+
+With `followCadence`, the controller budgets **extra** resolution against the observed time between frames, bounded between 4 ms and `targetMs`. At 120 Hz that gives a 5 ms GPU pass about 3.3 ms of room before the next frame. A 1.25× scale projects 7.8 ms and fails the safety margin. The controller holds the baseline. A less expensive view can still earn extra samples.
+
+`feedback.cadenceMs` reports the current budget for promotions. It can tighten while promoted. It can grow again at baseline or after a clock interruption. If more than a fifth of the intervals run over 125% of the learned budget, a promoted view gives back a step. This leaves the normal CPU and GPU load signals relative to the application's target and keeps a faster display from forcing a lower baseline. The clock measures the host's submitted frames. Pass continuous animation timestamps and reset after scene changes.
+
+`sampleEvery: 'auto'` starts at five frames between GPU timer requests. During a clean, lightly loaded window it spreads roughly four readings across each 550 ms window, with gaps of 5–31 frames. Staggered odd gaps sample both phases of alternating workloads. A long interval restores frequent sampling. Missing timers remain unknown, and a shared group still enforces its query limit. Sparse readings can miss short spikes. Keep a numeric interval for profiling. The defaults remain `followCadence: false` and `sampleEvery: 5`.
+
+Run `node --test test/cadence.test.mjs` to exercise synthetic fast clocks, alternating GPU costs, a long frame, shared views and unavailable timers.
+
 ## Carbon Fiber
 
 Use `createCarbonFiber` for a moving scene that can afford additional samples when the hardware is keeping up. When only the built-in four-float control vector is needed, Carbon Fiber copies the published scale, pressure, headroom and tier into its reusable `values` array directly. Adding nodes or bindings connects the same timing source to a compiled vector graph and a node fiber. See [measured feedback and mesh costs](../benchmarks/mesh-updates/README.md). Each new window can update a blur target, a shader uniform and selected mesh attributes together. Between publications the connection skips the whole graph. An outside edit to a linked destination can be repaired with `sync(true)`.

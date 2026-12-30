@@ -11,17 +11,19 @@ const now = () => performance.now();
 
 /** Optional host-level feedback. One begin/end pair covers every pass of a frame. */
 export function createFrameFeedback(gl, {
-  targetMs = 1000 / 60, minScale = .8, sampleEvery = 5, clock = now, maxScale, group
+  targetMs = 1000 / 60, minScale = .8, sampleEvery = 5, clock = now, maxScale, group, followCadence = false
 } = {}) {
+  const autoProbe = sampleEvery === 'auto';
+  if (autoProbe) sampleEvery = 5;
   const extended = maxScale !== undefined;
   if (!extended) maxScale = 1;
   if (!Number.isFinite(targetMs) || targetMs < 4 || targetMs > 100 ||
       !Number.isFinite(minScale) || minScale < .5 || minScale > 1 ||
       !Number.isFinite(maxScale) || maxScale < 1 || maxScale > 2 ||
       !Number.isInteger(sampleEvery) || sampleEvery < 1 || sampleEvery > 60 ||
-      typeof clock !== 'function') throw new RangeError('Invalid frame feedback options');
+      typeof followCadence !== 'boolean' || typeof clock !== 'function') throw new RangeError('Invalid frame feedback options');
   const port = joinCarbonGroup(group);
-  let nextProbe = 0;
+  let nextProbe = 0, stride = sampleEvery, phase = 0, cadence = targetMs, late;
   let timer, measuring = false, active = false, disposed = false;
   let started, previous, elapsed, count, cpu, gpu, queries, misses, cpuHot, gpuHot;
   let peakGPU, frames, recovery, cooldown, revision = 0, reason, pending, age, unavailable;
@@ -55,11 +57,13 @@ export function createFrameFeedback(gl, {
   }
   function interrupt() {
     healthyWindows = recovery = 0;
+    cadence = targetMs;
+    stride = sampleEvery;
     clear();
   }
   function clear() {
     spike = false;
-    elapsed = count = cpu = gpu = peakGPU = queries = misses = cpuHot = gpuHot = 0;
+    elapsed = count = late = cpu = gpu = peakGPU = queries = misses = cpuHot = gpuHot = 0;
   }
   function stopTimer() {
     timer?.dispose();
@@ -70,6 +74,9 @@ export function createFrameFeedback(gl, {
   function reset() {
     port?.reset();
     nextProbe = 0;
+    phase = 0;
+    stride = sampleEvery;
+    cadence = targetMs;
     stopTimer();
     unavailable = active = false;
     previous = undefined;
@@ -97,6 +104,7 @@ export function createFrameFeedback(gl, {
     count++;
     cpu += Math.min(submit, 250);
     if (interval > targetMs * 1.18) misses++;
+    if (followCadence && interval > cadence * 1.25) late++;
     if (submit > targetMs * .84) cpuHot++;
     if (Number.isFinite(device) && device > 0 && device < 250) {
       if (adaptive) {
@@ -128,12 +136,21 @@ export function createFrameFeedback(gl, {
       values.cpuLoad < .67 && (!valid || values.gpuLoad < .68);
     reason = slow ? busyCPU && (!busyGPU || values.cpuLoad > values.gpuLoad) ? 'cpu' :
       busyGPU || (valid && values.gpuLoad > .68) ? 'gpu' : 'cadence' : 'steady';
-    const old = values.level;
+    const old = values.level, oldGain = gain;
+    // Extra detail should not turn 120 Hz into 60 Hz. Only surplus
+    // pixels follow the faster clock. The authored floor, CPU/GPU load
+    // signals and pressure thresholds remain relative to targetMs.
+    const lostCadence = followCadence && late > count * .2;
+    if (followCadence) {
+      // A slower window while supersampling must not become the new
+      // baseline. Relearn a slower display only at the authored scale.
+      cadence = Math.min(gain > 1 ? cadence : targetMs, Math.max(4, values.frameMs));
+    }
     // A promoted pass gives back its extra pixels before invoking the
     // ordinary pressure policy. Ignore a single missed frame. Never promote
     // on a capped cadence just because the GPU happens to be idle.
     const retreat = adaptive && gain > 1 &&
-      (slow || misses > count * .2 || busyGPU || (valid && values.gpuLoad > .84) ||
+      (slow || lostCadence || misses > count * .2 || busyGPU || (valid && values.gpuLoad > .84) ||
        (gain > normal && (!valid || values.gpuLoad > .65 || misses > count*.1)));
     if (retreat) {
       if (!slow) reason = busyGPU || values.gpuLoad > .84 ? 'gpu' : 'cadence';
@@ -158,34 +175,35 @@ export function createFrameFeedback(gl, {
       const step = stepAt(gain);
       const next = Math.min(limit, factor(Math.min(steps,step+1)));
       let target = next;
-      let projected = values.gpuLoad * (next/gain)**2;
+      const gpuCost = values.gpuMs / cadence, cpuCost = values.cpuMs / cadence;
+      let projected = gpuCost * (next/gain)**2;
       // At most one intermediate resize per regular step. Only a real GPU
       // reading can justify it. Require a wider safety margin than a full
       // step and keep the smallest safe proposal across the entire streak.
       if (bounded && valid && projected >= (step < 2 ? .66 : .48) &&
           gain === factor(step) && next - gain >= .125) {
         const middle = (gain+next)*.5;
-        const cost = values.gpuLoad * (middle/gain)**2;
+        const cost = gpuCost * (middle/gain)**2;
         if (cost < (step < 2 ? .60 : .44) && misses === 0) {
           target = middle;
           projected = cost;
         }
       }
-      values.headroom = Math.max(0, 1 - Math.max(values.cpuLoad, projected, misses / count));
+      values.headroom = Math.max(0, 1 - Math.max(cpuCost, projected, misses / count, late / count));
       // A timer-less browser needs six clean windows per step. A recently
       // disjoint timer may not masquerade as a new timer-less device.
       const spare = adaptive && !old && !values.level && !retreat && !backoff && !spike && target > gain &&
-        (!bounded || !valid || peakGPU * (target/gain)**2 < targetMs * .92) &&
-        (step < 2 || (valid && projected < .48 && values.cpuLoad < .4 && misses === 0)) &&
+        late <= count * .05 && (!bounded || !valid || peakGPU * (target/gain)**2 < cadence * .92) &&
+        (step < 2 || (valid && projected < .48 && cpuCost < .4 && misses === 0)) &&
         misses <= count * .05 && values.frameMs <= targetMs * 1.04 &&
-        values.cpuLoad < (valid ? .55 : .4) && (valid ? projected < .66 : !seenGPU && (!gl || unavailable));
+        cpuCost < (valid ? .55 : .4) && (valid ? projected < .66 : !seenGPU && (!gl || unavailable));
       if (backoff && !retreat) backoff--;
       if (!spare) healthyWindows = 0;
       else {
         candidate = healthyWindows ? Math.min(candidate,target) : target;
         if (++healthyWindows >= (valid ? 3 : 6)) {
           // Neighbours can deny extra pixels, never the authored resolution.
-          if (!activeFrame || !port || port.promote(targetMs, values.gpuLoad * (candidate/gain)**2)) {
+          if (!activeFrame || !port || port.promote(cadence, gpuCost * (candidate/gain)**2)) {
             gain = candidate;
             healthyWindows = 0;
           }
@@ -195,6 +213,16 @@ export function createFrameFeedback(gl, {
       values.scale *= gain;
     }
     if (values.level !== old) cooldown = 850;
+    if (autoProbe && activeFrame) {
+      // Aim for four asynchronous readings per healthy window. Shorten
+      // the interval immediately on pressure, resizes or uncertain data.
+      const quiet = valid && !misses && !late && !spike && !old && !values.level && gain === oldGain &&
+        values.cpuMs < cadence * .55 && peakGPU < cadence * .65;
+      // Odd gaps alternate frame parity, including for double-buffered jobs.
+      // Vary the gap to avoid repeatedly sampling one phase of a longer job.
+      stride = quiet ? Math.min(31, Math.max(sampleEvery, 2 * Math.floor((count + 4) / 8) - 1)) : sampleEvery;
+      nextProbe = Math.min(nextProbe, frames + stride - 1);
+    }
     revision++;
     clear();
   }
@@ -209,7 +237,11 @@ export function createFrameFeedback(gl, {
     }
     active = true;
     port?.touch(time);
-    if (gl && !unavailable && (port ? frames >= nextProbe : frames % sampleEvery === 0)) {
+    if (autoProbe && stride > sampleEvery && previous !== undefined && time - previous > cadence * 1.25) {
+      stride = sampleEvery;
+      nextProbe = Math.min(nextProbe, frames);
+    }
+    if (gl && !unavailable && (port || autoProbe ? frames >= nextProbe : frames % sampleEvery === 0)) {
       if (!timer) {
         try { timer = createGpuTimer(gl, {capacity:1}); }
         catch { unavailable = true; }
@@ -217,7 +249,8 @@ export function createFrameFeedback(gl, {
       }
       if (!unavailable && !pending && (!port || port.request())) {
         measuring = timer.begin();
-        nextProbe = frames + sampleEvery;
+        const stagger = stride > sampleEvery && ++phase % 3 === 0;
+        nextProbe = frames + stride - (stagger ? 2 : 0);
       }
     }
     started = clock();
@@ -279,6 +312,7 @@ export function createFrameFeedback(gl, {
     },
     get revision() { return revision; },
     get reason() { return reason; },
+    get cadenceMs() { return cadence; },
     get scale() { return values.scale; },
     get level() { return values.level; },
     get tier() { return values.tier ?? 0; },
