@@ -42,6 +42,10 @@ The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the 
 
 ## Adaptive rendering
 
+[Match a faster display](docs/frame-feedback.md#match-a-faster-display) to budget optional supersampling against the actual animation cadence. Automatic GPU sampling backs off during light frames. [Reuse opaque color](SCENE_GRAPH.md#reuse-opaque-color-for-refraction) to avoid redrawing opaque meshes behind glass on compatible HDR targets. [Filter glossy highlights](docs/specular-aa.md) to keep small curved surfaces steadier during motion.
+
+In a [moving-camera benchmark](benchmarks/render-order/README.md), reusing draw order reduced CPU preparation time by **36–47%** for 512 and 2,048 visible meshes. The benchmark checks the exact submission sequence and excludes GPU work.
+
 [Adaptive detail](docs/frame-feedback.md#adaptive-detail-for-small-surfaces) gives small canvases extra samples when measurements allow. The same controller can size a direct renderer, an HDR pass and its visible output. [Carbon network sensing](docs/frame-feedback.md#carbon-network-sensing) exposes a reusable vector for optional downloads as connectivity changes. [GPU feedback](docs/frame-feedback.md#nonblocking-animation-feedback) lets an animation coalesce frames while the previous submission is busy. Both keep visual quality under application control.
 
 [Carbon Fiber](docs/frame-feedback.md#carbon-fiber) uses frame cadence, CPU time and asynchronous GPU readings to raise a pass from LITE through BALANCED to HIGH when the device has room. A single vector graph can feed sampling decisions into shader controls and individual mesh instances. You choose the starting quality, allocation ceiling and which visual details can change.
@@ -53,6 +57,10 @@ The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the 
 A [vector graph](docs/vector-graphs.md) tracks which inputs changed. In a [16-branch test](benchmarks/node-fibers/README.md), changing one input took **1.64 µs** of CPU time per sample, down from 6.38 µs. With all inputs moving, it took 5.07 µs, down from 6.19 µs. [Updating 1,024 moving instances](benchmarks/mesh-updates/README.md) through connected nodes took **55.36 µs** per pose, down from 78.40 µs. These are paired Node.js measurements on one desktop CPU, before GPU submission.
 
 ## More examples
+
+### Bankshot
+
+[Play Bankshot](http://127.0.0.1:8000/examples/bankshot/) on the same server. Drag the paddle or use the arrow keys to light five targets in one rally. Its [fixed-step simulation](docs/fixed-step.md) runs the ball and paddle at 120 ticks per second. Interpolation smooths motion between ticks, and bounded catch-up limits the work after a stall.
 
 ### Spectrum atlas
 

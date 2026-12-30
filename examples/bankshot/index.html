@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bankshot · Afterframe.js</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #08191c; color: #f9f4e1; font: 16px/1.45 system-ui,sans-serif }
+  main { display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; align-items: center;
+    gap: 3vw; width: min(90%, 1240px); margin: auto; min-height: 100svh; padding: 24px 0 }
+  small, label { font: 600 12px/1.4 ui-monospace,monospace; text-transform: uppercase; letter-spacing: .15em }
+  small { color: #ffa967 }
+  h1 { margin: .1em 0 .45em; font: italic 900 clamp(50px, 6.3vw, 90px)/1 Georgia,serif; letter-spacing: -.065em }
+  p { margin: 0; font-size: clamp(16px, 1.55vw, 23px) }
+  [role=status] { min-height: 2.9em }
+  label { display: block; color: #9fbeba; margin-top: 40px }
+  output { display: block; color: #fff5dc; font: 500 48px/1.25 ui-monospace,monospace }
+  button { margin: 28px 0 14px; font: 700 17px system-ui,sans-serif; border: 0; padding: 14px 28px;
+    border-radius: 30px; min-width: 156px; background: #ff8a53; color: #301507; cursor: pointer }
+  button:hover { background: #ffb47e }
+  button:focus-visible { outline: 3px solid #fff5dc; outline-offset: 5px }
+  #controls { color: #b3ceca; font-size: 14px }
+  canvas { width: 100%; height: min(80svh, 54vw, 760px); touch-action: pan-y pinch-zoom; cursor: ew-resize;
+    background: radial-gradient(closest-side, #010607 70%, transparent) }
+  @media(max-width: 820px) {
+    main { grid-template-columns: 1fr; align-content: center; gap: 12px; padding: 22px 0 }
+    section { display: contents }
+    header { grid-row: 1; grid-column: 1; padding-right: 74px }
+    label { grid-row: 1; grid-column: 1; justify-self: end; align-self: start; margin: 0; text-align: right }
+    h1 { font-size: min(12vw, 64px); margin-bottom: .3em }
+    small, label { font-size: 10px }
+    output { font-size: 36px }
+    canvas { grid-row: 2; height: min(82vw, 56svh) }
+    button { margin: 0; width: 100% }
+    #controls { text-align: center }
+  }
+</style>
+<main>
+  <section>
+    <header>
+      <small>Afterframe.js / 120 Hz physics</small>
+      <h1>Bankshot</h1>
+      <p role="status">Setting up the table…</p>
+    </header>
+    <label>Returns <output>00</output></label>
+    <button type="button" disabled>Serve</button>
+    <p id="controls">Drag across the table or use ← and → to steer.</p>
+  </section>
+  <canvas aria-label="A green table with five targets, an orange ball and a white paddle" aria-describedby="controls"></canvas>
+</main>
+<script type="module" src="./main.mjs"></script>
+</html>
