@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {BufferAttribute, BufferGeometry, DynamicDrawUsage, InstancedBufferAttribute,
-  InstancedMesh, Mesh, StaticDrawUsage} from '../src/engine/index.js';
+  InstancedMesh, Line, Mesh, Points, StaticDrawUsage} from '../src/engine/index.js';
 import {createVertexStore} from '../src/engine/vertex_store.js';
 
 function triangle() {
@@ -18,7 +18,7 @@ function fixture() {
   const slot=i=>vao.fields[i]??={divisor:0};
   const gl={
     ARRAY_BUFFER:1,ELEMENT_ARRAY_BUFFER:2,FLOAT:3,FLOAT_VEC3:4,FLOAT_MAT4:5,UNSIGNED_SHORT:6,
-    UNSIGNED_BYTE:7,TRIANGLES:8,STATIC_DRAW:StaticDrawUsage,
+    UNSIGNED_BYTE:7,TRIANGLES:8,UNSIGNED_INT:9,POINTS:10,LINE_STRIP:11,LINES:12,STATIC_DRAW:StaticDrawUsage,
     getProgramParameter:program=>program.length,
     getActiveAttrib:(program,i)=>({name:program[i],size:1,type:program[i]==='instanceMatrix'?gl.FLOAT_MAT4:gl.FLOAT_VEC3}),
     getAttribLocation:(program,name)=>program.indexOf(name),
@@ -61,6 +61,47 @@ function fixture() {
   }
   return {gl,store,bind,live,close,patches,defaults};
 }
+
+test('a VAO reuses immutable draw parameters until the shape or primitive changes',()=>{
+  const {gl,store,close}=fixture(),geometry=triangle(),mesh=new Mesh(geometry);
+  const program=['position','normal'];
+  const first=store.bind(mesh,program);
+  assert.ok(Object.isFrozen(first));
+  assert.throws(()=>{first.count=999;},TypeError);
+  assert.equal(store.bind(mesh,program),first);
+  assert.equal(store.bind(new Line(geometry),program).mode,gl.LINE_STRIP);
+  assert.equal(store.bind(new Points(geometry),program).mode,gl.POINTS);
+  const wire=store.bind(mesh,program,true);
+  assert.equal(wire.mode,gl.LINES);
+  assert.equal(wire.count,6);
+  assert.equal(store.bind(mesh,program,true),wire);
+  geometry.setIndex(Uint32Array.of(2,0,1));
+  const wide=store.bind(mesh,program);
+  assert.deepEqual(wide,{indexType:gl.UNSIGNED_INT,stride:4,count:3,mode:gl.TRIANGLES,instances:null});
+  geometry.setIndex(Uint32Array.of(2,0,1,1,0,2));
+  assert.equal(store.bind(mesh,program).count,6);
+  assert.equal(wide.count,3);
+  geometry.setIndex(null);
+  assert.deepEqual(store.bind(mesh,program),{indexType:0,stride:1,count:3,mode:gl.TRIANGLES,instances:null});
+  assert.deepEqual(first,{indexType:gl.UNSIGNED_SHORT,stride:2,count:3,mode:gl.TRIANGLES,instances:null});
+  close();
+});
+
+test('reflected inputs still resolve per-object slots, geometry fallbacks and morph targets',()=>{
+  const {bind,close}=fixture(),geometry=triangle(),a=new Mesh(geometry),b=new Mesh(geometry);
+  const attr=n=>new BufferAttribute(new Float32Array(9).fill(n),3);
+  geometry.setAttribute('afTransformSlot',attr(1)).setAttribute('instanceColor',attr(2));
+  geometry.morphAttributes.position=[attr(3)];
+  a.afTransformSlot=attr(4);
+  a.instanceColor=attr(5);
+  const program=['afTransformSlot','instanceColor','morphTarget0'];
+  const values=mesh=>bind(mesh,program).fields.map(f=>f.buffer.data[0]);
+  assert.deepEqual(values(a),[4,5,3]);
+  geometry.morphAttributes.position[0]=attr(6);
+  assert.deepEqual(values(b),[1,2,6]);
+  assert.deepEqual(values(a),[4,5,6]);
+  close();
+});
 
 test('indexed static positions and normals share one lossless vertex stream across VAOs',()=>{
   const {gl,store,bind,live,close}=fixture(),geometry=triangle(),mesh=new Mesh(geometry);
@@ -214,6 +255,11 @@ test('instanced attributes constrain the count, then packed slots clear old divi
   const {position,normal}=triangle().attributes;
   mesh.geometry.setAttribute('position',position).setAttribute('normal',normal);
   const {draw,fields}=bind(mesh,program);
+  assert.equal(draw.instances,8);
+  assert.equal(before.draw.instances,6);
+  assert.equal(bind(mesh,program).draw,draw);
+  mesh.count=4;
+  assert.equal(bind(mesh,program).draw.instances,4);
   assert.equal(draw.instances,8);
   assert.equal(fields[0].buffer,fields[1].buffer);
   assert.deepEqual(fields.map(f=>f.divisor),[0,0,1,1,1,1]);

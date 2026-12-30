@@ -36,17 +36,18 @@ function reflect(gl, program) {
     const integer = signed.includes(type) ? -1 : unsigned.includes(type) ? 1 : 0;
     const morph = /^morph(Target|Normal|Color)(\d+)$/.exec(key);
     const family = morph && (morph[1] === 'Target' ? 'position' : morph[1].toLowerCase());
-    inputs.push({key, location, slots:columns * size, integer, family, target:morph && Number(morph[2])});
+    const slots = columns * size;
+    const override = key === 'afTransformSlot' || key === 'instanceMatrix' || key === 'instanceColor';
+    const packedOffset = slots !== 1 || integer ? -1 : key === 'position' ? 0 : key === 'normal' ? 12 : -1;
+    inputs.push({key, location, slots, integer, override, packedOffset, family, target:morph && Number(morph[2])});
   }
-  inputs.pair = inputs.some(i => i.key === 'position' && i.slots === 1 && !i.integer) &&
-    inputs.some(i => i.key === 'normal' && i.slots === 1 && !i.integer);
+  inputs.pair = inputs.some(i => i.packedOffset === 0) && inputs.some(i => i.packedOffset === 12);
   return inputs;
 }
 
 function resolve(object, input) {
   const {geometry} = object;
-  if (input.key === 'afTransformSlot' && object.afTransformSlot) return object.afTransformSlot;
-  if (input.key === 'instanceMatrix' || input.key === 'instanceColor') return object[input.key] || geometry.attributes[input.key];
+  if (input.override) return object[input.key] || geometry.attributes[input.key];
   if (input.family) return geometry.morphAttributes?.[input.family]?.[input.target];
   return geometry.attributes[input.key];
 }
@@ -239,7 +240,7 @@ export function createVertexStore(gl, info) {
       if (!layouts.has(program)) layouts.set(program, reflect(gl, program));
       const vao = gl.createVertexArray();
       if (!vao) throw new Error('Unable to allocate a WebGL vertex array');
-      entry = {vao, inputs:layouts.get(program), fields:[], index:null};
+      entry = {vao, inputs:layouts.get(program), fields:[], index:null, draw:null};
       cache.set(program, entry);
     }
     if (boundVao !== entry.vao) {
@@ -250,8 +251,8 @@ export function createVertexStore(gl, info) {
     const pair = geometry.index && (entry.inputs.pair || pairs.has(position))
       ? packedPair(position, geometry.attributes.normal, entry.inputs.pair) : null;
     for (let i = 0; i < entry.inputs.length; i++) {
-      const input = entry.inputs[i], attribute = resolve(object, input), old = entry.fields[i];
-      if (pair && (input.key === 'position' || input.key === 'normal') && input.slots === 1 && !input.integer) {
+      const input = entry.inputs[i], old = entry.fields[i];
+      if (pair && input.packedOffset >= 0) {
         if (old?.data === pair) continue;
         pair.users++;
         release(old?.data);
@@ -261,10 +262,11 @@ export function createVertexStore(gl, info) {
           boundArray = pair.handle;
         }
         gl.enableVertexAttribArray(input.location);
-        gl.vertexAttribPointer(input.location, 3, gl.FLOAT, false, 24, input.key === 'normal' ? 12 : 0);
+        gl.vertexAttribPointer(input.location, 3, gl.FLOAT, false, 24, input.packedOffset);
         gl.vertexAttribDivisor(input.location, 0);
         continue;
       }
+      const attribute = resolve(object, input);
       if (!attribute) {
         if (old) {
           for (let k = 0; k < input.slots; k++) gl.disableVertexAttribArray(input.location + k);
@@ -317,8 +319,14 @@ export function createVertexStore(gl, info) {
     }
     if (entry.index) upload(entry.index, gl.ELEMENT_ARRAY_BUFFER, changed);
     const mode = object.isPoints ? gl.POINTS : lines ? gl.LINES : object.isLine ? gl.LINE_STRIP : gl.TRIANGLES;
-    return {indexType:index ? entry.index.type : 0, stride:index?.array.BYTES_PER_ELEMENT ?? 1,
-      count:index?.count ?? position.count, mode, instances:limit};
+    const indexType = index ? entry.index.type : 0, stride = index?.array.BYTES_PER_ELEMENT ?? 1;
+    const drawCount = index?.count ?? position.count, draw = entry.draw;
+    // Reuse only the final scalar parameters after validating the live VAO.
+    // A retained result must remain correct across edits and nested draws.
+    if (draw && draw.indexType === indexType && draw.stride === stride && draw.count === drawCount &&
+        draw.mode === mode && draw.instances === limit) return draw;
+    entry.draw = Object.freeze({indexType, stride, count:drawCount, mode, instances:limit});
+    return entry.draw;
   }
 
   function dispose() {
