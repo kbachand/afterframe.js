@@ -245,14 +245,19 @@ export function reflectGPUInputs(gl,p,tex){
         // Keep comparisons at source precision. Only the final WebGL call
         // needs float32, and each linked input can reuse its staging buffer.
         const staging=new Float32Array(snapshot.length);
-        write=v=>{const values=v.elements??v;
-          for(let j=0;j<snapshot.length;j++)if(snapshot[j]!==values[j]){
-            snapshot.set(values);
-            if(Array.isArray(values)&&values.length===snapshot.length){
-              staging.set(snapshot);
+        write=v=>{
+          const values=v.elements??v,n=snapshot.length;
+          for(let j=0;j<n;j++)if(snapshot[j]!==values[j]){
+            if(Array.isArray(values)&&values.length===n){
+              // Read the source once into both precisions. Repack the full
+              // matrix since the preceding upload may have used a typed view.
+              for(let k=0;k<n;k++)staging[k]=snapshot[k]=values[k];
               upload(staging);
-            }else upload(v);
-            break;
+            }else{
+              snapshot.set(values);
+              upload(v);
+            }
+            return;
           }
         };
       }

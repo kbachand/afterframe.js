@@ -76,6 +76,7 @@ export function createVertexStore(gl, info) {
   // ARRAY_BUFFER is context state. The element binding belongs to each VAO
   // and must still be attached independently, even for a shared index.
   let boundArray = null, boundVao = null;
+  let uploads = 0;
   function invalidateBindings() { boundArray = boundVao = null; }
 
   function acquire(attribute) {
@@ -121,6 +122,7 @@ export function createVertexStore(gl, info) {
     data.array = array;
     data.version = a.version;
     data.usage = usage;
+    uploads++;
     a.onUploadCallback?.();
   }
 
@@ -265,5 +267,5 @@ export function createVertexStore(gl, info) {
     for (const geometry of geometries.keys()) removeGeometry(geometry);
   }
 
-  return {bind, dispose, invalidateBindings};
+  return {bind, dispose, invalidateBindings, get uploads() { return uploads; }};
 }

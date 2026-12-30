@@ -25,8 +25,12 @@ function info(){
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
 // A glass hook can switch targets and resolve partially drawn glass over
 // the MSAA color snapshot. Keep a separate render for these custom passes.
+const defaultBefore=Mesh.prototype.onBeforeRender,defaultAfter=Mesh.prototype.onAfterRender;
 function hasRenderHook({o}){
-  return o.onBeforeRender!==Mesh.prototype.onBeforeRender || o.onAfterRender!==Mesh.prototype.onAfterRender;
+  return o.onBeforeRender!==defaultBefore || o.onAfterRender!==defaultAfter;
+}
+function meshRun(list){
+  return list.length>1?{geometry:null,material:null,version:0,receive:false,wire:false,variant:null,draw:null}:null;
 }
 function orderOpaque(a,b){return a.priority-b.priority||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
 function orderAlpha(a,b){return a.priority-b.priority||b.z-a.z||a.o.id-b.o.id;}
@@ -302,14 +306,37 @@ export class AfterframeRenderer {
     if(!this.lost&&!this.disposed)for(const p of list)p.getUniforms();
     return result;
   }
-  submit(item,scene,camera,frame,depth=false){
+  submit(item,scene,camera,frame,depth=false,run=null){
     const {o,group}=item;
     const m=depth?depthOf(o,item.m,this.depthMaterials):item.m;
-    if(!depth)o.onBeforeRender?.(this,scene,camera,o.geometry,m,group);
-    const variant=this.programs.prepare(m,o,frame,depth),program=variant.program;
-    const inputs=program.getUniforms();
+    // Consecutive ordinary meshes can share a linked variant and a bound
+    // vertex layout. Each list owns the run. Hooks, even those that render
+    // a nested scene or change attributes, always end it before they run.
+    const hooks=!depth&&hasRenderHook(item);
+    const reusable=run&&!hooks&&!group&&o.isMesh&&!o.isInstancedMesh&&
+      !o.transformBatch&&!o.afTransformSlot&&!o.instanceMatrix&&!o.instanceColor&&!o.isPoints&&!o.isLine;
+    let variant,draw;
+    if(reusable&&run.geometry===o.geometry&&run.material===m&&run.version===m.version&&
+       run.receive===o.receiveShadow&&run.wire===m.wireframe){
+      variant=run.variant;
+      draw=run.draw;
+    }else{
+      if(run)run.geometry=null;
+      if(hooks)o.onBeforeRender?.(this,scene,camera,o.geometry,m,group);
+      const uploads=this.vertices.uploads;
+      variant=this.programs.prepare(m,o,frame,depth);
+      variant.inputs??=variant.program.getUniforms();
+      draw=this.vertices.bind(o,variant.program.program,m.wireframe&&o.isMesh);
+      if(!draw)return;
+      // First-time compile and upload callbacks can edit the material or
+      // replace attributes during binding. Revalidate on the next sibling.
+      if(reusable&&variant.submit&&this.vertices.uploads===uploads){
+        run.geometry=o.geometry;run.material=m;run.version=m.version;
+        run.receive=o.receiveShadow;run.wire=m.wireframe;
+        run.variant=variant;run.draw=draw;
+      }
+    }
     const wire=m.wireframe&&o.isMesh;
-    const draw=this.vertices.bind(o,program.program,wire);if(!draw)return;
     const {indexType,stride,count,mode,instances}=draw;
     const range=o.geometry.drawRange??{start:0,count:Infinity},step=wire?2:1;
     const start=Math.max(range.start,group?.start??0)*step;
@@ -327,9 +354,12 @@ export class AfterframeRenderer {
     u.modelViewMatrix=o.modelViewMatrix;u.modelMatrix=o.matrixWorld;u.normalMatrix=o.normalMatrix;
     u.afReceive=o.receiveShadow;u.diffuse=m.color;u.emissive=this.emissive.copy(m.emissive).multiplyScalar(m.emissiveIntensity);
     u.afMapMatrix=matrix(m.map??m.roughnessMap);u.afBumpMatrix=matrix(m.bumpMap);u.afPointScale=m.sizeAttenuation?this.height*this.ratio*.5:1;
-    variant.submit ??= linkDrawFiber(this,program,inputs,variant.custom,m,u,depth,variant.opaque);
+    variant.submit ??= linkDrawFiber(this,variant.program,variant.inputs,variant.custom,m,u,depth,variant.opaque);
     variant.submit(frame,o,mode,start*stride,end-start,indexType,instances);
-    if(!depth)o.onAfterRender?.(this,scene,camera,o.geometry,m,group);
+    if(!depth&&o.onAfterRender!==defaultAfter){
+      if(run)run.geometry=null;
+      o.onAfterRender?.(this,scene,camera,o.geometry,m,group);
+    }
   }
   emissive=new Color();
   clearTint=new Color();
@@ -433,7 +463,8 @@ export class AfterframeRenderer {
       const shadowFrame={key:0,local:[],directional:[],token:{},u:{viewMatrix:shadowCamera.matrixWorldInverse,
         projectionMatrix:shadowCamera.projectionMatrix,cameraPosition:shadowCamera.position}};
       frameList(list,scene,shadowCamera,true);
-      for(const item of list.opaque)this.submit(item,scene,shadowCamera,shadowFrame,true);
+      const run=meshRun(list.opaque);
+      for(const item of list.opaque)this.submit(item,scene,shadowCamera,shadowFrame,true,run);
       list.clear();
     },scene);
   }
@@ -458,6 +489,7 @@ export class AfterframeRenderer {
       return;
     }
     const drawList=(list,f,transforms)=>{
+      const run=meshRun(list);
       for(let i=0;i<list.length;){
         let item=list[i],count=0;
         if(this.instanceBatches.size&&item.o.isInstancedMesh){
@@ -467,7 +499,7 @@ export class AfterframeRenderer {
           count=prepareTransformRun(this.batches,list,i,camera);
           if(count)item=this.batches.get(item.o).batch.item;
         }
-        this.submit(item,scene,camera,f);
+        this.submit(item,scene,camera,f,false,run);
         i+=count||1;
       }
     };
