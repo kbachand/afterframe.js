@@ -73,6 +73,7 @@ export function registerTransformBatch(registry, objects, {groupOpaque = false} 
     vertex += geometry.attributes.position.count;
     offset = end;
     batch.entries.push(entry);
+    batch.order.push(entry);
     registry.set(object, entry);
     geometry.addEventListener('dispose', dispose);
   }
@@ -129,11 +130,21 @@ export function prepareTransformRun(registry, list, start, camera) {
   }
   const count = end - start;
   if (count < 2) return 0;
-  let changed = order.length !== count, liveSlots = 0;
+  const index = mesh.geometry.index;
+  let liveSlots = 0, offset = 0, previousOffset = 0, dirtyStart = -1, dirtyEnd = 0;
   order.length = count;
   for (let i = 0; i < count; i++) {
-    const o = list[start + i].o, entry = registry.get(o);
-    if (order[i] !== entry) { order[i] = entry; changed = true; }
+    const o = list[start + i].o, entry = registry.get(o), previous = order[i];
+    // Unequal mesh sizes can move an unchanged neighbor's slice. Copy
+    // only displaced entries and keep the exact sorted triangle order.
+    if (previous !== entry || previousOffset !== offset) {
+      if (dirtyStart < 0) dirtyStart = offset;
+      index.array.set(entry.indices, offset);
+      dirtyEnd = offset + entry.indices.length;
+      order[i] = entry;
+    }
+    previousOffset += previous?.indices.length ?? 0;
+    offset += entry.indices.length;
     const slot = entry.slot;
     // The merged vertices retain their original slot even when earlier
     // objects are culled. A uniform prefix must cover the highest live slot.
@@ -144,18 +155,14 @@ export function prepareTransformRun(registry, list, start, camera) {
     normals.set(o.normalMatrix.elements, slot * 9);
     worlds.set(o.matrixWorld.elements, slot * 16);
   }
-  // Only the visible ordering can change the index buffer. Keep the old
-  // triangle order even when two surfaces have the same depth.
-  if (changed) {
-    const index = mesh.geometry.index;
-    let offset = 0;
-    for (let i = 0; i < count; i++) {
-      index.array.set(order[i].indices, offset);
-      offset += order[i].indices.length;
-    }
+  // One contiguous GPU patch preserves the single upload per reorder.
+  // The vertex store uploads all indices if it missed a revision.
+  if (dirtyStart >= 0) {
+    index.clearUpdateRanges();
+    index.addUpdateRange(dirtyStart, dirtyEnd - dirtyStart);
     index.needsUpdate = true;
-    mesh.geometry.setDrawRange(0, offset);
   }
+  if (mesh.geometry.drawRange.count !== offset) mesh.geometry.setDrawRange(0, offset);
   batch.liveSlots = liveSlots;
   mesh.receiveShadow = receive;
   return count;

@@ -4,7 +4,7 @@ import {
   AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh, createNodeFiber,
   OrthographicCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial
 } from '../src/engine/index.js';
-import {collectLighting} from '../src/engine/lighting.js';
+import {clipPlanes, collectLighting, culled} from '../src/engine/lighting.js';
 
 // Track context-wide ARRAY_BUFFER separately from each VAO's element binding.
 // The store must upload to the right buffer even when the VAO does not change.
@@ -161,6 +161,34 @@ test('switching objects, release, foreign bindings and context restoration reacq
   draw();
   assert.equal(stats.colors.length, before + 1);
   assert.deepEqual(stats.draws.at(-1), [4, -.5, 6]);
+});
+
+test('sphere culling delays the scale calculation until the center crosses a plane', t => {
+  const {mesh}=setup(t);
+  mesh.frustumCulled=true;
+  mesh.computeBoundingSphere();
+  mesh.boundingSphere.radius=.25;
+  const world=mesh.matrixWorld, scale=world.getMaxScaleOnAxis.bind(world);
+  let reads=0;
+  world.getMaxScaleOnAxis=()=>{reads++;return scale();};
+  const lens=new OrthographicCamera(-1,1,1,-1,1,9);
+  lens.position.z=5;
+  lens.updateMatrixWorld();
+  const planes=clipPlanes(lens);
+  const check=(x,y,expected,count)=>{
+    mesh.position.set(x,y,0);
+    mesh.scale.set(2,1,1);
+    mesh.updateMatrixWorld(true);
+    reads=0;
+    assert.equal(culled(mesh,planes),expected);
+    assert.equal(reads,count);
+  };
+  check(0,0,false,0);
+  check(1,1,false,0);
+  check(1.5,1.4,false,1);
+  check(-1.3,1.51,true,1);
+  mesh.boundingSphere.radius=-1;
+  check(0,0,true,1);
 });
 
 test('clip planes are computed only when a visible object requests frustum testing', t => {

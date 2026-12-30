@@ -178,10 +178,15 @@ export function culled(object,planes){
     }
     return false;
   }
-  const r=radius*world.getMaxScaleOnAxis();
+  // An interior center proves that a nonempty sphere intersects the
+  // frustum. Compute its world radius only at the first outside plane.
+  let r;
   for(let i=0;i<planes.length;i++){
     const plane=planes[i];
-    if(plane[0]*p.x+plane[1]*p.y+plane[2]*p.z+plane[3]<-r*plane[4])return true;
+    const distance=plane[0]*p.x+plane[1]*p.y+plane[2]*p.z+plane[3];
+    if(distance>=0&&radius>=0)continue;
+    r??=radius*world.getMaxScaleOnAxis();
+    if(distance < -r*plane[4])return true;
   }
   return false;
 }

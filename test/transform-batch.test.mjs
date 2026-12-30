@@ -128,6 +128,36 @@ test('visible runs preserve triangle order, vertex inputs and independent camera
   }
 });
 
+test('small reorders patch only displaced indices, including variable-width intervening slices', () => {
+  const {renderer, meshes, run} = fixture(6);
+  const [a,b,c,d,e,f] = meshes;
+  const handle = renderer.batchMeshes(meshes);
+  const {batch} = renderer.batches.get(a);
+  const {geometry} = batch.mesh, {index} = geometry;
+  const initial = index.array.slice(), mirror = initial.slice();
+  function check(objects, ranges) {
+    const version = index.version;
+    assert.equal(run(objects), objects.length);
+    assert.equal(index.version, version + Number(ranges.length > 0));
+    assert.deepEqual(index.updateRanges, ranges);
+    for (const {start,count} of ranges) mirror.set(index.array.subarray(start, start+count), start);
+    index.clearUpdateRanges();
+    const expected = objects.flatMap(o => Array.from(renderer.batches.get(o).indices));
+    assert.equal(geometry.drawRange.count, expected.length);
+    assert.deepEqual(Array.from(mirror.subarray(0, expected.length)), expected);
+  }
+  // The merged geometry starts in registration order. Culling just the
+  // tail leaves all surviving triangles in their original location.
+  check(meshes, []);
+  check([a,b,c,d,e], []);
+  check([a,c,b,d,e], [{start:6,count:30}]);
+  check([a,d,b,c,e], [{start:6,count:54}]);
+  check([a,d,b,c,e,f], [{start:90,count:36}]);
+  check([a,d,b], []);
+  check([a,c,d,e], [{start:6,count:72}]);
+  handle.dispose();
+});
+
 test('source changes, differing shadow receivers and custom draw hooks return to ordinary draws', () => {
   for (const change of [
     o => { o.geometry.attributes.position.needsUpdate = true; },
