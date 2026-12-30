@@ -4,22 +4,24 @@ This benchmark measures two ways to draw the same moving field of 512 ellipsoids
 
 ## Recorded comparison
 
-Afterframe used less median CPU submission time than Three.js 0.188.0 in all 12 paired trials. Across four rounds, the reductions were 35.5% for retained meshes, 12.8% for individually moving meshes and 22.8% for instancing. Afterframe also had lower median and p95 times when pose generation was included. Both engines had a median browser frame interval of 16.665 ms. GPU ranges overlap in all three cases.
+Afterframe had lower median and p95 CPU submission times than Three.js 0.188.0 in all 12 paired trials. Across four rounds, median submission time was 28.9% lower for retained meshes, 15.4% lower for individually moving meshes and 26.7% lower for instancing. Including pose generation, Afterframe had the lower median in all 12 pairs and the lower p95 in 11. Three.js had the lower p95 in the first instanced pair.
 
-The largest saving for both engines came from drawing 512 identical shapes in one instanced call. This reduced median pose and submission time from 1.0675 to 0.3225 ms in Afterframe and from 1.2075 to 0.3450 ms in Three.js. All nine validation images matched across the engines and retained the previous comparison's digests.
+The largest saving for both engines came from drawing 512 identical shapes in one instanced call. This reduced median pose and submission time from 0.9375 to 0.3400 ms in Afterframe and from 1.0550 to 0.3825 ms in Three.js. All nine validation images matched across the engines and retained the previous comparison's digests.
+
+Both engines had a median browser frame interval of 16.665 ms in all three workloads. Afterframe had the lower median GPU time in 7 of 12 pairs and the lower GPU p95 in 9. Across rounds, Afterframe had lower GPU medians for moving and instanced meshes, while Three.js had the lower median for retained meshes. The GPU ranges overlap in all three workloads.
 
 Each pair below gives the median of four run medians and the median of the four p95s, in milliseconds. The range column shows the lowest and highest GPU run medians. The [24 trial summaries](result.json) include every repetition and the reference image digests. They omit individual frame samples.
 
 | Workload | Engine | CPU submit | Pose + submit | GPU | GPU median range | Frame interval |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Retained | Afterframe | 0.8225 / 1.2650 | 0.8325 / 1.2750 | 0.2319 / 0.2504 | 0.2017–0.2417 | 16.6650 / 16.7250 |
-| Retained | Three.js | 1.2750 / 1.8825 | 1.2875 / 1.8925 | 0.2406 / 0.9078 | 0.2335–2.0716 | 16.6650 / 16.7325 |
-| Moving | Afterframe | 0.8325 / 1.2975 | 1.0675 / 1.6000 | 0.2509 / 0.2632 | 0.2458–2.0091 | 16.6650 / 16.7250 |
-| Moving | Three.js | 0.9550 / 1.4125 | 1.2075 / 1.7150 | 0.2483 / 0.2652 | 0.2437–0.2550 | 16.6650 / 16.7325 |
-| Instanced | Afterframe | 0.1100 / 0.1575 | 0.3225 / 0.4250 | 0.1792 / 0.1930 | 0.1741–0.1853 | 16.6650 / 16.7300 |
-| Instanced | Three.js | 0.1425 / 0.2125 | 0.3450 / 0.4525 | 0.1782 / 0.1925 | 0.1731–0.1833 | 16.6650 / 16.7300 |
+| Retained | Afterframe | 0.7275 / 1.0975 | 0.7350 / 1.1125 | 0.3441 / 1.7925 | 0.1116–0.8294 | 16.6650 / 16.7200 |
+| Retained | Three.js | 1.0225 / 1.6200 | 1.0350 / 1.6275 | 0.3287 / 0.6164 | 0.1147–1.2780 | 16.6650 / 16.7225 |
+| Moving | Afterframe | 0.6875 / 1.0275 | 0.9375 / 1.2775 | 0.3231 / 0.3348 | 0.3195–0.3256 | 16.6650 / 16.7200 |
+| Moving | Three.js | 0.8125 / 1.1325 | 1.0550 / 1.3975 | 0.3251 / 0.3436 | 0.3205–1.5360 | 16.6650 / 16.7175 |
+| Instanced | Afterframe | 0.1100 / 0.1650 | 0.3400 / 0.4650 | 0.2222 / 0.2335 | 0.0276–0.2232 | 16.6650 / 16.7075 |
+| Instanced | Three.js | 0.1500 / 0.2100 | 0.3825 / 0.4775 | 0.2253 / 0.2391 | 0.2222–0.2294 | 16.6650 / 16.7175 |
 
-The run used Windows, an Intel Core i7-8700K, headless Edge 159, Node.js 24.22.1 and Playwright 1.66.1. The manifest identifies the exact source by its input digest. The standard WebGL renderer string reported only `WebKit WebGL`. All 864 timer queries returned. Two unusually high GPU medians in round two (Three.js retained and Afterframe moving) remain in the measurements. These figures describe this browser, hardware and workload.
+The run used Windows, an Intel Core i7-8700K, headless Edge 159, Node.js 24.22.1 and Playwright 1.66.1. The manifest identifies the exact source by its input digest. The standard WebGL renderer string reported only `WebKit WebGL`. All 864 timer queries returned without disjoint readings. The results include the unusually low Afterframe instanced GPU median in round four (0.0276 ms) and the high Three.js moving GPU median in round one (1.5360 ms). These figures describe this browser, hardware and workload.
 
 ## Reproduce
 
