@@ -25,12 +25,13 @@ function refreshTransform(node, force) {
   const mode = (local ? 1 : 0) | (world ? 2 : 0);
   const switched = node._transformMode !== mode;
   if (local) {
+    const last = node._poseSnapshot;
     const p = node.position, q = node.quaternion, s = node.scale;
-    if (switched || p.x !== node._px || p.y !== node._py || p.z !== node._pz ||
-        q.x !== node._qx || q.y !== node._qy || q.z !== node._qz || q.w !== node._qw ||
-        s.x !== node._sx || s.y !== node._sy || s.z !== node._sz) node.updateMatrix();
+    if (switched || p.x !== last.px || p.y !== last.py || p.z !== last.pz ||
+        q.x !== last.qx || q.y !== last.qy || q.z !== last.qz || q.w !== last.qw ||
+        s.x !== last.sx || s.y !== last.sy || s.z !== last.sz) node.updateMatrix();
   }
-  node._transformMode = mode;
+  if (switched) node._transformMode = mode;
   const manual = mode !== 3 && manualChanged(node, world ? node.matrix : node.matrixWorld);
   // A targeted world-space query can refresh a parent without walking its
   // other descendants. Compare revisions on their next visit, too.
@@ -56,8 +57,9 @@ export class Object3D extends EventDispatcher {
     this.matrix=new Matrix4();this.matrixWorld=new Matrix4();this.modelViewMatrix=new Matrix4();this.normalMatrix=new Matrix3();
     this.matrixAutoUpdate=true;this.matrixWorldAutoUpdate=true;this.matrixWorldNeedsUpdate=false;
     this._transformMode=-1;this._worldRevision=0;this._parentRevision=-1;this._manualElements=null;
-    this._px=this._py=this._pz=this._qx=this._qy=this._qz=0;
-    this._sx=this._sy=this._sz=this._qw=1;
+    // Keep the ten comparisons on a single object shape even when a tree
+    // mixes lights, cameras, meshes and nodes with application properties.
+    this._poseSnapshot={px:0,py:0,pz:0,qx:0,qy:0,qz:0,qw:1,sx:1,sy:1,sz:1};
     this.visible=true;this.castShadow=false;this.receiveShadow=false;this.layers=new Layers();
     this.renderOrder=0;this.frustumCulled=true;this.userData={};
   }
@@ -67,16 +69,26 @@ export class Object3D extends EventDispatcher {
     this.children.splice(i,1);child.parent=null;child._parentRevision=-1;child.dispatchEvent({type:'removed'});}return this;}
   removeFromParent(){this.parent?.remove(this);return this;}
   clear(){for(const node of this.children){node.parent=null;node._parentRevision=-1;node.dispatchEvent({type:'removed'});}this.children.length=0;return this;}
-  traverse(fn){fn(this);for(const c of this.children)c.traverse(fn);}
-  traverseVisible(fn){if(this.visible){fn(this);for(const c of this.children)c.traverseVisible(fn);}}
+  traverse(fn){
+    fn(this);
+    const children=this.children;
+    for(let i=0;i<children.length;i++)children[i].traverse(fn);
+  }
+  traverseVisible(fn){
+    if(!this.visible)return;
+    fn(this);
+    const children=this.children;
+    for(let i=0;i<children.length;i++)children[i].traverseVisible(fn);
+  }
   getObjectByProperty(key,value){if(this[key]===value)return this;for(const c of this.children){const hit=c.getObjectByProperty(key,value);if(hit)return hit;}}
   getObjectByName(name){return this.getObjectByProperty('name',name);}
   updateMatrix(){
     const p=this.position,q=this.quaternion,s=this.scale;
     this.matrix.compose(p,q,s);
-    this._px=p.x;this._py=p.y;this._pz=p.z;
-    this._qx=q.x;this._qy=q.y;this._qz=q.z;this._qw=q.w;
-    this._sx=s.x;this._sy=s.y;this._sz=s.z;
+    const last=this._poseSnapshot;
+    last.px=p.x;last.py=p.y;last.pz=p.z;
+    last.qx=q.x;last.qy=q.y;last.qz=q.z;last.qw=q.w;
+    last.sx=s.x;last.sy=s.y;last.sz=s.z;
     this.matrixWorldNeedsUpdate=true;
   }
   updateMatrixWorld(force=false){

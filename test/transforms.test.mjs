@@ -65,6 +65,44 @@ test('a world query on one branch does not swallow changes for a sibling', () =>
   assert.deepEqual(position(a), [7, 4, 0]);
 });
 
+test('mixed nodes detect every pose component independently after cloning', () => {
+  const root = new Group(), camera = new PerspectiveCamera(), copy = camera.clone();
+  root.add(camera, copy);
+  copy.custom = true;
+  root.updateMatrixWorld();
+  const source = trace(camera), target = trace(copy);
+  let edits = 0;
+  for (const field of ['position', 'scale', 'quaternion']) {
+    for (const axis of field === 'quaternion' ? 'xyzw' : 'xyz') {
+      copy[field][axis] += .125;
+      edits++;
+      root.updateMatrixWorld();
+      root.updateMatrixWorld();
+      assert.equal(source.local, 0);
+      assert.equal(target.local, edits);
+      assert.deepEqual(copy.matrix.elements, new Matrix4().compose(copy.position, copy.quaternion, copy.scale).elements);
+    }
+  }
+  copy.position = new Vector3(3, 4, 5);
+  root.updateMatrixWorld();
+  assert.deepEqual(position(copy), [3, 4, 5]);
+});
+
+test('indexed traversal observes additions during a visit and prunes entire hidden branches', () => {
+  const root = new Group(), hidden = new Group(), tip = new Group(), last = new Group();
+  hidden.visible = false;
+  hidden.add(tip);
+  root.add(hidden);
+  const all = [], visible = [];
+  root.traverse(item => {
+    all.push(item);
+    if (item === tip) root.add(last);
+  });
+  root.traverseVisible(item => visible.push(item));
+  assert.deepEqual(all, [root, hidden, tip, last]);
+  assert.deepEqual(visible, [root, last]);
+});
+
 test('manual transforms survive reparenting, removal, clearing and switching to automatic mode', () => {
   const left = new Group(), right = new Group(), node = new Group(), tip = new Group();
   left.position.x = 8;
@@ -194,5 +232,41 @@ test('in-place 4x4 products read every original value before overwriting it', ()
     left.elements = shared.subarray(8);
     right.elements = shared.subarray(0,16);
     check(left, right);
+  }
+});
+
+test('inverse columns match independent cofactors for projective, affine and exceptional inputs', () => {
+  function reference(a) {
+    const axes = [0, 1, 2, 3];
+    const inverse = Array.from({length: 16}, (_, n) => {
+      const row = n >> 2, column = n & 3;
+      const [i, j, k] = axes.filter(x => x !== row);
+      const [p, q, s] = axes.filter(x => x !== column).map(x => 4*x);
+      const minor = a[i+p] * (a[j+q]*a[k+s] - a[k+q]*a[j+s])
+        + a[i+q] * (a[j+s]*a[k+p] - a[j+p]*a[k+s])
+        + a[i+s] * (a[j+p]*a[k+q] - a[k+p]*a[j+q]);
+      return (row + column) % 2 ? -minor : minor;
+    });
+    const det = a[0]*inverse[0] + a[1]*inverse[4] + a[2]*inverse[8] + a[3]*inverse[12];
+    return det === 0 ? inverse.fill(0) : inverse.map(x => x * (1/det));
+  }
+  function check(matrix) {
+    const expected = reference(matrix.elements);
+    assert.equal(matrix.invert(), matrix);
+    assert.deepEqual(matrix.elements, expected);
+  }
+  check(new Matrix4());
+  for (let n = 1; n <= 128; n++) {
+    const m = new Matrix4().fromArray(Array.from({length:16}, (_, i) => Math.cos(i*i + n*i + .2)));
+    const a = m.elements;
+    if (n % 2 === 0) {
+      a[3] = a[7] = a[11] = 0;
+      a[15] = 1;
+    }
+    if (n % 5 === 0) a.copyWithin(4, 0, 4);
+    check(m);
+  }
+  for (const value of [-0, Number.MIN_VALUE, 1e-180, 1e200, Infinity, NaN]) {
+    check(new Matrix4().makeScale(value, 2, -3));
   }
 });
