@@ -20,9 +20,9 @@
   <a href="BENCHMARKING.md">Benchmarks</a>
 </p>
 
-[![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
+[![Calibre 01 in Afterframe.js, with a sunray dial and a cutaway showing the moving train](docs/images/calibre.png)](examples/calibre/)
 
-## Try the rangefinder
+## Explore Calibre 01
 
 Serve the checkout with Python 3 or your preferred static server. No build step is required.
 
@@ -31,6 +31,16 @@ git clone https://github.com/kbachand/afterframe.js.git
 cd afterframe.js
 python -m http.server 8000 --bind 127.0.0.1
 ```
+
+Open [Calibre 01](http://127.0.0.1:8000/examples/calibre/) in a WebGL 2 browser. Drag, pinch or scroll to inspect the watch. With the canvas focused, use the arrow keys and + or −. Select **Movement** for the balance wheel or **Crown** to inspect the flutes. Move the light to see how flat, turned and brushed surfaces reflect the same studio.
+
+The [movement](examples/calibre/movement.mjs) groups static geometry by finish. Three toothed wheels share a pitch and turn in proportion to their tooth counts. The [shaders](examples/calibre/surfaces.mjs) use procedural engraving, analytic reflections and hand shadows. The timing is illustrative. This example uses direct multisampled rendering with bounded supersampling and keeps the whole watch in focus. Pause stops the render loop once the camera settles.
+
+For camera effects in other projects, see [depth-aware focus](docs/lens-pass.md). See the [matched Three.js workloads](benchmarks/three-scenes/README.md) for measurements of CPU submission and GPU time.
+
+## Try the rangefinder
+
+[![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
 
 Open [AF / 35](http://127.0.0.1:8000/examples/rangefinder/) in a WebGL 2 browser. Drag to orbit, scroll or pinch to zoom, and try the three finishes. Watch the iris close as you move the aperture from ƒ/1.4 to ƒ/16.
 
