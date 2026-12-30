@@ -91,14 +91,27 @@ const lightLoop = `
       if(radius>0. && d>=radius)continue;
     #endif
     vec3 afDirection=delta/d;
-    float atten=1./max(.03,pow(d,afEmission[j].w));
-    if(radius>0.)atten*=pow(clamp(1.-pow(d/radius,4.),0.,1.),2.);
+    // Most emitters are inverse square. Keep arbitrary falloff available
+    // without three general-purpose powers per pixel for a bounded light.
+    float decay=afEmission[j].w;
+    float atten=1./max(.03,decay==2.?d*d:pow(d,decay));
+    if(radius>0.){
+      float ratio=d/radius;
+      float q=ratio*ratio;
+      float fade=max(0.,1.-q*q);
+      atten*=fade*fade;
+    }
     if(afCone[j].w>-.999)atten*=smoothstep(afCone[j].w,afSpread[j],dot(-afDirection,afCone[j].xyz));
     #ifdef AF_BOUNDED_LIGHTS
       if(atten==0.)continue;
     #endif
     AfLight source=AfLight(afDirection,afEmission[j].rgb*atten);
-    RE_Direct(source,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
+    #ifdef AF_FINITE_POINTS
+      float spread=afCone[j].w < -1. ? min(.25,afSpread[j]/(d*d)) : 0.;
+      afDirectResponse(source,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight,spread);
+    #else
+      RE_Direct(source,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
+    #endif
   }
 #endif`;
 
@@ -168,7 +181,7 @@ void getDirectionalLightInfo(AfLight source,out AfLight light){light=source;}
 float afNormalVariance=0.;
 #endif
 // GGX with a correlated Smith masking term and Schlick Fresnel.
-void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout AfResponse sum){
+void afDirectResponse(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout AfResponse sum,float sourceVariance){
   vec3 l=light.direction;
   float nl=clamp(dot(n,l),0.,1.);
   #ifdef AF_SHARED_BRDF
@@ -186,15 +199,27 @@ void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout 
     #endif
     float viewMask=sqrt(nv*nv*(1.-a2)+a2);
   #endif
+  #ifdef AF_FINITE_POINTS
+    // Convolve the specular lobe with the apparent width of the emitter.
+    // Only the local GGX terms change. Diffuse and reach stay independent.
+    if(sourceVariance>0.){
+      a2=min(1.,a2+sourceVariance);
+      viewMask=sqrt(nv*nv*(1.-a2)+a2);
+    }
+  #endif
   float k=(nh*a2-nh)*nh+1.;
-  #ifdef AF_SPECULAR_AA
+  #if defined(AF_SPECULAR_AA) || defined(AF_FINITE_POINTS)
     // The stock denominator clips mirror-like peaks below this width.
     // Widen that floor too, keeping only the fraction of the added lobe
     // supported by the original peak. Otherwise a distant glint can brighten.
     const float afFloor=sqrt(.0000001/PI);
-    float clipped=max(0.,1.-(a2-afNormalVariance)/afFloor);
-    float width=max(k,afFloor+afNormalVariance);
-    float d=(a2-afNormalVariance*clipped*clipped)/(PI*width*width);
+    float variance=sourceVariance;
+    #ifdef AF_SPECULAR_AA
+      variance+=afNormalVariance;
+    #endif
+    float clipped=max(0.,1.-(a2-variance)/afFloor);
+    float width=max(k,afFloor+variance);
+    float d=(a2-variance*clipped*clipped)/(PI*width*width);
   #else
     float d=a2/max(.0000001,PI*k*k);
   #endif
@@ -203,6 +228,9 @@ void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout 
   vec3 incoming=light.color*nl;
   sum.directDiffuse+=incoming*s.base*(1.-f)/PI;
   sum.directSpecular+=incoming*f*d*g;
+}
+void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout AfResponse sum){
+  afDirectResponse(light,pos,n,v,coat,s,sum,0.);
 }
 void main(){
   #ifdef AF_SPECULAR_AA
@@ -252,7 +280,16 @@ void main(){
   #else
   vec3 afReflection=vec3(0.);
   #endif
-  float afSoftbox=pow(max(dot(rWorld,normalize(vec3(-.48,.86,.22))),0.),mix(180.,2.,material.rough));
+  float afExponent=mix(180.,2.,material.rough);
+  #ifdef AF_SPECULAR_AA
+    // Reflection angles change twice as fast as surface normals. Filter
+    // the studio reflection over that footprint and preserve its integral.
+    float afWidth=1.+2.*afNormalVariance*afExponent;
+    float afPower=afExponent/afWidth;
+    float afSoftbox=pow(max(dot(rWorld,normalize(vec3(-.48,.86,.22))),0.),afPower)*((afPower+1.)/(afExponent+1.));
+  #else
+    float afSoftbox=pow(max(dot(rWorld,normalize(vec3(-.48,.86,.22))),0.),afExponent);
+  #endif
   afReflection+=vec3(1.6,1.5,1.42)*afSoftbox;
   vec3 afF=mix(material.f0,vec3(1.),pow(1.-facing,5.));
   reflectedLight.indirectSpecular=afReflection*afF*(1.-material.rough*.65)*envMapIntensity;

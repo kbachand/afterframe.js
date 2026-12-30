@@ -59,6 +59,7 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
     u[slot.axis]=world(l,slot.direction).sub(l.target.getWorldPosition(aim)).transformDirection(view);
     u[slot.tint]=lightColor(slot.color,l);
   }
+  let finitePoints=false;
   if(local.length){
     const n=4*local.length;
     const pool=scratch.byCount??=[];
@@ -75,6 +76,12 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
       if(l.isSpotLight){
         l.target.getWorldPosition(aim).applyMatrix4(view).sub(at).normalize().toArray(cone,k);
         cone[k+3]=Math.cos(l.angle);spread[i]=Math.max(cone[k+3]+.00001,Math.cos(l.angle*(1-l.penumbra)));
+      }else if(l.isPointLight && l.sourceRadius>0 && Number.isFinite(l.sourceRadius)){
+        // A point has no cone. Tag its unused slot outside the cosine range.
+        // The reflection half-vector subtends half the angular radius.
+        cone[k+3]=-2;
+        spread[i]=.25*l.sourceRadius*l.sourceRadius;
+        finitePoints=true;
       }
     }
   }
@@ -83,7 +90,7 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
   const atlas=shadow?.shadow.map?.depthTexture;
   const linearShadow=atlas?.compareFunction!=null&&(atlas.minFilter===LinearFilter||atlas.magFilter===LinearFilter);
   const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0)+32*Number(linearShadow));
-  return {u,key,token:{},output,tone,shadow,linearShadow,skyLight,directional,local,fog};
+  return {u,key:key+8192*Number(finitePoints),token:{},output,tone,shadow,linearShadow,skyLight,directional,local,fog,finitePoints};
 }
 // A cache key certifies only the caster inputs. The renderer owns the
 // projection and the lifetime of the actual depth attachment.

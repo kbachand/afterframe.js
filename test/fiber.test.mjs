@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadTimeline} from '../src/animation.mjs';
-import {createFiber} from '../src/engine/index.js';
-import {linkProgramInputs, reflectGPUInputs} from '../src/engine/fiber.js';
+import {createFiber, Matrix4, MeshStandardMaterial} from '../src/engine/index.js';
+import {linkDrawFiber, linkProgramInputs, reflectGPUInputs} from '../src/engine/fiber.js';
 
 const ramp = [{at:0,value:0,ease:'linear'},{at:1000,value:1,ease:'linear'}];
 const timeline = loadTimeline({scene:'rotor',version:2,duration_ms:1000,tracks:{turn:ramp},
@@ -64,6 +64,71 @@ test('linked draws share frame inputs, respect overrides and rebind mutable mate
   assert(events.filter(e=>e[0]==='overlay').every(e=>e[2]===1));
 });
 
+test('a complete linked pass skips field checks and survives overrides, nested draws and interrupted passes', () => {
+  let checks = 0;
+  const uploaded = {}, program = {}, values = {viewMatrix:1, afLamps:2, afShadowClip:3, modelMatrix:4};
+  const layout = Object.keys(values).map(name => {
+    let prior;
+    return {name, perFrame:name !== 'modelMatrix',
+      get token(){ checks++; return prior; }, set token(value){ prior = value; },
+      write(value){
+        if (value === -1) throw Error('interrupted');
+        uploaded[name] = value;
+      }};
+  });
+  const bind = custom => linkProgramInputs(layout,custom,{},values,program);
+  const main = bind({}), sibling = bind({}), override = bind({afLamps:{value:99}});
+  const token = {};
+  main(values,token);
+  checks = 0;
+  values.modelMatrix++;
+  sibling(values,token);
+  assert.deepEqual(uploaded,values);
+  assert.equal(checks,0);
+  override(values,token);
+  assert.equal(uploaded.afLamps,99);
+  main(values,token);
+  assert.deepEqual(uploaded,values);
+  const nested = {...values,viewMatrix:5,afLamps:6,afShadowClip:7};
+  sibling(nested,{});
+  assert.deepEqual(uploaded,nested);
+  main(values,token);
+  assert.deepEqual(uploaded,values);
+  assert.throws(()=>sibling({...nested,afShadowClip:-1},{}),/interrupted/);
+  main(values,token);
+  assert.deepEqual(uploaded,values);
+  // Reused pass storage can receive a missing field later, even within one pass.
+  const next = {};
+  Object.assign(values,nested,{afShadowClip:null});
+  main(values,next);
+  assert.equal(uploaded.afLamps,6);
+  values.afShadowClip = 8;
+  sibling(values,next);
+  assert.deepEqual(uploaded,values);
+});
+
+test('polygon offset follows material edits, depth draws and context state resets', () => {
+  const offsets = [], gl = {enable(){},disable(){},depthMask(){},colorMask(){},cullFace(){},
+    useProgram(){},frontFace(){},polygonOffset(factor,units){ offsets.push([factor,units]); }};
+  const renderer = {getContext:()=>gl, state:{}, stream:{draw(){}}};
+  const object = {matrixWorld:new Matrix4()}, frame = {u:{},token:{}};
+  const material = new MeshStandardMaterial({polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:1});
+  const link = depth => linkDrawFiber(renderer,{program:{}},[],{},material,frame.u,depth);
+  const main = link(false), shadow = link(true);
+  main(frame,object);
+  main(frame,object);
+  material.polygonOffsetFactor = -1;
+  shadow(frame,object);
+  material.polygonOffset = false;
+  main(frame,object);
+  material.polygonOffset = true;
+  material.polygonOffsetUnits = 4;
+  main(frame,object);
+  renderer.state = {};
+  main(frame,object);
+  assert.deepEqual(offsets,[[2,1],[-1,1],[-1,4],[-1,4]]);
+});
+
 function matrixFixture(size = 1) {
   const calls = [];
   const record = (location, transpose, data) => {
@@ -81,6 +146,21 @@ function matrixFixture(size = 1) {
   };
   return { calls, inputs: reflectGPUInputs(gl, {}, {}) };
 }
+
+test('matrix change hints never hide earlier, later or simultaneous changes', () => {
+  const {calls,inputs} = matrixFixture();
+  for (const [i,length] of [9,16].entries()) {
+    const {write} = inputs[i], data = new Array(length).fill(0);
+    for (const slots of [[0],[length-4],[length-4],[length-1],[0],[0,3,length-1]]) {
+      for (const slot of slots) data[slot]++;
+      const before = calls.length;
+      write(data);
+      write(data);
+      assert.equal(calls.length,before+1);
+      assert.deepEqual(calls.at(-1).values,data);
+    }
+  }
+});
 
 test('ordinary matrices reuse typed upload storage and compare the original double precision components', () => {
   const { calls, inputs } = matrixFixture();

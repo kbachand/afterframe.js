@@ -121,24 +121,36 @@ export function createFiber(timeline, slots) {
 // Locations, vector snapshots and texture units are shared by the program.
 // Each variant holds its own cells. Per-pass uniforms remember which pass
 // last supplied them, even if an intervening material overrides one.
-export function linkProgramInputs(uniforms, custom, material, initial) {
+export function linkProgramInputs(uniforms, custom, material, initial, program) {
   const pass = [], draw = [], local = [], cells = [], samplers = [];
+  let wholePass = true;
   for (const input of uniforms) {
     const {name, texture, perFrame} = input;
     const supplied = Object.hasOwn(custom, name);
     if (texture) {
       samplers.push({name, write:input.write, source:supplied ? custom : Object.hasOwn(initial, name) ? null : material, supplied});
-    } else if (supplied) cells.push(input);
-    else if (perFrame) pass.push(input);
+    } else if (supplied) {
+      cells.push(input);
+      if (perFrame) wholePass = false;
+    } else if (perFrame) pass.push(input);
     else if (Object.hasOwn(initial, name)) draw.push(input);
     else local.push(input);
   }
   return (values, token, batch) => {
-    for (let i = 0; i < pass.length; i++) {
-      const field = pass[i];
-      if (field.token === token) continue;
-      const value = values[field.name];
-      if (value != null) { field.write(value); field.token = token; }
+    // A complete pass belongs to the linked program, shared across materials.
+    // Invalidate before writing so a nested pass or a failed upload can't
+    // leave an older pass marked complete. Sparse passes retry missing fields.
+    if (pass.length && (!token || program?.passToken !== token)) {
+      if (program) program.passToken = null;
+      let complete = wholePass;
+      for (let i = 0; i < pass.length; i++) {
+        const field = pass[i];
+        if (field.token === token) continue;
+        const value = values[field.name];
+        if (value != null) { field.write(value); field.token = token; }
+        else complete = false;
+      }
+      if (program && complete) program.passToken = token;
     }
     for (let i = 0; i < draw.length; i++) {
       const field = draw[i], value = values[field.name];
@@ -152,7 +164,10 @@ export function linkProgramInputs(uniforms, custom, material, initial) {
       const field = cells[i], name = field.name;
       // A surface may replace the entire uniform cell between draws.
       const value = custom[name]?.value ?? values[name] ?? material[name];
-      if (field.perFrame) field.token = null;
+      if (field.perFrame) {
+        if (program) program.passToken = null;
+        field.token = null;
+      }
       if (value != null) field.write(value);
     }
     for (let i = 0; i < samplers.length; i++) {
@@ -245,19 +260,25 @@ export function reflectGPUInputs(gl,p,tex){
         // Keep comparisons at source precision. Only the final WebGL call
         // needs float32, and each linked input can reuse its staging buffer.
         const staging=new Float32Array(snapshot.length);
+        let changed=0;
         write=v=>{
           const values=v.elements??v,n=snapshot.length;
-          for(let j=0;j<n;j++)if(snapshot[j]!==values[j]){
-            if(Array.isArray(values)&&values.length===n){
-              // Read the source once into both precisions. Repack the full
-              // matrix since the preceding upload may have used a typed view.
-              for(let k=0;k<n;k++)staging[k]=snapshot[k]=values[k];
-              upload(staging);
-            }else{
-              snapshot.set(values);
-              upload(v);
-            }
-            return;
+          // Neighbors often differ first in the translation column. A change
+          // in the same slot proves a new upload is needed, never equality.
+          if(snapshot[changed]===values[changed]){
+            let j=0;
+            while(j<n&&snapshot[j]===values[j])j++;
+            if(j===n)return;
+            changed=j;
+          }
+          if(Array.isArray(values)&&values.length===n){
+            // Repack the full matrix since the preceding upload may have
+            // used a typed view or changed multiple columns.
+            for(let k=0;k<n;k++)staging[k]=snapshot[k]=values[k];
+            upload(staging);
+          }else{
+            snapshot.set(values);
+            upload(v);
           }
         };
       }
@@ -295,14 +316,17 @@ function bindMaterial(gl,m,o,depth,state){
     state.offset=m.polygonOffset;
     if(m.polygonOffset)gl.enable(gl.POLYGON_OFFSET_FILL);else gl.disable(gl.POLYGON_OFFSET_FILL);
   }
-  if(m.polygonOffset)gl.polygonOffset(m.polygonOffsetFactor,m.polygonOffsetUnits);
+  if(m.polygonOffset && (state.offsetFactor!==m.polygonOffsetFactor || state.offsetUnits!==m.polygonOffsetUnits)){
+    gl.polygonOffset(m.polygonOffsetFactor,m.polygonOffsetUnits);
+    state.offsetFactor=m.polygonOffsetFactor;state.offsetUnits=m.polygonOffsetUnits;
+  }
 }
 
 // A submission belongs to one context, linked variant and material. VAOs,
 // targets and texture storage remain owned by their corresponding stores.
 export function linkDrawFiber(renderer, program, inputs, custom, material, initial, depth, opaque = false) {
   const gl = renderer.getContext();
-  const bind = linkProgramInputs(inputs, custom, material, initial);
+  const bind = linkProgramInputs(inputs, custom, material, initial, program);
   return (frame, object, mode, offset, count, indexType, instances) => {
     const state = renderer.state;
     if (state.program !== program) {

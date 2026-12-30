@@ -163,6 +163,26 @@ The application controls frame scheduling. The scene graph does not automaticall
 
 Inspect `renderer.info.render.calls` and `renderer.info.render.triangles` immediately after a frame. The default counters reset on each render. `renderer.info.memory` counts cached geometry and texture objects. `renderer.profile.gpuTimer` and `renderer.profile.floatColor` indicate optional capabilities. Neither is required for this demo. Readback and GPU timing queries belong in diagnostics, outside the animation loop.
 
+## Round geometry and studio highlights
+
+For smooth, untextured objects, import `IcosphereGeometry` from the scene graph module. Adjacent faces share positions and unit normals across the entire surface. Use `SphereGeometry` when the material needs UV coordinates.
+
+```js
+const geometry = new IcosphereGeometry(.44, 2)
+const brass = new MeshPhysicalMaterial({ metalness: .9, roughness: .16, specularAA: true })
+const marker = new Mesh(geometry, brass)
+const lamp = new PointLight(0xffedd5, 4, 8)
+lamp.position.set(1, 2, 1)
+lamp.sourceRadius = .1
+scene.add(marker, lamp)
+```
+
+`IcosphereGeometry(radius = 1, subdivisions = 2)` accepts a positive finite radius and an integer level from 0 through 8. Level n has `10 × 4ⁿ + 2` vertices and `20 × 4ⁿ` triangles. Level 2 uses 162 vertices and 320 triangles. Reuse the mesh geometry across instances.
+
+`PointLight.sourceRadius` defaults to zero. A positive finite radius in world units broadens a glossy reflection according to the apparent size of the emitter. Diffuse falloff, light range and shadow edges stay the same. The first light with a radius enables a shader variant. Adjusting its radius above zero reuses that variant.
+
+Enable `specularAA` on smooth physical materials to filter small highlights from direct lights and the studio softbox. The filter uses screen-space normal variation in the material pass and requires no extra render target.
+
 ## Reuse opaque color for refraction
 
 When a scene already renders into a full-size linear HDR target, glass and water can read a snapshot of that pass. The renderer draws opaque meshes once, copies color, then draws transmitting and transparent surfaces against the original depth. Present the target with your usual output pass.

@@ -214,7 +214,14 @@ export class DirectionalLight extends Light {
   constructor(c,i){super('DirectionalLight',c,i);this.target=new Object3D();this.position.y=1;this.shadows(new OrthographicCamera(-5,5,5,-5,.5,500));}
 }
 export class PointLight extends Light {
-  constructor(c,i,distance=0,decay=2){super('PointLight',c,i);this.distance=distance;this.decay=decay;this.shadows(new PerspectiveCamera(90,1,.5,500));}
+  constructor(c,i,distance=0,decay=2){super('PointLight',c,i);this.distance=distance;this.decay=decay;this.sourceRadius=0;this.shadows(new PerspectiveCamera(90,1,.5,500));}
+  copy(node,recursive){
+    super.copy(node,recursive);
+    this.color.copy(node.color);
+    this.intensity=node.intensity;this.distance=node.distance;this.decay=node.decay;
+    this.sourceRadius=node.sourceRadius;
+    return this;
+  }
 }
 export class SpotLight extends PointLight {
   constructor(c,i,d,a=Math.PI/3,p=0,e=2){super(c,i,d,e);this.type='SpotLight';this.isSpotLight=true;this.isPointLight=false;this.target=new Object3D();this.angle=a;this.penumbra=p;this.position.y=1;}
