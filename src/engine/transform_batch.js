@@ -40,7 +40,8 @@ function canAdopt(objects) {
   const seen = new Set();
   for (const {geometry} of objects) {
     const index = geometry.index.array.buffer;
-    if (seen.has(index)) return false;
+    if (!(index instanceof ArrayBuffer) || index.resizable || seen.has(index) ||
+        geometry.index.array.byteLength !== index.byteLength) return false;
     seen.add(index);
     for (const a of Object.values(geometry.attributes)) {
       const {array} = a;
@@ -58,6 +59,7 @@ function canAdopt(objects) {
 // The original objects stay in the graph for picking, culling and shadows.
 // Only contiguous runs after the renderer's regular opaque sort can coalesce.
 export function registerTransformBatch(registry, objects, {groupOpaque = false, adoptVertices = false} = {}) {
+  if (typeof adoptVertices !== 'boolean') return null;
   if (!Array.isArray(objects) || objects.length < 2 || objects.length > TRANSFORM_SLOTS ||
       new Set(objects).size !== objects.length) return null;
   const material = objects[0]?.material;

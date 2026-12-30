@@ -99,6 +99,12 @@ test('owned vertices use disjoint views and retain editable local geometry after
 });
 
 test('ownership rejects overlapping, shared and read-only streams atomically', () => {
+  const {renderer, meshes} = fixture();
+  assert.equal(renderer.batchMeshes(meshes, {adoptVertices:'false'}), null);
+  const {index} = meshes[0].geometry;
+  index.array = new Uint16Array(new SharedArrayBuffer(index.array.byteLength));
+  assert.equal(renderer.batchMeshes(meshes, {adoptVertices:true}), null);
+  assert.equal(renderer.batches.size, 0);
   for (const change of [
     (a,b) => {b.normal.array = a.normal.array;},
     (_,b) => {b.normal.array = new Float32Array(b.normal.array.length+1).subarray(1);},
