@@ -15,7 +15,7 @@ class Material extends EventDispatcher {
     Object.assign(this,{type,name:'',version:0,color:new Color(0xffffff),emissive:new Color(0),emissiveIntensity:1,
       transparent:false,opacity:1,alphaTest:0,side:K.FrontSide,shadowSide:null,roughness:1,metalness:0,
       depthWrite:true,depthTest:true,colorWrite:true,visible:true,vertexColors:false,flatShading:false,
-      solidCoverage:false,depthPrepass:false,boundedLights:false,sharedBRDF:false,
+      solidCoverage:false,depthPrepass:false,boundedLights:false,sharedBRDF:false,specularAA:false,
       blending:K.NormalBlending,blendingEnabled:true,toneMapped:true,fog:true,polygonOffset:false,
       polygonOffsetFactor:0,polygonOffsetUnits:0,wireframe:false,normalScale:new Vector2(1,1),bumpScale:1,
       clearcoat:0,clearcoatRoughness:0,transmission:0,thickness:0,ior:1.5,envMapIntensity:1,
@@ -101,11 +101,12 @@ export class WebGLRenderTarget extends EventDispatcher {
     super();this.isWebGLRenderTarget=true;this.isRenderTarget=true;this.width=width;this.height=height;
     this.samples=opts.samples??0;this.depthBuffer=opts.depthBuffer??true;this.stencilBuffer=opts.stencilBuffer??false;
     this.depthTexture=opts.depthTexture??null;
+    this.reuseOpaque=opts.reuseOpaque===true;
     this.texture=new Texture({width,height});this.texture.isRenderTargetTexture=true;
     this.texture.flipY=false;this.texture.generateMipmaps=false;this.texture.minFilter=K.LinearFilter;
     for(const key of ['type','format','colorSpace','minFilter','magFilter','generateMipmaps'])if(opts[key]!==undefined)this.texture[key]=opts[key];
   }
   setSize(w,h){if(w===this.width&&h===this.height)return;this.dispose();this.width=w;this.height=h;this.texture.image={width:w,height:h};if(this.depthTexture)this.depthTexture.image={width:w,height:h};}
-  clone(){return new WebGLRenderTarget(this.width,this.height,{...this.texture,depthBuffer:this.depthBuffer,stencilBuffer:this.stencilBuffer,samples:this.samples});}
+  clone(){return new WebGLRenderTarget(this.width,this.height,{...this.texture,depthBuffer:this.depthBuffer,stencilBuffer:this.stencilBuffer,samples:this.samples,reuseOpaque:this.reuseOpaque});}
   dispose(){this.dispatchEvent({type:'dispose'});}
 }

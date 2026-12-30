@@ -23,28 +23,79 @@ function info(){
     reset(){const r=this.render;r.calls=r.triangles=r.points=r.lines=r.prepassCalls=r.prepassTriangles=0;}};
 }
 function matrix(texture){if(!texture)return identity;if(texture.matrixAutoUpdate)texture.updateMatrix();return texture.matrix;}
-function orderOpaque(a,b){return a.o.renderOrder-b.o.renderOrder||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
-function orderAlpha(a,b){return a.o.renderOrder-b.o.renderOrder||b.z-a.z||a.o.id-b.o.id;}
+// A glass hook can switch targets and resolve partially drawn glass over
+// the MSAA color snapshot. Keep a separate render for these custom passes.
+function hasRenderHook({o}){
+  return o.onBeforeRender!==Mesh.prototype.onBeforeRender || o.onAfterRender!==Mesh.prototype.onAfterRender;
+}
+function orderOpaque(a,b){return a.priority-b.priority||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
+function orderAlpha(a,b){return a.priority-b.priority||b.z-a.z||a.o.id-b.o.id;}
+const MAX_POOLED_ITEMS=4096;
+function rememberOrder(items,order){
+  order.length=items.length;
+  for(let i=0;i<items.length;i++)order[i]=items[i].slot;
+  return items;
+}
 // Reuse render records across frames without retaining meshes or materials.
 // Nested renders borrow their own lists until the outer pass has finished.
 class RenderList {
   opaque=[];glass=[];alpha=[];items=[];count=0;
+  opaqueOrder=[];alphaOrder=[];shadowOrder=[];spare=[];
   push(o,m,group,z,shadow,batches){
     if(!m?.visible)return;
     const target=shadow?this.opaque:m.transmission>0?this.glass:m.transparent?this.alpha:this.opaque;
-    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0};
-    item.o=o;item.m=m;item.group=group;item.z=z;
+    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0,slot:0,priority:0};
+    item.o=o;item.m=m;item.group=group;item.z=z;item.slot=target.length;
     item.cluster=batches?.size&&target===this.opaque&&!group?opaqueGroupKey(batches,o,m):0;
     target.push(item);
+  }
+  // Retain only a permutation of traversal slots. Every comparison reads
+  // this pass's objects, depths and batch keys. Repair a few crossings with
+  // insertion sort, falling back to the original list after O(n) shifts.
+  ordered(items,order,compare){
+    const n=items.length;
+    let reusable=n<=MAX_POOLED_ITEMS;
+    // Sample the primary key once after traversal, including for a full sort.
+    // Nonfinite keys can make the comparator nontransitive. Always use the
+    // browser's stable sort from traversal order in that case.
+    for(let i=0;i<n;i++){
+      const item=items[i];
+      item.priority=item.o.renderOrder;
+      if(!Number.isFinite(item.z)||!Number.isFinite(item.priority)||
+         !Number.isFinite(item.o.id)||!Number.isFinite(item.m.id))reusable=false;
+    }
+    if(!reusable)return items.sort(compare);
+    if(order.length!==n)return rememberOrder(items.sort(compare),order);
+    const sorted=this.spare;
+    sorted.length=n;
+    let shifts=0;
+    for(let i=0;i<n;i++){
+      const item=items[order[i]];
+      let j=i;
+      while(j){
+        const previous=sorted[j-1],difference=compare(previous,item);
+        // Ties, including groups of one mesh, follow this pass's traversal.
+        if(difference<0||(!difference&&previous.slot<item.slot))break;
+        // One shift per item examined, plus a small allowance for an early
+        // cluster of crossings. Abandon shuffled lists near the start.
+        if(++shifts>i+16)return rememberOrder(items.sort(compare),order);
+        sorted[j]=previous;
+        j--;
+      }
+      sorted[j]=item;
+    }
+    this.spare=items;
+    return shifts?rememberOrder(sorted,order):sorted;
   }
   clear(){
     for(let i=0;i<this.count;i++){
       const item=this.items[i];
       item.o=item.m=item.group=null;
+      item.priority=0;
     }
-    this.opaque.length=this.glass.length=this.alpha.length=this.count=0;
+    this.opaque.length=this.glass.length=this.alpha.length=this.spare.length=this.count=0;
     // Avoid keeping a large pool after a one-off scene.
-    if(this.items.length>4096)this.items.length=4096;
+    if(this.items.length>MAX_POOLED_ITEMS)this.items.length=MAX_POOLED_ITEMS;
   }
 }
 function frameList(list,scene,camera,shadow=false,batches=null,renderer=null,scratch=null){
@@ -62,8 +113,8 @@ function frameList(list,scene,camera,shadow=false,batches=null,renderer=null,scr
   let frame;
   if(renderer)frame=collectLighting(scene,camera,renderer,visit,scratch);
   else scene.traverseVisible(visit);
-  if(list.opaque.length>1)list.opaque.sort(orderOpaque);
-  if(list.alpha.length>1)list.alpha.sort(orderAlpha);
+  if(list.opaque.length>1)list.opaque=list.ordered(list.opaque,shadow?list.shadowOrder:list.opaqueOrder,orderOpaque);
+  if(list.alpha.length>1)list.alpha=list.ordered(list.alpha,list.alphaOrder,orderAlpha);
   return frame;
 }
 function depthOf(o,m,cache){
@@ -428,16 +479,25 @@ export class AfterframeRenderer {
       const target=this.activeTarget;
       const w=target?.width??this.gl.drawingBufferWidth,h=target?.height??this.gl.drawingBufferHeight;
       const scale=Math.min(1,(this.profile.compact?768:1536)/Math.max(w,h));
-      this.capture??=new WebGLRenderTarget(1,1,{type:HalfFloatType});
-      this.capture.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
-      try{
-        this.setRenderTarget(this.capture);const linear=collectLighting(scene,camera,this);
-        for(const k of ['directionalShadowMap','afShadowClip','afShadowSettings'])linear.u[k]=frame.u[k];
-        drawOpaque(linear);
-      }finally{this.setRenderTarget(target);}
-      frame.u.afOpaque=this.capture.texture;frame.u.afViewport=new Vector2(w,h);
-    }
-    drawOpaque(frame);
+      if(scale===1&&this.textures.canCapture(target)&&!glass.some(hasRenderHook)){
+        // A full-size linear target already has the exact camera and shading
+        // needed by transmission. Keep all depth tests in the main pass.
+        this.opaqueCopy??=new WebGLRenderTarget(1,1,{type:HalfFloatType,depthBuffer:false});
+        drawOpaque(frame);
+        frame.u.afOpaque=this.textures.captureColor(target,this.opaqueCopy);
+      }else{
+        this.capture??=new WebGLRenderTarget(1,1,{type:HalfFloatType});
+        this.capture.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
+        try{
+          this.setRenderTarget(this.capture);const linear=collectLighting(scene,camera,this);
+          for(const k of ['directionalShadowMap','afShadowClip','afShadowSettings'])linear.u[k]=frame.u[k];
+          drawOpaque(linear);
+        }finally{this.setRenderTarget(target);}
+        frame.u.afOpaque=this.capture.texture;
+        drawOpaque(frame);
+      }
+      frame.u.afViewport=new Vector2(w,h);
+    }else drawOpaque(frame);
     for(const item of glass)this.submit(item,scene,camera,frame);
     drawList(alpha,frame,false);
     this.enableWrites();
@@ -455,6 +515,6 @@ export class AfterframeRenderer {
     this.domElement.removeEventListener('webglcontextrestored',this.onRestore);
     for(const batch of this.instanceBatches.values())batch.dispose();
     for(const entry of this.batches.values())entry.batch.dispose();
-    this.capture?.dispose();this.background?.o.geometry.dispose();this.background?.m.dispose();if(!this.lost)this.release();
+    this.capture?.dispose();this.opaqueCopy?.dispose();this.background?.o.geometry.dispose();this.background?.m.dispose();if(!this.lost)this.release();
   }
 }

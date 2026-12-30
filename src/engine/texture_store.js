@@ -1,6 +1,6 @@
 import {
   ClampToEdgeWrapping, RepeatWrapping, MirroredRepeatWrapping, NearestFilter,
-  LinearMipmapLinearFilter, HalfFloatType, SRGBColorSpace
+  LinearFilter, LinearMipmapLinearFilter, HalfFloatType, SRGBColorSpace
 } from './constants.js';
 
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
@@ -196,7 +196,7 @@ export function createTextureStore(gl, info, limits = null) {
     // RGBA8 attachment would cost another 64 MiB for a 4096² atlas.
     const depthOnly = target.depthOnly === true && !!target.depthTexture;
     const samples = depthOnly ? 0 : samplesFor(target.samples, color, depth);
-    const record = { target, width, height, frames: [], buffers: [], images: [],
+    const record = { target, width, height, color, depth, frames: [], buffers: [], images: [],
       release: () => removeTarget(target) };
     targets.set(target, record);
     target.addEventListener('dispose', record.release);
@@ -262,6 +262,35 @@ export function createTextureStore(gl, info, limits = null) {
     }
     return record;
   }
+  // The glass pass needs a separate, sampleable linear image, never the
+  // attachment being written. MSAA already owns one for its final resolve.
+  function canCapture(target) {
+    if (!target?.reuseOpaque || current?.target !== target || target.depthOnly ||
+        current.width !== target.width || current.height !== target.height ||
+        !current.depth || current.color !== gl.RGBA16F || !gl.blitFramebuffer) return false;
+    const t = target.texture;
+    return !t.generateMipmaps && t.minFilter === LinearFilter && t.magFilter === LinearFilter &&
+      t.wrapS === ClampToEdgeWrapping && t.wrapT === ClampToEdgeWrapping;
+  }
+  function captureColor(target, scratch) {
+    if (current?.target !== target) throw new Error('Opaque pass changed render target');
+    const {draw, resolved, width, height} = current;
+    try {
+      let destination = resolved, texture = target.texture;
+      if (draw === resolved) {
+        scratch.setSize(width, height);
+        destination = (targets.get(scratch) ?? allocate(scratch)).draw;
+        texture = scratch.texture;
+      }
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, draw);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, destination);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      return texture;
+    } finally {
+      // Keep the original depth and samples for glass and transparency.
+      gl.bindFramebuffer(fb, draw);
+    }
+  }
   function resolve(record) {
     const { draw, resolved, width, height, target } = record;
     if (draw !== resolved) {
@@ -310,5 +339,5 @@ export function createTextureStore(gl, info, limits = null) {
     if (stamp) allocation.shadowStamp = stamp;
     return allocation.shadowStamp;
   }
-  return { bind, target, shadowStamp, dispose, invalidateBindings, maxAnisotropy: maxAniso };
+  return { bind, target, canCapture, captureColor, shadowStamp, dispose, invalidateBindings, maxAnisotropy: maxAniso };
 }

@@ -61,6 +61,9 @@ const lightLoop = `
   material.viewCos=max(.0005,dot(geometryNormal,geometryViewDir));
   float afAlpha=max(.003,material.rough*material.rough);
   material.alpha2=afAlpha*afAlpha;
+  #ifdef AF_SPECULAR_AA
+    material.alpha2=min(1.,material.alpha2+afNormalVariance);
+  #endif
   material.viewMask=sqrt(material.viewCos*material.viewCos*(1.-material.alpha2)+material.alpha2);
 #endif
 #if NUM_DIR_LIGHTS > 0
@@ -161,6 +164,9 @@ uniform sampler2D afOpaque;
 uniform vec2 afViewport;
 #endif
 void getDirectionalLightInfo(AfLight source,out AfLight light){light=source;}
+#ifdef AF_SPECULAR_AA
+float afNormalVariance=0.;
+#endif
 // GGX with a correlated Smith masking term and Schlick Fresnel.
 void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout AfResponse sum){
   vec3 l=light.direction;
@@ -175,10 +181,23 @@ void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout 
   #else
     // Extensions may supply different normals and surfaces for every light.
     float nv=max(.0005,dot(n,v)),a=max(.003,s.rough*s.rough),a2=a*a;
+    #ifdef AF_SPECULAR_AA
+      a2=min(1.,a2+afNormalVariance);
+    #endif
     float viewMask=sqrt(nv*nv*(1.-a2)+a2);
   #endif
   float k=(nh*a2-nh)*nh+1.;
-  float d=a2/max(.0000001,PI*k*k);
+  #ifdef AF_SPECULAR_AA
+    // The stock denominator clips mirror-like peaks below this width.
+    // Widen that floor too, keeping only the fraction of the added lobe
+    // supported by the original peak. Otherwise a distant glint can brighten.
+    const float afFloor=sqrt(.0000001/PI);
+    float clipped=max(0.,1.-(a2-afNormalVariance)/afFloor);
+    float width=max(k,afFloor+afNormalVariance);
+    float d=(a2-afNormalVariance*clipped*clipped)/(PI*width*width);
+  #else
+    float d=a2/max(.0000001,PI*k*k);
+  #endif
   float g=.5/max(.0001,nl*viewMask+nv*sqrt(nl*nl*(1.-a2)+a2));
   vec3 f=mix(s.f0,vec3(1.),pow(1.-vh,5.));
   vec3 incoming=light.color*nl;
@@ -186,6 +205,14 @@ void RE_Direct(AfLight light,vec3 pos,vec3 n,vec3 v,vec3 coat,AfSurface s,inout 
   sum.directSpecular+=incoming*f*d*g;
 }
 void main(){
+  #ifdef AF_SPECULAR_AA
+    // Differentiate before cutouts and normal maps. Taking derivatives of
+    // the bump-mapped normal would require undefined second derivatives.
+    vec3 afSmoothNormal=normalize(afNormal);
+    vec3 afNX=dFdx(afSmoothNormal),afNY=dFdy(afSmoothNormal);
+    // Twice the variance across a unit box filter, bounded at grazing angles.
+    afNormalVariance=min(.0625,(dot(afNX,afNX)+dot(afNY,afNY))*(1./6.));
+  #endif
   vec2 vMapUv=(afMapMatrix*vec3(vUv,1.)).xy;
   vec2 vBumpMapUv=(afBumpMatrix*vec3(vUv,1.)).xy;
   vec2 vRoughnessMapUv=vMapUv;
