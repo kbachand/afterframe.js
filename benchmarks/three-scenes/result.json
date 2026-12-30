@@ -1,0 +1,785 @@
+{
+  "manifest": {
+    "date": "2026-12-30T01:50:11.292Z",
+    "node": "v22.0.0",
+    "platform": "win32",
+    "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+    "channel": "msedge",
+    "browser": "159.0.4402.78",
+    "playwright": "1.66.1",
+    "three": "0.188.0",
+    "inputsSHA256": "d02e5a375c4d45232913083c25501f8974144a1089e6044e99232d7f43f66bda",
+    "options": {
+      "width": 960,
+      "height": 540,
+      "warmup": 36,
+      "frames": 120,
+      "queries": 36,
+      "rounds": 4
+    },
+    "renderer": "WebKit WebGL"
+  },
+  "images": {
+    "retained": [
+      {
+        "step": 0,
+        "calls": 512,
+        "transparent": 128,
+        "triangles": 86016,
+        "bytes": 0,
+        "covered": 291779,
+        "hash": "7016eafba6981983cdc0695c5a9cb7cdb562dd5a6b1ac0d18d8901d4a71849d1"
+      },
+      {
+        "step": 37,
+        "calls": 512,
+        "transparent": 128,
+        "triangles": 86016,
+        "bytes": 0,
+        "covered": 291501,
+        "hash": "08e22acb8e7540bfaac9e571b0f6568c88b76934434ba89ef8114fd7014fa741"
+      },
+      {
+        "step": 89,
+        "calls": 512,
+        "transparent": 128,
+        "triangles": 86016,
+        "bytes": 0,
+        "covered": 298630,
+        "hash": "323716757892ea2f0605c0cc8146c69984383768d5a15339a760f240eccca4aa"
+      }
+    ],
+    "moving": [
+      {
+        "step": 0,
+        "calls": 512,
+        "transparent": 0,
+        "triangles": 86016,
+        "bytes": 0,
+        "covered": 291779,
+        "hash": "3b39471c26abb381248497baeec7b98fdb9c7a7cf63297a2503899d4d579fd14"
+      },
+      {
+        "step": 37,
+        "calls": 512,
+        "transparent": 0,
+        "triangles": 86016,
+        "bytes": 0,
+        "covered": 291922,
+        "hash": "2408ae46d45ad8576e4ec24c0602cd376395832a34d5a9a20b54eede6d2fb324"
+      },
+      {
+        "step": 89,
+        "calls": 512,
+        "transparent": 0,
+        "triangles": 86016,
+        "bytes": 0,
+        "covered": 297927,
+        "hash": "e14353c23f3f103e179c76c725aaf27c328e0a3efa64a89fd093ab750928a1fe"
+      }
+    ],
+    "instanced": [
+      {
+        "step": 0,
+        "calls": 1,
+        "transparent": 0,
+        "triangles": 86016,
+        "bytes": 32768,
+        "covered": 291779,
+        "hash": "3b39471c26abb381248497baeec7b98fdb9c7a7cf63297a2503899d4d579fd14"
+      },
+      {
+        "step": 37,
+        "calls": 1,
+        "transparent": 0,
+        "triangles": 86016,
+        "bytes": 32768,
+        "covered": 291922,
+        "hash": "2408ae46d45ad8576e4ec24c0602cd376395832a34d5a9a20b54eede6d2fb324"
+      },
+      {
+        "step": 89,
+        "calls": 1,
+        "transparent": 0,
+        "triangles": 86016,
+        "bytes": 32768,
+        "covered": 297927,
+        "hash": "e14353c23f3f103e179c76c725aaf27c328e0a3efa64a89fd093ab750928a1fe"
+      }
+    ]
+  },
+  "rows": [
+    {
+      "round": 1,
+      "mode": "retained",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.74,
+        "p95": 1.105
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.75,
+        "p95": 1.115
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.745
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.053248,
+        "p95": 0.34304
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 1,
+      "mode": "retained",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.93,
+        "p95": 1.375
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.94,
+        "p95": 1.385
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.73
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.227328,
+        "p95": 0.65536
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 1,
+      "mode": "moving",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.795,
+        "p95": 1.205
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.035,
+        "p95": 1.48
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.73
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.326656,
+        "p95": 0.33792
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 1,
+      "mode": "moving",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.785,
+        "p95": 1.33
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1,
+        "p95": 1.6
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.735
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.329728,
+        "p95": 0.34304
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 1,
+      "mode": "instanced",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.105,
+        "p95": 0.16
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.315,
+        "p95": 0.43
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.74
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.229376,
+        "p95": 0.241664
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 1,
+      "mode": "instanced",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.125,
+        "p95": 0.215
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.35,
+        "p95": 0.46
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.74
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.229376,
+        "p95": 0.239616
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "mode": "retained",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 1.025,
+        "p95": 1.575
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.035,
+        "p95": 1.585
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.735
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.336896,
+        "p95": 0.350208
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "mode": "retained",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.88,
+        "p95": 1.12
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.895,
+        "p95": 1.14
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.73
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.331776,
+        "p95": 0.344064
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "mode": "moving",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.835,
+        "p95": 1.555
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.06,
+        "p95": 1.86
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.715
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.323648,
+        "p95": 0.338944
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "mode": "moving",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.825,
+        "p95": 1.145
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.045,
+        "p95": 1.39
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.75
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.3328,
+        "p95": 0.346112
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "mode": "instanced",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.135,
+        "p95": 0.205
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.36,
+        "p95": 0.46
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.725
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.227328,
+        "p95": 0.236544
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 2,
+      "mode": "instanced",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.1,
+        "p95": 0.17
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.32,
+        "p95": 0.455
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.73
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.226304,
+        "p95": 0.242688
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "mode": "retained",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.895,
+        "p95": 1.18
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.9,
+        "p95": 1.205
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.74
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.33792,
+        "p95": 0.362496
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "mode": "retained",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 1.02,
+        "p95": 1.555
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.035,
+        "p95": 1.565
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.735
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.330752,
+        "p95": 0.346112
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "mode": "moving",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.84,
+        "p95": 1.32
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.065,
+        "p95": 1.6
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.735
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.328704,
+        "p95": 0.450592
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "mode": "moving",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.815,
+        "p95": 1.475
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.07,
+        "p95": 1.82
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.72
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.324608,
+        "p95": 0.405504
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "mode": "instanced",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.115,
+        "p95": 0.17
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.325,
+        "p95": 0.465
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.725
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.229376,
+        "p95": 0.239616
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 3,
+      "mode": "instanced",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.14,
+        "p95": 0.2
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.325,
+        "p95": 0.475
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.66,
+        "p95": 16.74
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.229376,
+        "p95": 0.239616
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 4,
+      "mode": "retained",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 1.115,
+        "p95": 1.645
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.125,
+        "p95": 1.655
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.75
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.3328,
+        "p95": 0.344064
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 4,
+      "mode": "retained",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.87,
+        "p95": 1.395
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.88,
+        "p95": 1.41
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.74
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.331776,
+        "p95": 0.342016
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 4,
+      "mode": "moving",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.81,
+        "p95": 1.28
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.055,
+        "p95": 1.575
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.67,
+        "p95": 16.74
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.328704,
+        "p95": 0.33792
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 4,
+      "mode": "moving",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.83,
+        "p95": 1.285
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 1.08,
+        "p95": 1.56
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.75
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.326656,
+        "p95": 0.37376
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 4,
+      "mode": "instanced",
+      "name": "three",
+      "submit": {
+        "n": 120,
+        "median": 0.15,
+        "p95": 0.22
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.375,
+        "p95": 0.485
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.73
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.229376,
+        "p95": 0.237568
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    },
+    {
+      "round": 4,
+      "mode": "instanced",
+      "name": "afterframe",
+      "submit": {
+        "n": 120,
+        "median": 0.13,
+        "p95": 0.175
+      },
+      "poseAndSubmit": {
+        "n": 120,
+        "median": 0.375,
+        "p95": 0.48
+      },
+      "frame": {
+        "n": 120,
+        "median": 16.665,
+        "p95": 16.74
+      },
+      "gpu": {
+        "n": 36,
+        "median": 0.2304,
+        "p95": 0.238592
+      },
+      "supported": true,
+      "dropped": 0,
+      "disjoint": 0
+    }
+  ]
+}
