@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-  AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh, createNodeFiber,
+  AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh, Mesh, createNodeFiber,
   OrthographicCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial
 } from '../src/engine/index.js';
 import {clipPlanes, collectLighting, culled} from '../src/engine/lighting.js';
@@ -59,6 +59,28 @@ function setup(t) {
   t.after(() => renderer.dispose());
   return {gl, renderer, camera, mesh, scene, stats, draw: () => renderer.render(scene, camera)};
 }
+
+test('ordinary siblings reuse a material program while binding distinct vertex layouts', t => {
+  const {gl, renderer, mesh, scene, draw} = setup(t);
+  scene.remove(mesh);
+  const parameter = gl.getProgramParameter;
+  gl.getProgramParameter = (p,k) => k === gl.ACTIVE_ATTRIBUTES ? 1 : parameter.call(gl,p,k);
+  const counts = [];
+  gl.drawElements = (_,count) => counts.push(count);
+  const parts = [1,2,3,4].map(n => new Mesh(new PlaneGeometry(1,1,n,1),mesh.material));
+  parts[3].geometry.setAttribute('color',parts[3].geometry.attributes.normal.clone());
+  scene.add(...parts);
+  draw();
+  counts.length = 0;
+  const prepare = t.mock.method(renderer.programs,'prepare');
+  draw();
+  assert.deepEqual(counts,[6,12,18,24]);
+  assert.equal(prepare.mock.callCount(),2);
+  parts[1].onBeforeRender = () => {};
+  prepare.mock.resetCalls();
+  draw();
+  assert.equal(prepare.mock.callCount(),4);
+});
 
 test('a changing instance stream keeps its bindings while every pose is submitted', t => {
   const {mesh, stats, draw} = setup(t);

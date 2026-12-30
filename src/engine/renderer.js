@@ -316,15 +316,19 @@ export class AfterframeRenderer {
     const reusable=run&&!hooks&&!group&&o.isMesh&&!o.isInstancedMesh&&
       !o.transformBatch&&!o.afTransformSlot&&!o.instanceMatrix&&!o.instanceColor&&!o.isPoints&&!o.isLine;
     let variant,draw;
-    if(reusable&&run.geometry===o.geometry&&run.material===m&&run.version===m.version&&
-       run.receive===o.receiveShadow&&run.wire===m.wireframe){
+    if(reusable&&run.geometry&&run.material===m&&run.version===m.version&&
+       run.receive===o.receiveShadow&&run.wire===m.wireframe&&
+       (run.geometry===o.geometry||!!run.geometry.attributes.color===!!o.geometry.attributes.color)){
       variant=run.variant;
-      draw=run.draw;
-    }else{
+      if(run.geometry===o.geometry)draw=run.draw;
+    }
+    if(!draw){
       if(run)run.geometry=null;
       if(hooks)o.onBeforeRender?.(this,scene,camera,o.geometry,m,group);
       const uploads=this.vertices.uploads;
-      variant=this.programs.prepare(m,o,frame,depth);
+      // Color is the only geometry attribute involved in the program key
+      // for ordinary meshes. Distinct geometries still bind their own VAOs.
+      variant??=this.programs.prepare(m,o,frame,depth);
       variant.inputs??=variant.program.getUniforms();
       draw=this.vertices.bind(o,variant.program.program,m.wireframe&&o.isMesh);
       if(!draw)return;
@@ -490,13 +494,14 @@ export class AfterframeRenderer {
     }
     const drawList=(list,f,transforms)=>{
       const run=meshRun(list);
+      const pass=transforms&&this.batches.size?{}:null;
       for(let i=0;i<list.length;){
         let item=list[i],count=0;
         if(this.instanceBatches.size&&item.o.isInstancedMesh){
           count=prepareInstanceRun(this.instanceBatches,list,i,camera);
           if(count)item=this.instanceBatches.get(item.o).item;
         }else if(transforms&&this.batches.size){
-          count=prepareTransformRun(this.batches,list,i,camera);
+          count=prepareTransformRun(this.batches,list,i,camera,pass);
           if(count)item=this.batches.get(item.o).batch.item;
         }
         this.submit(item,scene,camera,f,false,run);

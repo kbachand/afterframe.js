@@ -250,6 +250,10 @@ After visibility checks and sorting, adjacent compatible parts with the same sha
 
 Budget for a copy of the attributes and indices, a second index list for reordering, one byte per vertex for the slot, and three matrix arrays. The GPU also indexes a transform per vertex. Measure CPU, GPU and memory separately on your target devices. For many copies of one shape, consider `InstancedMesh`.
 
+For freshly generated meshes with exclusively owned buffers, use `renderer.batchMeshes(meshes, {adoptVertices: true})` before the first upload. This replaces each vertex attribute's `array` with a disjoint view of the merged storage. Read and edit through the attribute after registration. Old array references no longer address the live vertices. Never transfer or detach a view's backing buffer. The views remain valid after disposal and can keep the entire allocation alive, so group objects with similar lifetimes.
+
+This option needs writable attributes backed by independent, fixed-length buffers. It keeps local index arrays and rebases them as the draw order changes, saving the second index list. Split runs occupy separate ranges in the merged index buffer. Unchanged runs can reuse those ranges across passes. A scene with frequent crossings may benefit from the default precomputed indices.
+
 The [browser comparison](test/transform-batch.test.mjs) uses three differently shaped meshes. The grouped pass takes one draw instead of three during parent motion. The test checks exact RGBA pixels and triangle counts through motion, culling, ordering changes, edits and disposal. Draw counts alone do not predict frame rate.
 
 ## Reduce shading on overlapping opaque triangles

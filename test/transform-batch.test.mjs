@@ -73,6 +73,81 @@ test('registration is atomic and limits batching to compatible indexed opaque me
   assert.equal(renderer.batchMeshes([a, b]), null);
 });
 
+test('owned vertices use disjoint views and retain editable local geometry after disposal', () => {
+  const {renderer, meshes, run} = fixture();
+  const originals = meshes.map(o => o.geometry.clone());
+  const handle = renderer.batchMeshes(meshes, {adoptVertices:true});
+  assert.ok(handle);
+  const {batch} = renderer.batches.get(meshes[0]), merged = batch.mesh.geometry;
+  for (const [i, mesh] of meshes.entries()) {
+    for (const [key, field] of Object.entries(mesh.geometry.attributes)) {
+      assert.equal(field.array.buffer, merged.attributes[key].array.buffer);
+      assert.deepEqual(field.array, originals[i].attributes[key].array);
+    }
+    assert.equal(renderer.batches.get(mesh).indices, mesh.geometry.index.array);
+    assert.deepEqual(mesh.geometry.index.array, originals[i].index.array);
+  }
+  assert.equal(run(meshes), 3);
+  const first = meshes[0].geometry.attributes.position;
+  first.array.fill(24);
+  first.needsUpdate = true;
+  assert.equal(run(meshes), 0);
+  assert.equal(run(meshes, 1), 2);
+  handle.dispose();
+  assert.equal(first.getX(0), 24);
+  assert.deepEqual(meshes[1].geometry.attributes.position.array, originals[1].attributes.position.array);
+});
+
+test('ownership rejects overlapping, shared and read-only streams atomically', () => {
+  for (const change of [
+    (a,b) => {b.normal.array = a.normal.array;},
+    (_,b) => {b.normal.array = new Float32Array(b.normal.array.length+1).subarray(1);},
+    (_,b) => {Object.freeze(b.uv);},
+    (_,b) => {b.normal.array = new Float32Array(new SharedArrayBuffer(b.normal.array.byteLength));}
+  ]) {
+    const {renderer, meshes} = fixture();
+    const [a, ,b] = meshes.map(o => o.geometry.attributes);
+    const first = a.position.array;
+    change(a,b);
+    assert.equal(renderer.batchMeshes(meshes, {adoptVertices:true}), null);
+    assert.equal(a.position.array, first);
+    assert.equal(renderer.batches.size, 0);
+  }
+});
+
+test('split runs preserve sorted indices and avoid reuploads in a second pass', () => {
+  for (const adoptVertices of [false,true]) {
+    const {renderer, meshes, camera} = fixture(8);
+    const handle = renderer.batchMeshes(meshes, {adoptVertices});
+    const {geometry} = renderer.batches.get(meshes[0]).batch.mesh;
+    const gpu = geometry.index.array.slice();
+    const offsets = meshes.map((_, i) => meshes.slice(0,i).reduce((n,m) => n + m.geometry.attributes.position.count,0));
+    function draw(groups) {
+      const pass = {};
+      let offset = 0;
+      for (const group of groups) {
+        const items = group.map(i => ({o:meshes[i], m:meshes[i].material}));
+        assert.equal(prepareTransformRun(renderer.batches, items, 0, camera, pass), group.length);
+        const expected = group.flatMap(i => Array.from(meshes[i].geometry.index.array, k => k + offsets[i]));
+        assert.equal(geometry.drawRange.start, offset);
+        assert.equal(geometry.drawRange.count, expected.length);
+        for (const {start,count} of geometry.index.updateRanges)
+          gpu.set(geometry.index.array.subarray(start,start+count),start);
+        geometry.index.clearUpdateRanges();
+        assert.deepEqual(Array.from(gpu.slice(offset,offset+expected.length)),expected);
+        offset += expected.length;
+      }
+    }
+    for (const groups of [[[7,0],[5,1,4],[3,6,2]], [[2,3],[0,5]], [[1,4,3],[5,6],[7,0]], [[7,6,0,2],[1,3,5,4]]]) {
+      draw(groups);
+      const version = geometry.index.version;
+      draw(groups);
+      assert.equal(geometry.index.version,version);
+    }
+    handle.dispose();
+  }
+});
+
 test('visible runs preserve triangle order, vertex inputs and independent camera and world transforms', () => {
   const { renderer, meshes, parent, camera, run } = fixture();
   const [a, b, c] = meshes;
@@ -268,7 +343,7 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
         return mesh;
       });
       const [a, b, c] = meshes;
-      let handle = grouped.batchMeshes([c, b, a]);
+      let handle = grouped.batchMeshes([c, b, a], {adoptVertices:true});
       if (!handle) throw Error('Expected a supported transform batch');
       function read(renderer) {
         renderer.render(scene, camera);
