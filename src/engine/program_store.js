@@ -18,7 +18,7 @@ function features(m,o,frame,depth,omitShadow){
   const a=o.geometry?.attributes??{};
   let str='#define NUM_DIR_LIGHTS '+frame.directional.length+'\n#define AF_LOCAL '+frame.local.length+'\n';
   function define(key,condition){if(condition)str+='#define '+key+' 1\n';}
-  if(o.transformBatch)str+='#define AF_TRANSFORM_SLOTS '+TRANSFORM_SLOTS+'\n';
+  if(o.transformBatch)str+='#define AF_TRANSFORM_SLOTS '+(o.transformBatch.capacity??TRANSFORM_SLOTS)+'\n';
   define('USE_INSTANCING',o.isInstancedMesh);define('AF_INSTANCE_COLOR',o.instanceColor);
   define('USE_COLOR',m.vertexColors&&a.color);define('AF_POINTS',o.isPoints);
   define('DOUBLE_SIDED',m.side===DoubleSide);define('FLIP_SIDED',m.side===BackSide);
@@ -116,7 +116,10 @@ export function createPrograms(renderer,tex){
     if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera){
       variants={version:m.version,precompose:m.precomposeCamera,cache:new Map()};cache.set(m,variants);
     }
-    const cached=variants.cache.get(variant);if(cached)return cached;
+    // Keep the wide layout outside the signed variant range without
+    // constructing a string for every split draw.
+    const key=o.transformBatch?.capacity>TRANSFORM_SLOTS?4294967296+variant:variant;
+    const cached=variants.cache.get(key);if(cached)return cached;
     // All depth variants use the same lighting-free layout. Shader warmup
     // and shadow rendering must not diverge with the color target or fog.
     if(depth)frame={local:[],directional:[]};
@@ -173,7 +176,7 @@ export function createPrograms(renderer,tex){
       shared.set(id,program);
     }
     const result={program,custom:recipe.uniforms,opaque,composed};
-    variants.cache.set(variant,result);return result;
+    variants.cache.set(key,result);return result;
   }
   function dispose(){
     for(const {program,vertexShader,fragmentShader} of entries){gl.deleteProgram(program);gl.deleteShader(vertexShader);gl.deleteShader(fragmentShader);}

@@ -327,7 +327,7 @@ function bindMaterial(gl,m,o,depth,state){
 export function linkDrawFiber(renderer, program, inputs, custom, material, initial, depth, opaque = false) {
   const gl = renderer.getContext();
   const bind = linkProgramInputs(inputs, custom, material, initial, program);
-  return (frame, object, mode, offset, count, indexType, instances) => {
+  return (frame, object, mode, offset, count, indexType, instances, spans) => {
     const state = renderer.state;
     if (state.program !== program) {
       gl.useProgram(program.program);
@@ -340,14 +340,22 @@ export function linkDrawFiber(renderer, program, inputs, custom, material, initi
     if (opaque && material.depthPrepass && mode === gl.TRIANGLES) {
       gl.colorMask(false, false, false, false);
       try {
-        renderer.stream.draw(mode, offset, count, indexType, instances);
         const stats = renderer.info.render;
-        stats.prepassCalls++;
-        stats.prepassTriangles += Math.floor(count / 3) * (instances ?? 1);
+        if (spans) {
+          const {calls, triangles} = stats;
+          renderer.stream.batch(mode, spans.starts, spans.counts, spans.length, indexType);
+          stats.prepassCalls += stats.calls - calls;
+          stats.prepassTriangles += stats.triangles - triangles;
+        } else {
+          renderer.stream.draw(mode, offset, count, indexType, instances);
+          stats.prepassCalls++;
+          stats.prepassTriangles += Math.floor(count / 3) * (instances ?? 1);
+        }
       } finally {
         gl.colorMask(true, true, true, true);
       }
     }
-    renderer.stream.draw(mode, offset, count, indexType, instances);
+    if (spans) renderer.stream.batch(mode, spans.starts, spans.counts, spans.length, indexType);
+    else renderer.stream.draw(mode, offset, count, indexType, instances);
   };
 }

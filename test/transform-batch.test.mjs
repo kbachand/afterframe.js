@@ -121,6 +121,135 @@ test('ownership rejects overlapping, shared and read-only streams atomically', (
   }
 });
 
+test('static index registration rejects invalid options and empty ranges before taking ownership', () => {
+  const {renderer, meshes} = fixture();
+  const position = meshes[0].geometry.attributes.position.array;
+  function reject(staticIndices) {
+    assert.equal(renderer.batchMeshes(meshes, {adoptVertices:true, staticIndices}), null);
+    assert.equal(renderer.batches.size, 0);
+    assert.equal(meshes[0].geometry.attributes.position.array, position);
+  }
+  for (const option of [null, 1, 'false']) reject(option);
+  meshes[1].geometry.setIndex([]);
+  reject(true);
+});
+
+test('only static batches with enough uniform vectors can use slots 32 through 47', () => {
+  for (const [vectors, limit] of [[639, 16], [640, 48]]) {
+    const {renderer, meshes, run} = fixture(49);
+    let queries = 0;
+    renderer.gl = {MAX_VERTEX_UNIFORM_VECTORS: 0x8dfb, getParameter(key) {
+      assert.equal(key, this.MAX_VERTEX_UNIFORM_VECTORS);
+      queries++;
+      return vectors;
+    }};
+    assert.equal(renderer.maxStaticBatchSize, limit);
+    assert.equal(renderer.batchMeshes(meshes.slice(0, 17)), null);
+    assert.equal(renderer.batchMeshes(meshes.slice(0, limit + 1), {staticIndices:true}), null);
+    const handle = renderer.batchMeshes(meshes.slice(0, limit), {staticIndices:true});
+    assert.ok(handle);
+    assert.equal(queries, 1);
+    const {batch} = renderer.batches.get(meshes[0]);
+    assert.equal(batch.views.length, 16 * limit);
+    if (limit === 48) {
+      // 0 and 32 share a bit position in different words, as do 15 and 47.
+      assert.equal(run([0, 32, 15, 47, 32, 2].map(i => meshes[i])), 4);
+      assert.equal(batch.liveSlots, 48);
+      assert.equal(batch.worlds[47 * 16 + 12], meshes[47].position.x);
+    }
+    handle.dispose();
+  }
+});
+
+test('only a matching static capture reuses poses, restoring each split range on replay', t => {
+  for (const staticIndices of [false, true]) {
+    const {renderer, meshes, camera} = fixture(4);
+    const handle = renderer.batchMeshes(meshes, {staticIndices});
+    const {batch} = renderer.batches.get(meshes[0]);
+    const multiply = t.mock.method(meshes[3].modelViewMatrix, 'multiplyMatrices');
+    const normal = t.mock.method(meshes[1].normalMatrix, 'getNormalMatrix');
+    meshes[1].receiveShadow = meshes[2].receiveShadow = true;
+    const items = [3, 0, 1, 2].map(i => ({o:meshes[i], m:meshes[i].material}));
+    function draw(pass, expectedWrites) {
+      for (const start of [0, 2]) {
+        assert.equal(prepareTransformRun(renderer.batches, items, start, camera, pass), 2);
+        assert.equal(batch.mesh.receiveShadow, start === 2);
+        assert.equal(batch.liveSlots, start ? 3 : 4);
+        if (!staticIndices) continue;
+        const {starts, counts, length} = batch.spans;
+        assert.deepEqual([...starts.slice(0, length)], start ? [12] : [72, 0]);
+        assert.deepEqual([...counts.slice(0, length)], start ? [30] : [24, 6]);
+        assert.deepEqual(batch.mesh.geometry.drawRange, start ? {start:6, count:30} : {start:36, count:24});
+      }
+      assert.equal(multiply.mock.callCount(), expectedWrites);
+      assert.equal(normal.mock.callCount(), expectedWrites);
+    }
+    const token = {};
+    draw({capture:token}, 1);
+    draw({replay:token}, staticIndices ? 1 : 2);
+    meshes[3].position.x = 12;
+    meshes[3].updateMatrixWorld();
+    draw({replay:{}}, staticIndices ? 2 : 3);
+    assert.equal(batch.worlds[3 * 16 + 12], 12);
+    draw({}, staticIndices ? 3 : 4);
+    handle.dispose();
+  }
+});
+
+test('static batches preserve fixed indices through reordered, contiguous and split byte ranges', () => {
+  for (const wide of [false, true]) for (const adoptVertices of [false, true]) {
+    const {renderer, meshes, camera, run} = fixture(6);
+    if (wide) {
+      // Each source still uses 16-bit indices. The merged vertex offsets
+      // require 32 bits, so the byte stride must come from the merged data.
+      const g = meshes[0].geometry;
+      for (const [key, attr] of Object.entries(g.attributes))
+        g.setAttribute(key, new BufferAttribute(new Float32Array(65535 * attr.itemSize), attr.itemSize));
+    }
+    const handle = renderer.batchMeshes(meshes, {staticIndices:true, adoptVertices});
+    assert.ok(handle);
+    const {batch} = renderer.batches.get(meshes[0]);
+    const {geometry} = batch.mesh, {index} = geometry, {array, version} = index;
+    const fixed = array.slice(), stride = wide ? 4 : 2;
+    assert.equal(array.BYTES_PER_ELEMENT, stride);
+    const offsets = meshes.map((_, i) => meshes.slice(0, i).reduce((sum, m) => sum + m.geometry.attributes.position.count, 0));
+    function check(ids, expected, start = 0, pass = {}) {
+      const items = ids.map(i => ({o:meshes[i], m:meshes[i].material}));
+      const length = prepareTransformRun(renderer.batches, items, start, camera, pass);
+      const selected = ids.slice(start, start + length);
+      const {starts, counts, length:spans} = batch.spans;
+      assert.ok(starts instanceof Int32Array && counts instanceof Int32Array);
+      assert.equal(spans, expected.length);
+      const actual = [];
+      for (let i = 0; i < spans; i++) {
+        const [first, count] = expected[i];
+        assert.equal(starts[i], first * stride);
+        assert.equal(counts[i], count);
+        actual.push(...array.subarray(first, first + count));
+      }
+      assert.deepEqual(actual, selected.flatMap(i => Array.from(meshes[i].geometry.index.array, k => k + offsets[i])));
+      assert.deepEqual(geometry.drawRange, {start:expected[0][0], count:expected[0][1]});
+      assert.equal(batch.liveSlots, 1 + Math.max(...selected));
+      assert.equal(index.array, array);
+      assert.deepEqual(array, fixed);
+      assert.equal(index.version, version);
+      assert.deepEqual(index.updateRanges, []);
+      return length;
+    }
+    // The six source slices begin at 0, 6, 18, 36, 60 and 90 indices.
+    assert.equal(check([5, 2, 0], [[90,36], [18,18], [0,6]]), 3);
+    assert.equal(check([1, 2, 3], [[6,54]]), 3);
+    const pass = {}, order = [5, 1, 2, 4, 0, 3];
+    for (const i of [4, 0, 3]) meshes[i].receiveShadow = true;
+    assert.equal(check(order, [[90,36], [6,30]], 0, pass), 3);
+    assert.equal(check(order, [[60,30], [0,6], [36,24]], 3, pass), 3);
+    meshes[5].geometry.index.needsUpdate = true;
+    assert.equal(run([meshes[5], meshes[2]]), 0);
+    assert.equal(check([2, 1], [[18,18], [6,12]]), 2);
+    handle.dispose();
+  }
+});
+
 test('split runs preserve sorted indices and avoid reuploads in a second pass', () => {
   for (const adoptVertices of [false,true]) {
     const {renderer, meshes, camera} = fixture(8);
@@ -398,6 +527,47 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
       a.renderOrder = 1;
       const red = compare('coplanar red last', 3, 1);
       const center = ((height >> 1) * width + (width >> 1)) * 4;
+      handle.dispose();
+      handle = grouped.batchMeshes([c, b, a], {staticIndices:true});
+      if (!handle) throw Error('Expected a static transform batch');
+      const extension = grouped.getContext().getExtension('WEBGL_multi_draw');
+      const calls = extension ? 1 : 3;
+      // Force the last stored range to draw first. The other two draws
+      // must still run even though that first range ends at the EBO end.
+      a.renderOrder = -2;
+      b.renderOrder = -1;
+      const fixedGreen = compare('reversed static ranges', 3, calls);
+      material.depthPrepass = true;
+      compare('reversed static ranges with prepass', 6, 2 * calls);
+      const prepass = {calls:grouped.info.render.prepassCalls, expected:calls,
+        triangles:grouped.info.render.prepassTriangles, expectedTriangles:separate.info.render.prepassTriangles};
+      material.depthPrepass = false;
+      a.renderOrder = 1;
+      const fixedRed = compare('coplanar static ranges change order', 3, calls);
+      c.renderOrder = -2;
+      compare('contiguous static ranges', 3, 1);
+      if (grouped.maxStaticBatchSize === 48) {
+        // The same material must select a different program for the upper
+        // slots, even when all the intervening mesh ranges are invisible.
+        const parts = Array.from({length:48}, (_, i) => {
+          const part = new AF.Mesh(i ? b.geometry : a.geometry, material);
+          part.visible = i === 0 || i === 47;
+          part.renderOrder = 2 + i;
+          part.scale.set(.5, .35, 1);
+          part.position.set(i ? .7 : -.7, i ? .72 : -.6, .2);
+          parent.add(part);
+          return part;
+        });
+        const wide = grouped.batchMeshes(parts, {staticIndices:true});
+        if (!wide) throw Error('Expected support for wider transforms');
+        compare('ordinary and wide static batches together', 5, extension ? 2 : 3);
+        wide.dispose();
+        for (const part of parts) part.removeFromParent();
+        compare('return to ordinary static batch', 3, 1);
+      }
+      b.renderOrder = c.renderOrder = 0;
+      handle.dispose();
+      handle = grouped.batchMeshes(meshes);
       c.visible = false;
       a.position.x = -1.18;
       b.receiveShadow = true;
@@ -434,7 +604,9 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
       map.dispose();
       material.dispose();
       for (const mesh of meshes) mesh.geometry.dispose();
-      return { rows, hooks, motion: changed(first, motion), recolor: changed(previous, repaint), edit: changed(repaint, edit),
+      return { rows, hooks, prepass, motion: changed(first, motion), recolor: changed(previous, repaint), edit: changed(repaint, edit),
+        fixedRedWins: fixedRed[center] > fixedRed[center + 1] + 30,
+        fixedGreenWins: fixedGreen[center + 1] > fixedGreen[center] + 30,
         redWins: red[center] > red[center + 1] + 30, greenWins: green[center + 1] > green[center] + 30,
         disposed: grouped.batchMeshes(meshes) === null, memory: grouped.info.memory, programs: grouped.info.programs.length };
     });
@@ -447,6 +619,10 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
       assert.equal(row.triangles, row.originalTriangles, row.label);
     }
     assert.equal(result.hooks, 2);
+    assert.equal(result.prepass.calls, result.prepass.expected);
+    assert.equal(result.prepass.triangles, 12);
+    assert.equal(result.prepass.triangles, result.prepass.expectedTriangles);
+    assert(result.fixedRedWins && result.fixedGreenWins);
     for (const key of ['motion', 'recolor', 'edit', 'redWins', 'greenWins', 'disposed']) assert(result[key], key);
     assert.deepEqual(result.memory, { geometries: 0, textures: 0 });
     assert.equal(result.programs, 0);

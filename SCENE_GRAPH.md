@@ -254,6 +254,12 @@ For freshly generated meshes with exclusively owned buffers, use `renderer.batch
 
 This option needs writable attributes backed by independent, fixed-length buffers. It keeps local index arrays and rebases them as the draw order changes, saving the second index list. Split runs occupy separate ranges in the merged index buffer. Unchanged runs can reuse those ranges across passes. A scene with frequent crossings may benefit from the default precomputed indices.
 
+For frequent changes in visibility or depth order, try `renderer.batchMeshes(meshes, {staticIndices: true})`. The merged index buffer stays fixed. The renderer sends visible ranges in sorted order through `WEBGL_multi_draw`, combining adjacent ranges. Without the extension it draws each range separately. This can increase the number of calls. The two range arrays cost eight bytes per mesh and replace the second index list. Every mesh must have a nonempty index buffer. This option works with `adoptVertices`.
+
+With fixed indices, `renderer.maxStaticBatchSize` reports 16 or 48 meshes. Batches above 16 use a separate shader with 48 transform slots on devices offering at least 640 vertex uniform vectors. Reserve 528 vectors for those transforms when extending the vertex shader. Groups up to 16 keep the smaller shader. Measure the cost of extra uniforms, shader compilation and any switch to 32-bit indices before choosing a group size.
+
+For scenes with glass, the renderer option `reuseCaptureTransforms: true` lets fixed batches reuse their transforms between a separate opaque capture and the main pass of the same render. Both passes still shade the scene. Use this only if the camera, geometry, materials and transforms stay unchanged throughout submission, including compile and upload callbacks. Opaque draw hooks disable reuse. The next render always recomputes the poses.
+
 The [browser comparison](test/transform-batch.test.mjs) uses three differently shaped meshes. The grouped pass takes one draw instead of three during parent motion. The test checks exact RGBA pixels and triangle counts through motion, culling, ordering changes, edits and disposal. Draw counts alone do not predict frame rate.
 
 ## Reduce shading on overlapping opaque triangles

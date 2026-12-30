@@ -1,5 +1,5 @@
 import {registerInstanceBatch,prepareInstanceRun} from './instance_batch.js';
-import {registerTransformBatch,prepareTransformRun,opaqueGroupKey} from './transform_batch.js';
+import {registerTransformBatch,prepareTransformRun,opaqueGroupKey,TRANSFORM_SLOTS,WIDE_TRANSFORM_SLOTS} from './transform_batch.js';
 import {waitForSubmission} from './carbon_fiber.js';
 import {linkDrawFiber} from './fiber.js';
 import { createDrawStream } from '../draw-stream.mjs';
@@ -141,11 +141,12 @@ function clipFromWorld(camera, scratch) {
   return matrix.multiplyMatrices(projection, view);
 }
 export class AfterframeRenderer {
-  constructor({canvas,context,alpha=false,limitPixels=false,...attributes}={}){
+  constructor({canvas,context,alpha=false,limitPixels=false,reuseCaptureTransforms=false,...attributes}={}){
     this.domElement=canvas??context?.canvas??document.createElement('canvas');
     this.gl=context??this.domElement.getContext('webgl2',{alpha,...attributes});
     if(!this.gl)throw Error('WebGL 2 unavailable');
     this.alpha=alpha;this.limitPixels=limitPixels;this.ratio=1;this.width=this.domElement.width;this.height=this.domElement.height;
+    this.reuseCaptureTransforms=reuseCaptureTransforms===true;
     this.info=info();this.debug={};this.shadowMap={enabled:false,autoUpdate:true,needsUpdate:false};
     this.outputColorSpace=SRGBColorSpace;this.toneMapping=0;this.toneMappingExposure=1;
     this.depthMaterials=new WeakMap();this.activeTarget=null;
@@ -157,6 +158,7 @@ export class AfterframeRenderer {
   }
   initialize(){
     const gl=this.gl,limits=this.profile=inspectCapabilities(gl);
+    this.staticBatchLimit=undefined;
     this.extensions={has:name=>Boolean(gl.getExtension(name)),get:name=>gl.getExtension(name)};
     this.capabilities={maxSamples:limits.maxSamples,maxTextureSize:limits.maxWidth,getMaxAnisotropy:()=>this.textures.maxAnisotropy};
     this.maxShadow=Math.min(limits.maxWidth,limits.maxHeight,limits.compact?1536:4096);
@@ -174,7 +176,16 @@ export class AfterframeRenderer {
   instanceBatches=new Map();
   batchInstances(meshes,options){return this.disposed?null:registerInstanceBatch(this.instanceBatches,meshes,options);}
   batches=new Map();
-  batchMeshes(meshes,options){return this.disposed?null:registerTransformBatch(this.batches,meshes,options);}
+  get maxStaticBatchSize(){
+    // Reserve at least 112 vectors for non-batch vertex uniforms.
+    return this.staticBatchLimit??=(this.gl?.getParameter?.(this.gl.MAX_VERTEX_UNIFORM_VECTORS)>=640
+      ?WIDE_TRANSFORM_SLOTS:TRANSFORM_SLOTS);
+  }
+  batchMeshes(meshes,options){
+    if(this.disposed)return null;
+    const limit=options?.staticIndices===true&&meshes?.length>TRANSFORM_SLOTS?this.maxStaticBatchSize:TRANSFORM_SLOTS;
+    return registerTransformBatch(this.batches,meshes,options,limit);
+  }
   getContext(){return this.gl;}
   getDrawingBufferSize(out){return out.set(this.gl.drawingBufferWidth,this.gl.drawingBufferHeight);}
   getSize(out){return out.set(this.width,this.height);}
@@ -359,7 +370,8 @@ export class AfterframeRenderer {
     u.afReceive=o.receiveShadow;u.diffuse=m.color;u.emissive=this.emissive.copy(m.emissive).multiplyScalar(m.emissiveIntensity);
     u.afMapMatrix=matrix(m.map??m.roughnessMap);u.afBumpMatrix=matrix(m.bumpMap);u.afPointScale=m.sizeAttenuation?this.height*this.ratio*.5:1;
     variant.submit ??= linkDrawFiber(this,variant.program,variant.inputs,variant.custom,m,u,depth,variant.opaque);
-    variant.submit(frame,o,mode,start*stride,end-start,indexType,instances);
+    const spans=o.transformBatch?.spans;
+    variant.submit(frame,o,mode,start*stride,end-start,indexType,instances,!group&&spans?.length>1?spans:null);
     if(!depth&&o.onAfterRender!==defaultAfter){
       if(run)run.geometry=null;
       o.onAfterRender?.(this,scene,camera,o.geometry,m,group);
@@ -492,9 +504,9 @@ export class AfterframeRenderer {
       this.enableWrites();
       return;
     }
-    const drawList=(list,f,transforms)=>{
+    const drawList=(list,f,transforms,capture,replay)=>{
       const run=meshRun(list);
-      const pass=transforms&&this.batches.size?{}:null;
+      const pass=transforms&&this.batches.size?{capture,replay}:null;
       for(let i=0;i<list.length;){
         let item=list[i],count=0;
         if(this.instanceBatches.size&&item.o.isInstancedMesh){
@@ -508,9 +520,9 @@ export class AfterframeRenderer {
         i+=count||1;
       }
     };
-    const drawOpaque=f=>{
+    const drawOpaque=(f,capture,replay)=>{
       this.clear(scene,f);
-      drawList(opaque,f,true);
+      drawList(opaque,f,true,capture,replay);
     };
     if(glass.length){
       const target=this.activeTarget;
@@ -525,13 +537,14 @@ export class AfterframeRenderer {
       }else{
         this.capture??=new WebGLRenderTarget(1,1,{type:HalfFloatType});
         this.capture.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
+        const token=this.reuseCaptureTransforms&&this.batches.size&&!opaque.some(hasRenderHook)?{}:null;
         try{
           this.setRenderTarget(this.capture);const linear=collectLighting(scene,camera,this);
           for(const k of ['directionalShadowMap','afShadowClip','afShadowSettings'])linear.u[k]=frame.u[k];
-          drawOpaque(linear);
+          drawOpaque(linear,token);
         }finally{this.setRenderTarget(target);}
         frame.u.afOpaque=this.capture.texture;
-        drawOpaque(frame);
+        drawOpaque(frame,null,token);
       }
       frame.u.afViewport=new Vector2(w,h);
     }else drawOpaque(frame);
