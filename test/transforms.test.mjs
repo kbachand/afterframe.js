@@ -171,3 +171,28 @@ test('4x4 column products preserve projective terms with either operand in place
     assert.deepEqual(Array.from(b.clone().premultiply(a).elements),expected);
   }
 });
+
+test('in-place 4x4 products read every original value before overwriting it', () => {
+  function check(a, b) {
+    const expected = new Matrix4().multiplyMatrices(a, b).elements;
+    const values = a.elements;
+    assert.equal(a.multiply(b), a);
+    assert.equal(a.elements, values);
+    const rounded = values instanceof Float32Array ? expected.map(Math.fround) : expected;
+    assert.deepEqual(Array.from(values), rounded);
+  }
+  const entries = Array.from({length:24}, (_,i) => Math.cos(i * .7) + i * .016);
+  const square = new Matrix4().fromArray(entries);
+  check(square, square);
+  for (const Type of [Float32Array, Float64Array]) {
+    const left = new Matrix4(), right = new Matrix4();
+    left.elements = new Type(entries.slice(0,16));
+    check(left, left);
+    right.elements = new Type(entries.slice(8));
+    check(left, right);
+    const shared = new Type(entries);
+    left.elements = shared.subarray(8);
+    right.elements = shared.subarray(0,16);
+    check(left, right);
+  }
+});
