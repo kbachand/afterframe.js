@@ -102,11 +102,12 @@ export class WebGLRenderTarget extends EventDispatcher {
     this.samples=opts.samples??0;this.depthBuffer=opts.depthBuffer??true;this.stencilBuffer=opts.stencilBuffer??false;
     this.depthTexture=opts.depthTexture??null;
     this.reuseOpaque=opts.reuseOpaque===true;
+    this.discardSamples=opts.discardSamples===true;
     this.texture=new Texture({width,height});this.texture.isRenderTargetTexture=true;
     this.texture.flipY=false;this.texture.generateMipmaps=false;this.texture.minFilter=K.LinearFilter;
     for(const key of ['type','format','colorSpace','minFilter','magFilter','generateMipmaps'])if(opts[key]!==undefined)this.texture[key]=opts[key];
   }
   setSize(w,h){if(w===this.width&&h===this.height)return;this.dispose();this.width=w;this.height=h;this.texture.image={width:w,height:h};if(this.depthTexture)this.depthTexture.image={width:w,height:h};}
-  clone(){return new WebGLRenderTarget(this.width,this.height,{...this.texture,depthBuffer:this.depthBuffer,stencilBuffer:this.stencilBuffer,samples:this.samples,reuseOpaque:this.reuseOpaque});}
+  clone(){return new WebGLRenderTarget(this.width,this.height,{...this.texture,depthBuffer:this.depthBuffer,stencilBuffer:this.stencilBuffer,samples:this.samples,reuseOpaque:this.reuseOpaque,discardSamples:this.discardSamples});}
   dispose(){this.dispatchEvent({type:'dispose'});}
 }

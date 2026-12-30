@@ -157,6 +157,10 @@ export function mountGyroscope(canvas) {
 
 ## Scope and diagnostics
 
+On a first draw that uses both position and normal, the renderer can upload the two streams in a single 24-byte vertex layout. This applies to indexed geometry with up to 65,535 vertices and matching static, unnormalized float32 triples. Packing preserves the input order and precision. The temporary copy is released after upload. Instanced attributes, dynamic buffers and streams with custom upload callbacks retain their independent storage.
+
+Set `needsUpdate = true` after editing an attribute in place. The first edit of a packed pair restores independent buffers, so subsequent partial uploads can update one stream at a time. For geometry that changes every frame, set `DynamicDrawUsage` before the first render to skip the temporary copy.
+
 The renderer caches program, texture and material bindings across frames. Give it a dedicated WebGL 2 context. If diagnostic code alters bindings, restore the context defaults and call `renderer.resetState()` before drawing again. Context creation can fail, and a browser can decline to restore a lost context. Keep a fallback visible when graphics are unavailable. The materials approximate coated, metallic and diffuse surfaces with direct and ambient lighting. The demo simulates a rotating assembly without solving gyroscopic forces.
 
 The application controls frame scheduling. The scene graph does not automatically sample a timeline or adapt resolution to measured frame time. For multiple copies of one mesh, consider `InstancedMesh` or the [indexed mesh renderer](MESH_RENDERER.md). For one fullscreen fragment program, see the [scene renderer](SCENE_RENDERER.md).
@@ -206,6 +210,10 @@ The default is off. Enable it when opaque render hooks can run once and their ou
 The renderer falls back to the separate opaque pass for direct canvas output, reduced-size captures, unsupported formats, missing depth, custom glass draw hooks or incompatible texture settings. The fast path requires RGBA16F, linear filtering, clamp-to-edge wrapping, no mipmaps and a longest side of at most 768 pixels on compact profiles or 1,536 otherwise. Set `target.reuseOpaque = false` to compare the same camera and material settings. See [the browser test](test/opaque-capture.test.mjs) for single-sample and multisample checks, including resizing and depth occlusion.
 
 For small glossy objects, [geometric specular filtering](docs/specular-aa.md) can reduce glints that flicker during motion.
+
+## Discard multisample data after a full redraw
+
+Set `discardSamples: true` on a `WebGLRenderTarget` only if you clear or fully overwrite color and depth every time you return to it. Switching targets resolves the image and lets the GPU discard the source samples, which can save memory bandwidth on tile-based GPUs. Resolved color and depth textures stay available. Opaque snapshots, single-sample targets and targets with stencil are unaffected. Leave the default `false` for incremental draws or render hooks that switch targets mid-pass.
 
 ## Move objects efficiently
 

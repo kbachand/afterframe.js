@@ -1,5 +1,16 @@
 // Vertex arrays capture attribute pointers and the element binding. The data
 // buffers are shared by identity across programs, shadow passes and instances.
+import {BufferAttribute} from './geometry_buffers.js';
+import {StaticDrawUsage} from './constants.js';
+
+// Pack only pristine, CPU-owned float streams. An edit switches back to the
+// normal independent upload path so a partial change never copies its peer.
+function staticVector(a) {
+  return a && a.version === 0 && a.itemSize === 3 && !a.normalized && !a.isInstancedBufferAttribute &&
+    a.usage === StaticDrawUsage && !a.updateRanges?.length && a.array instanceof Float32Array &&
+    a.onUploadCallback === BufferAttribute.prototype.onUploadCallback;
+}
+
 function componentType(gl, array) {
   if (array instanceof Float32Array) return gl.FLOAT;
   if (array instanceof Uint16Array) return gl.UNSIGNED_SHORT;
@@ -27,6 +38,8 @@ function reflect(gl, program) {
     const family = morph && (morph[1] === 'Target' ? 'position' : morph[1].toLowerCase());
     inputs.push({key, location, slots:columns * size, integer, family, target:morph && Number(morph[2])});
   }
+  inputs.pair = inputs.some(i => i.key === 'position' && i.slots === 1 && !i.integer) &&
+    inputs.some(i => i.key === 'normal' && i.slots === 1 && !i.integer);
   return inputs;
 }
 
@@ -73,6 +86,7 @@ function setDefault(gl, input) {
 
 export function createVertexStore(gl, info) {
   const layouts = new WeakMap(), buffers = new Map(), geometries = new Map(), instances = new Map();
+  const pairs = new WeakMap();
   // ARRAY_BUFFER is context state. The element binding belongs to each VAO
   // and must still be attached independently, even for a shared index.
   let boundArray = null, boundVao = null;
@@ -93,9 +107,37 @@ export function createVertexStore(gl, info) {
 
   function release(data) {
     if (!data || --data.users) return;
-    buffers.delete(data.attribute);
+    if (data.attribute) buffers.delete(data.attribute);
+    else if (pairs.get(data.position) === data) pairs.delete(data.position);
     if (boundArray === data.handle) boundArray = null;
     gl.deleteBuffer(data.handle);
+  }
+
+  function packedPair(position, normal, create) {
+    if (!staticVector(position) || !staticVector(normal) || position === normal ||
+        position.count !== normal.count || position.count > 65535 || !Number.isInteger(position.count) ||
+        position.array.length !== 3 * position.count || normal.array.length !== position.array.length) return null;
+    const current = pairs.get(position);
+    if (current && current.positions === position.array && current.normal === normal &&
+        current.normals === normal.array) return current;
+    if (!create || current || buffers.has(position) || buffers.has(normal)) return null;
+    // Keep the public arrays, triangle order, vertex IDs and precision intact.
+    // The staging array dies after upload. Only the VAOs own the GPU buffer.
+    const positions = position.array, normals = normal.array;
+    const packed = new Float32Array(positions.length * 2);
+    for (let i = 0, j = 0; i < positions.length; i += 3, j += 6) {
+      packed[j] = positions[i]; packed[j+1] = positions[i+1]; packed[j+2] = positions[i+2];
+      packed[j+3] = normals[i]; packed[j+4] = normals[i+1]; packed[j+5] = normals[i+2];
+    }
+    const handle = gl.createBuffer();
+    if (!handle) throw new Error('Unable to allocate a WebGL vertex buffer');
+    gl.bindBuffer(gl.ARRAY_BUFFER, handle);
+    boundArray = handle;
+    gl.bufferData(gl.ARRAY_BUFFER, packed, gl.STATIC_DRAW);
+    uploads++;
+    const data = {position, normal, positions, normals, handle, users:0};
+    pairs.set(position, data);
+    return data;
   }
 
   function upload(data, target, attach) {
@@ -205,8 +247,24 @@ export function createVertexStore(gl, info) {
       boundVao = entry.vao;
     }
     let limit = instanced ? Math.max(0, Math.floor(object.count)) : null;
+    const pair = geometry.index && (entry.inputs.pair || pairs.has(position))
+      ? packedPair(position, geometry.attributes.normal, entry.inputs.pair) : null;
     for (let i = 0; i < entry.inputs.length; i++) {
       const input = entry.inputs[i], attribute = resolve(object, input), old = entry.fields[i];
+      if (pair && (input.key === 'position' || input.key === 'normal') && input.slots === 1 && !input.integer) {
+        if (old?.data === pair) continue;
+        pair.users++;
+        release(old?.data);
+        entry.fields[i] = {data:pair};
+        if (boundArray !== pair.handle) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, pair.handle);
+          boundArray = pair.handle;
+        }
+        gl.enableVertexAttribArray(input.location);
+        gl.vertexAttribPointer(input.location, 3, gl.FLOAT, false, 24, input.key === 'normal' ? 12 : 0);
+        gl.vertexAttribDivisor(input.location, 0);
+        continue;
+      }
       if (!attribute) {
         if (old) {
           for (let k = 0; k < input.slots; k++) gl.disableVertexAttribArray(input.location + k);
