@@ -484,13 +484,34 @@ const origin = new Vector3(), unit = new Vector3(1, 1, 1);
 const forward = new Vector3(), right = new Vector3(), vertical = new Vector3();
 let normalizedFrame;
 
+// A left-hand destination overwrites values needed by every column.
+// Keep those values in locals. Each right column is complete before
+// its first store, so squaring a matrix in place also works.
+function multiplyLeft4(left, right) {
+  const a = left.elements, b = right.elements;
+  // Different views of the same buffer can overlap at an offset.
+  if (a !== b && ArrayBuffer.isView(a) && a.buffer === b.buffer) {
+    return Matrix.prototype.multiplyMatrices.call(left, left, right);
+  }
+  const a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
+  const a4 = a[4], a5 = a[5], a6 = a[6], a7 = a[7];
+  const a8 = a[8], a9 = a[9], a10 = a[10], a11 = a[11];
+  const a12 = a[12], a13 = a[13], a14 = a[14], a15 = a[15];
+  for (let j = 0; j < 16; j += 4) {
+    const x = b[j], y = b[j + 1], z = b[j + 2], w = b[j + 3];
+    a[j]     = a0*x + a4*y + a8*z  + a12*w;
+    a[j + 1] = a1*x + a5*y + a9*z  + a13*w;
+    a[j + 2] = a2*x + a6*y + a10*z + a14*w;
+    a[j + 3] = a3*x + a7*y + a11*z + a15*w;
+  }
+  return left;
+}
+
 export class Matrix4 extends Matrix {
   constructor(...values) { super(4, values); }
   get isMatrix4() { return true; }
-  // Hoist the matrix width and compute a whole column at a time. Read
-  // each input column before writing; only a left alias needs scratch.
   multiplyMatrices(left, right) {
-    if (this === left) return super.multiplyMatrices(left, right);
+    if (this === left) return multiplyLeft4(this, right);
     const a = left.elements, b = right.elements, out = this.elements;
     for (let j = 0; j < 16; j += 4) {
       const x = b[j], y = b[j + 1], z = b[j + 2], w = b[j + 3];

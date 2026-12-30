@@ -163,7 +163,33 @@ The application controls frame scheduling. The scene graph does not automaticall
 
 Inspect `renderer.info.render.calls` and `renderer.info.render.triangles` immediately after a frame. The default counters reset on each render. `renderer.info.memory` counts cached geometry and texture objects. `renderer.profile.gpuTimer` and `renderer.profile.floatColor` indicate optional capabilities. Neither is required for this demo. Readback and GPU timing queries belong in diagnostics, outside the animation loop.
 
+## Reuse opaque color for refraction
+
+When a scene already renders into a full-size linear HDR target, glass and water can read a snapshot of that pass. The renderer draws opaque meshes once, copies color, then draws transmitting and transparent surfaces against the original depth. Present the target with your usual output pass.
+
+```js
+import {HalfFloatType, WebGLRenderTarget} from './src/engine/index.js';
+
+const target = new WebGLRenderTarget(960, 540, {
+  type: HalfFloatType, depthBuffer: true, reuseOpaque: true
+});
+renderer.setRenderTarget(target);
+try {
+  renderer.render(scene, camera);
+} finally {
+  renderer.setRenderTarget(null);
+}
+```
+
+The default is off. Enable it when opaque render hooks can run once and their output is appropriate for both the scene and the transmission source. The copy uses a WebGL 2 color [blit](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/blitFramebuffer). With multisampling the renderer borrows the target's resolve texture until the final resolve. Refracted edges can therefore include antialiased colors. A single-sample target uses a reusable color-only image. The copy has a bandwidth cost. Compare both modes on your own scene.
+
+The renderer falls back to the separate opaque pass for direct canvas output, reduced-size captures, unsupported formats, missing depth, custom glass draw hooks or incompatible texture settings. The fast path requires RGBA16F, linear filtering, clamp-to-edge wrapping, no mipmaps and a longest side of at most 768 pixels on compact profiles or 1,536 otherwise. Set `target.reuseOpaque = false` to compare the same camera and material settings. See [the browser test](test/opaque-capture.test.mjs) for single-sample and multisample checks, including resizing and depth occlusion.
+
+For small glossy objects, [geometric specular filtering](docs/specular-aa.md) can reduce glints that flicker during motion.
+
 ## Move objects efficiently
+
+The renderer checks the last opaque, transparent and shadow draw order against each new traversal. It repairs small changes and uses a full stable sort for larger changes. The [CPU benchmark](benchmarks/render-order/README.md) compares the submitted mesh sequences while moving the camera and shuffling priorities.
 
 Afterframe compares local translation, quaternion and scale with the previous update. An unchanged node can reuse its world matrix. A changed parent invalidates its descendants, even if a world-space query updated the parent before the full traversal. When using manual matrices, edit `matrix.elements` with `matrixAutoUpdate = false` or set `matrixWorldAutoUpdate = false` to supply the world transform. A forced `scene.updateMatrixWorld(true)` recomputes the full tree. See [timings for several animation patterns](benchmarks/transforms/README.md).
 

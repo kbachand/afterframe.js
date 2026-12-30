@@ -55,7 +55,7 @@ export function composeCameraPair(material, recipe) {
 
 export function createPrograms(renderer,tex){
   const gl=renderer.getContext(),parallel=gl.getExtension('KHR_parallel_shader_compile');
-  const shared=new Map(),byMaterial=new WeakMap(),entries=renderer.info.programs;
+  const shared=new Map(),byMaterial=new WeakMap(),filtered=new WeakMap(),entries=renderer.info.programs;
   function link(vs,fs,name){
     const p=gl.createProgram();
     function attach(kind,source){
@@ -78,7 +78,6 @@ export function createPrograms(renderer,tex){
     entries.push(record);return record;
   }
   function prepare(m,o,frame,depth=false,receiveShadow){
-    let variants=byMaterial.get(m);
     // Hot cache by material version, scene lighting and vertex layout.
     // Untextured stock Basic gets its alpha entirely from opacity. Keep the
     // predicate in the variant key so a cutoff change cannot reuse this path.
@@ -88,6 +87,11 @@ export function createPrograms(renderer,tex){
     // These zero crossings select distinct variants even when an application
     // animates a scalar without incrementing the material version.
     const physical=!depth && m.isMeshStandardMaterial;
+    // Keep the signed 31-bit variant key and cache both settings when a
+    // quality controller switches filtering without changing the material.
+    const specularAA=physical && m.specularAA===true && !m.flatShading;
+    const cache=specularAA?filtered:byMaterial;
+    let variants=cache.get(m);
     // Unmodified lit stages without either alpha source have constant
     // coverage. Separate this from explicit coverage: an extension that
     // changes opacity must not inherit the automatic path or a prepass.
@@ -109,7 +113,7 @@ export function createPrograms(renderer,tex){
       (o.transformBatch?32:0)+(depth?16:0)+(o.isPoints?8:0)+(o.geometry?.attributes.color?4:0)+
       (o.instanceColor?2:0)+(o.isInstancedMesh?1:0);
     if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera){
-      variants={version:m.version,precompose:m.precomposeCamera,cache:new Map()};byMaterial.set(m,variants);
+      variants={version:m.version,precompose:m.precomposeCamera,cache:new Map()};cache.set(m,variants);
     }
     const cached=variants.cache.get(variant);if(cached)return cached;
     // All depth variants use the same lighting-free layout. Shader warmup
@@ -136,6 +140,7 @@ export function createPrograms(renderer,tex){
       }
     }
     let defines=features(m,o,frame,depth,omitShadow);
+    if(specularAA)defines+='#define AF_SPECULAR_AA 1\n';
     if(stock){
       if(frame.skyLight===false)defines+='#define AF_SKIP_SKY 1\n';
       // Even a single shadowed directional light benefits from rejecting

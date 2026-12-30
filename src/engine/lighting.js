@@ -152,7 +152,11 @@ export function culled(object,planes){
   const bounds=object.isInstancedMesh?object:object.geometry;
   if(!bounds.boundingSphere)bounds.computeBoundingSphere();
   const {center,radius}=bounds.boundingSphere;
-  const p=at.copy(center).applyMatrix4(object.matrixWorld);
+  const world=object.matrixWorld;
+  // A centered local sphere translates to the last column of an affine
+  // world transform, even on rotated, skewed or nonuniformly scaled meshes.
+  const p=center.x===0&&center.y===0&&center.z===0&&world.elements[15]===1
+    ? at.setFromMatrixPosition(world) : at.copy(center).applyMatrix4(world);
   if(object.isInstanceCell){
     // Project each half-axis onto the plane normal. A flat or tall cluster
     // can lie outside even while its enclosing sphere crosses the plane.
@@ -167,7 +171,10 @@ export function culled(object,planes){
     }
     return false;
   }
-  const r=radius*object.matrixWorld.getMaxScaleOnAxis();
-  for(const plane of planes)if(plane[0]*p.x+plane[1]*p.y+plane[2]*p.z+plane[3]<-r*plane[4])return true;
+  const r=radius*world.getMaxScaleOnAxis();
+  for(let i=0;i<planes.length;i++){
+    const plane=planes[i];
+    if(plane[0]*p.x+plane[1]*p.y+plane[2]*p.z+plane[3]<-r*plane[4])return true;
+  }
   return false;
 }

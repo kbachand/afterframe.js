@@ -1,5 +1,7 @@
 # Test rendering and measure performance
 
+Run the [matched WebGL 2 scene comparison](benchmarks/three-scenes/README.md) to compare Afterframe with Three.js on the same browser and GPU. It checks image and draw parity before measuring retained, moving and instanced scenes.
+
 For [spatial visibility](docs/instance-cells.md), check the full image and the number of submitted triangles across camera views. For [independent instance groups](benchmarks/instance-runs/README.md), compare CPU, GPU and draw order. The [single-batch control](benchmarks/instancing/README.md) measures an already consolidated workload.
 
 ## Interactive charts

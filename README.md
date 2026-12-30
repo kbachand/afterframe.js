@@ -20,9 +20,9 @@
   <a href="BENCHMARKING.md">Benchmarks</a>
 </p>
 
-[![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
+[![Calibre 01 in Afterframe.js, with a sunray dial and a cutaway showing the moving train](docs/images/calibre.png)](examples/calibre/)
 
-## Try the rangefinder
+## Explore Calibre 01
 
 Serve the checkout with Python 3 or your preferred static server. No build step is required.
 
@@ -31,6 +31,16 @@ git clone https://github.com/kbachand/afterframe.js.git
 cd afterframe.js
 python -m http.server 8000 --bind 127.0.0.1
 ```
+
+Open [Calibre 01](http://127.0.0.1:8000/examples/calibre/) in a WebGL 2 browser. Drag, pinch or scroll to inspect the watch. With the canvas focused, use the arrow keys and + or −. Select **Movement** for the balance wheel or **Crown** to inspect the flutes. Move the light to see how flat, turned and brushed surfaces reflect the same studio.
+
+The [movement](examples/calibre/movement.mjs) groups static geometry by finish. Three toothed wheels share a pitch and turn in proportion to their tooth counts. The [shaders](examples/calibre/surfaces.mjs) use procedural engraving, analytic reflections and hand shadows. The timing is illustrative. This example uses direct multisampled rendering with bounded supersampling and keeps the whole watch in focus. Pause stops the render loop once the camera settles.
+
+For camera effects in other projects, see [depth-aware focus](docs/lens-pass.md). See the [matched Three.js workloads](benchmarks/three-scenes/README.md) for measurements of CPU submission and GPU time.
+
+## Try the rangefinder
+
+[![AF / 35, a vermilion rangefinder with a pebbled leather grip, brushed aluminium top plate and coated lens, rendered in Afterframe.js](docs/images/rangefinder.png)](examples/rangefinder/)
 
 Open [AF / 35](http://127.0.0.1:8000/examples/rangefinder/) in a WebGL 2 browser. Drag to orbit, scroll or pinch to zoom, and try the three finishes. Watch the iris close as you move the aperture from ƒ/1.4 to ƒ/16.
 
@@ -41,6 +51,10 @@ The [surface shaders](examples/rangefinder/surfaces.mjs) share one 256 × 256 te
 The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the image above, open the [clean view](http://127.0.0.1:8000/examples/rangefinder/?still) at 1680 × 950 with a device pixel ratio of 1.
 
 ## Adaptive rendering
+
+[Match a faster display](docs/frame-feedback.md#match-a-faster-display) to budget optional supersampling against the actual animation cadence. Automatic GPU sampling backs off during light frames. [Reuse opaque color](SCENE_GRAPH.md#reuse-opaque-color-for-refraction) to avoid redrawing opaque meshes behind glass on compatible HDR targets. [Filter glossy highlights](docs/specular-aa.md) to keep small curved surfaces steadier during motion.
+
+In a [moving-camera benchmark](benchmarks/render-order/README.md), reusing draw order reduced CPU preparation time by **36–47%** for 512 and 2,048 visible meshes. The benchmark checks the exact submission sequence and excludes GPU work.
 
 [Adaptive detail](docs/frame-feedback.md#adaptive-detail-for-small-surfaces) gives small canvases extra samples when measurements allow. The same controller can size a direct renderer, an HDR pass and its visible output. [Carbon network sensing](docs/frame-feedback.md#carbon-network-sensing) exposes a reusable vector for optional downloads as connectivity changes. [GPU feedback](docs/frame-feedback.md#nonblocking-animation-feedback) lets an animation coalesce frames while the previous submission is busy. Both keep visual quality under application control.
 
@@ -53,6 +67,10 @@ The [viewer](examples/rangefinder/main.mjs) redraws on demand. To reproduce the 
 A [vector graph](docs/vector-graphs.md) tracks which inputs changed. In a [16-branch test](benchmarks/node-fibers/README.md), changing one input took **1.64 µs** of CPU time per sample, down from 6.38 µs. With all inputs moving, it took 5.07 µs, down from 6.19 µs. [Updating 1,024 moving instances](benchmarks/mesh-updates/README.md) through connected nodes took **55.36 µs** per pose, down from 78.40 µs. These are paired Node.js measurements on one desktop CPU, before GPU submission.
 
 ## More examples
+
+### Bankshot
+
+[Play Bankshot](http://127.0.0.1:8000/examples/bankshot/) on the same server. Drag the paddle or use the arrow keys to light five targets in one rally. Its [fixed-step simulation](docs/fixed-step.md) runs the ball and paddle at 120 ticks per second. Interpolation smooths motion between ticks, and bounded catch-up limits the work after a stall.
 
 ### Spectrum atlas
 

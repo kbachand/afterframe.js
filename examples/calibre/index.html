@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calibre 01 · Afterframe</title>
+<style>
+*{box-sizing:border-box}
+body{background:#090e14;color:#f3ede0;margin:0;font:14px/1.4 Arial,sans-serif;min-height:100svh}
+main{position:absolute;inset:0 0 0 27%;overflow:hidden}
+main:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#090e14,transparent 19%),radial-gradient(ellipse at 50% 47%,transparent 50%,#03070a70)}
+canvas{display:block;width:100%;height:100%;cursor:grab}
+canvas:active{cursor:grabbing}
+section{position:relative;width:31%;padding:5vh 0 5vh 5vw;display:flex;flex-direction:column;min-height:100svh;justify-content:space-between;pointer-events:none}
+header,small,.overline{letter-spacing:.22em;text-transform:uppercase;color:#cba978}
+header{font-weight:bold;font-size:12px;color:#eee7dc}
+h1{font:normal clamp(48px,5.7vw,105px)/1.06 Georgia,serif;letter-spacing:-.05em;margin:.18em 0 .22em;white-space:nowrap}
+.overline{font-size:10px}
+p{margin:0;color:#a6aeb5;font-size:13px}
+nav{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin:32px 0}
+button,input{cursor:pointer;pointer-events:auto}
+button{color:#a6aeb5;background:none;border:none;font:inherit;padding:7px 0;border-bottom:1px solid transparent}
+button[aria-pressed=true],button:hover{color:#fff;border-color:#d8b57e}
+button:focus-visible,input:focus-visible{outline:2px solid #f5d59a;outline-offset:5px}
+.paints{display:flex;align-items:center;gap:15px}
+.paints button{background:var(--c);height:23px;width:23px;border:2px solid #090e14;border-radius:50%;box-shadow:0 0 0 1px #707678}
+.paints button[aria-pressed=true]{box-shadow:0 0 0 1px #f9d9a6}
+output{font-size:12px;letter-spacing:.04em}
+label{display:flex;align-items:center;margin:28px 0 0;gap:15px;font-size:12px;color:#b8b8b8}
+input{accent-color:#d9b785;width:min(150px,46vw)}
+footer{display:flex;align-items:center;gap:20px;font-size:12px}
+#fallback{padding:20px}
+.still section{display:none}.still main{inset:0}
+@media(max-width:820px),(max-height:520px){
+section{width:100%;min-height:100svh;padding:20px 6vw;gap:10px}
+main{inset:0 0 auto;height:62svh}
+main:after{background:linear-gradient(transparent 83%,#090e14)}
+article{margin-top:max(180px,51svh)}
+h1{font-size:40px}.overline,article p{display:none}
+nav{margin:8px 0 18px}
+label{margin:17px 0 0}
+}
+</style>
+<main>
+  <canvas aria-label="Mechanical watch. Drag to turn, scroll or pinch to zoom." tabindex="0"></canvas>
+  <p role="alert" id="fallback" hidden>WebGL 2 is needed to view the watch.</p>
+</main>
+<section>
+  <header>Afterframe</header>
+  <article>
+    <div class="overline">Mechanical study &nbsp; / &nbsp; N° 01</div>
+    <h1>Calibre 01</h1>
+    <p>Drag to turn &nbsp;·&nbsp; Scroll or pinch to zoom</p>
+    <nav aria-label="View">
+      <button data-shot="0" aria-pressed="true">Portrait</button>
+      <button data-shot="1" aria-pressed="false">Movement</button>
+      <button data-shot="2" aria-pressed="false">Crown</button>
+    </nav>
+    <div class="paints" role="group" aria-label="Dial finish">
+      <button data-color="19496b" aria-label="Midnight" aria-pressed="true" style="--c:#19496b"></button>
+      <button data-color="15513e" aria-label="Malachite" aria-pressed="false" style="--c:#15513e"></button>
+      <button data-color="6c192b" aria-label="Oxblood" aria-pressed="false" style="--c:#6c192b"></button>
+      <output>Midnight</output>
+    </div>
+    <label>Studio light <input id="light" type="range" min="-100" max="100" value="0"></label>
+  </article>
+  <footer><button id="pause">Pause movement</button><button id="reset">Reset view</button></footer>
+</section>
+<script type="module" src="./main.mjs"></script>
+</html>

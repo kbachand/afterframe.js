@@ -10,6 +10,7 @@ export * from './controls.js';
 export {createSurfaceInput} from './surface_input.js';
 export * from './shaders.js';
 export * from './passes.js';
+export {LensPass} from './lens_pass.js';
 export * from './renderer.js';
 export {watchDisplayDensity} from './display_density.js';
 export {createDepthBudget} from './depth_budget.js';
