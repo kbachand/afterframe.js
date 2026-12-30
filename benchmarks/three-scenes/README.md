@@ -4,22 +4,22 @@ This benchmark measures two ways to draw the same moving field of 512 ellipsoids
 
 ## Recorded comparison
 
-In this run, Afterframe spent 14.4% less median CPU time submitting the retained scene and 20.0% less submitting the moving instanced mesh than Three.js 0.188.0. Three.js led by 0.015 ms for moving individual meshes. Including pose generation brought those moving scenes within 0.003 ms of each other. GPU timings overlapped and both engines held a median browser frame interval near 16.67 ms.
+Afterframe used less median CPU submission time than Three.js 0.188.0 in all 12 paired trials. Across four rounds, the reductions were 35.5% for retained meshes, 12.8% for individually moving meshes and 22.8% for instancing. Afterframe also had lower median and p95 times when pose generation was included. Both engines had a median browser frame interval of 16.665 ms. GPU ranges overlap in all three cases.
 
-The largest difference came from using one instanced draw in place of 512 individual draws. That change reduced median pose and submission time from 1.0550 to 0.3225 ms in Afterframe and from 1.0575 to 0.3550 ms in Three.js. All checked images for the moving and instanced scenes matched byte for byte.
+The largest saving for both engines came from drawing 512 identical shapes in one instanced call. This reduced median pose and submission time from 1.0675 to 0.3225 ms in Afterframe and from 1.2075 to 0.3450 ms in Three.js. All nine validation images matched across the engines and retained the previous comparison's digests.
 
 Each pair below gives the median of four run medians and the median of the four p95s, in milliseconds. The range column shows the lowest and highest GPU run medians. The [24 trial summaries](result.json) include every repetition and the reference image digests. They omit individual frame samples.
 
 | Workload | Engine | CPU submit | Pose + submit | GPU | GPU median range | Frame interval |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Retained | Afterframe | 0.8750 / 1.1500 | 0.8875 / 1.1725 | 0.3318 / 0.3436 | 0.0532–0.3379 | 16.6650 / 16.7400 |
-| Retained | Three.js | 1.0225 / 1.5650 | 1.0350 / 1.5750 | 0.3318 / 0.3482 | 0.2273–0.3369 | 16.6650 / 16.7350 |
-| Moving | Afterframe | 0.8275 / 1.2450 | 1.0550 / 1.5200 | 0.3277 / 0.3599 | 0.3267–0.3328 | 16.6650 / 16.7425 |
-| Moving | Three.js | 0.8125 / 1.4025 | 1.0575 / 1.7100 | 0.3267 / 0.3410 | 0.3236–0.3297 | 16.6675 / 16.7275 |
-| Instanced | Afterframe | 0.1100 / 0.1700 | 0.3225 / 0.4600 | 0.2294 / 0.2406 | 0.2263–0.2304 | 16.6650 / 16.7350 |
-| Instanced | Three.js | 0.1375 / 0.2100 | 0.3550 / 0.4675 | 0.2294 / 0.2386 | 0.2273–0.2294 | 16.6650 / 16.7350 |
+| Retained | Afterframe | 0.8225 / 1.2650 | 0.8325 / 1.2750 | 0.2319 / 0.2504 | 0.2017–0.2417 | 16.6650 / 16.7250 |
+| Retained | Three.js | 1.2750 / 1.8825 | 1.2875 / 1.8925 | 0.2406 / 0.9078 | 0.2335–2.0716 | 16.6650 / 16.7325 |
+| Moving | Afterframe | 0.8325 / 1.2975 | 1.0675 / 1.6000 | 0.2509 / 0.2632 | 0.2458–2.0091 | 16.6650 / 16.7250 |
+| Moving | Three.js | 0.9550 / 1.4125 | 1.2075 / 1.7150 | 0.2483 / 0.2652 | 0.2437–0.2550 | 16.6650 / 16.7325 |
+| Instanced | Afterframe | 0.1100 / 0.1575 | 0.3225 / 0.4250 | 0.1792 / 0.1930 | 0.1741–0.1853 | 16.6650 / 16.7300 |
+| Instanced | Three.js | 0.1425 / 0.2125 | 0.3450 / 0.4525 | 0.1782 / 0.1925 | 0.1731–0.1833 | 16.6650 / 16.7300 |
 
-The recorded run used Afterframe source at `404f89b`, Windows, an Intel Core i7-8700K, headless Edge 159, Node.js 22.0.0 and Playwright 1.66.1. The standard WebGL renderer string reported only `WebKit WebGL`. All 864 timer queries returned. The first retained runs had unusually low GPU medians, particularly for Afterframe. The results include those samples.
+The run used Windows, an Intel Core i7-8700K, headless Edge 159, Node.js 24.22.1 and Playwright 1.66.1. The manifest identifies the exact source by its input digest. The standard WebGL renderer string reported only `WebKit WebGL`. All 864 timer queries returned. Two unusually high GPU medians in round two (Three.js retained and Afterframe moving) remain in the measurements. These figures describe this browser, hardware and workload.
 
 ## Reproduce
 
