@@ -38,6 +38,16 @@ Alternatively, set `AFTERFRAME_BENCH_ROOT` to a directory containing the two ins
 
 For a regression check, retain the reference version, browser, workload and display settings. Run the baseline and candidate on the same machine with separate output filenames. Compare the run medians and p95s in both reports. Recheck a suspected regression when the reference arm also shifts or when the difference is comparable with the spread between rounds. The manifest captures dependency versions and a digest of the exact modules and workload served. Refresh the comparison in a separate run when updating Three.js.
 
+To check consistency, run the standard measurement twice on the same revision and machine. Choose the number of repetitions before timing and keep all completed runs.
+
+```sh
+node benchmarks/three-scenes/bench.mjs --measure --out tmp/first.json
+node benchmarks/three-scenes/bench.mjs --measure --out tmp/second.json
+node benchmarks/three-scenes/summary.mjs tmp/first.json tmp/second.json
+```
+
+The combined summary requires distinct run timestamps, matching inputs, environment, image checks and complete timers. It pools the round summaries and shows which engine submitted each scene faster on the GPU in each matched round. The median gap subtracts Three.js from Afterframe in each round before taking the median. This can differ from the difference of the two pooled medians. Both order columns show median gaps in milliseconds. A positive gap in either order is a reason to check timing sensitivity. The last column requires a lower Afterframe GPU median in every round. An advantage on one device cannot predict a win on another.
+
 ## Workload and parity
 
 The [workload](workload.mjs) builds one indexed ellipsoid with 168 triangles. All 512 shapes remain in view, giving 86,016 triangles per frame. The drawing buffer is 960 × 540 at a device pixel ratio of one. Both libraries use the same orthographic camera motion, geometry arrays, shader bodies, fixed directional light, specular highlight and rim light. The shader applies the same color conversion. Both use back-face culling and less-than-or-equal depth testing. Frustum tests are enabled with explicit conservative bounds. Shadows, postprocessing, multisampling and optional draw grouping are off.
