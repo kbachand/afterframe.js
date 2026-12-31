@@ -92,6 +92,23 @@ export function collectLighting(scene,camera,renderer,visit,scratch={}){
   const key=directional.length+8*local.length+128*(Number(output)+2*Number(tone)+4*Number(!!shadow)+8*(fog?.isFogExp2?2:fog?1:0)+32*Number(linearShadow));
   return {u,key:key+8192*Number(finitePoints),token:{},output,tone,shadow,linearShadow,skyLight,directional,local,fog,finitePoints};
 }
+// A stable glass capture uses the same light transforms and linear
+// intensities. Keep its own uniform table and token so per-draw inputs
+// and output-space fog never leak between passes.
+export function captureLighting(frame,camera,renderer,scratch){
+  const {directional,local,skyLight,fog,finitePoints,shadow,linearShadow,u:source}=frame;
+  const u=new PassInputs(source.afGround,source.afSky,source.afAmbient,fog,false,renderer,camera,scratch);
+  for(let i=0;i<directional.length;i++){
+    const {axis,tint}=scratch.directional[i];
+    u[axis]=source[axis];u[tint]=source[tint];
+  }
+  if(local.length){
+    u.afLamps=source.afLamps;u.afEmission=source.afEmission;
+    u.afCone=source.afCone;u.afSpread=source.afSpread;
+  }
+  const key=frame.key&~(128|256);
+  return {u,key,token:{},output:false,tone:false,shadow,linearShadow,skyLight,directional,local,fog,finitePoints};
+}
 // A cache key certifies only the caster inputs. The renderer owns the
 // projection and the lifetime of the actual depth attachment.
 function sameProjection(stamp,clip){

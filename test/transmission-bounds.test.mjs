@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  Box3, BufferGeometry, InstancedMesh, Mesh, MeshPhysicalMaterial,
+  Box3, BoxGeometry, setTransmissionBox, BufferGeometry, InstancedMesh, Mesh, MeshPhysicalMaterial,
   OrthographicCamera, PerspectiveCamera, Sphere, Vector3
 } from '../src/engine/index.js';
 import { neededForTransmission, transmissionBounds } from '../src/engine/transmission_bounds.js';
@@ -73,6 +73,69 @@ test('mirrored nonuniform shear uses the projected radius, with conservative fal
   assert.equal(keep(regions, item), false);
   item.o.geometry.boundingSphere = null;
   assert.equal(keep(regions, item), true);
+});
+
+test('a local capture box stays independent of camera culling and ordinary geometry bounds', () => {
+  const regions = bounds([glass()]), item = opaque(.6, 0, -4, 2), {o} = item;
+  o.geometry = new BoxGeometry(.04, 3, .04);
+  o.geometry.computeBoundingSphere();
+  assert.equal(keep(regions, item), true, 'sphere intersects the sampling region');
+  const box = new Box3(new Vector3(-.02,-1.5,-.02), new Vector3(.02,1.5,.02));
+  assert.equal(setTransmissionBox(o, box), true);
+  box.makeEmpty();
+  assert.equal(keep(regions, item), false, 'a tight box can reject a narrow object');
+  assert.equal(o.geometry.boundingBox, null);
+  o.frustumCulled = false;
+  assert.equal(keep(regions, item), false);
+  o.matrixWorld.set(-2,.6,0,.6, 0,.3,0,0, 0,0,2,-4, 0,0,0,1);
+  assert.equal(keep(regions, item), true, 'shear moves an end into the region');
+  o.matrixWorld.elements[12] = 1.5;
+  assert.equal(keep(regions, item), false);
+  o.matrixWorld.elements[3] = .02;
+  assert.equal(keep(regions, item), true, 'projective transforms fall back');
+  o.updateMatrixWorld(true);
+  assert.equal(setTransmissionBox(o, null), false);
+  assert.equal(keep(regions, item), true);
+});
+
+test('a capture box falls back on geometry, buffer, material or version changes', () => {
+  const regions = bounds([glass()]);
+  for (const change of [
+    o => { o.geometry.attributes.position.needsUpdate = true; },
+    o => { o.geometry.attributes.position.array = o.geometry.attributes.position.array.slice(); },
+    o => { o.geometry.attributes.position = o.geometry.attributes.position.clone(); },
+    o => { o.geometry = o.geometry.clone(); },
+    o => { o.material = o.material.clone(); },
+    o => { o.material.needsUpdate = true; },
+    o => setTransmissionBox(o, new Box3()),
+    o => setTransmissionBox(o, new Box3(new Vector3(-Infinity,0,0), new Vector3(1,1,1)))
+  ]) {
+    const item = opaque(.55), {o} = item;
+    o.geometry = new BoxGeometry(.1, 1, .1);
+    o.geometry.computeBoundingBox();
+    o.frustumCulled = false;
+    assert.equal(setTransmissionBox(o, o.geometry.boundingBox), true);
+    assert.equal(keep(regions, item), false);
+    change(o);
+    assert.equal(keep(regions, item), true);
+  }
+  assert.equal(setTransmissionBox(new InstancedMesh(new BoxGeometry(), new MeshPhysicalMaterial(), 2),
+    new Box3(new Vector3(), new Vector3(1,1,1))), false);
+});
+
+test('a box straddling the eye plane stays visible under an asymmetric projection', () => {
+  const camera = new PerspectiveCamera(60, 1, .15, 20);
+  camera.projectionMatrix.elements[8] = .2;
+  const regions = transmissionBounds([glass(.2)],camera,512,400,{});
+  const item = opaque(0,0,0), {o} = item;
+  o.geometry = new BoxGeometry(.3,.1,1);
+  o.geometry.computeBoundingBox();
+  o.frustumCulled = false;
+  assert.equal(setTransmissionBox(o, o.geometry.boundingBox), true);
+  assert.equal(keep(regions, item), true);
+  o.position.x = .9;
+  o.updateMatrixWorld();
+  assert.equal(keep(regions, item), false);
 });
 
 test('a single unbounded or customized pane disables the optimization for the whole capture', () => {

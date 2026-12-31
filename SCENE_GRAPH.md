@@ -157,6 +157,8 @@ export function mountGyroscope(canvas) {
 
 ## Scope and diagnostics
 
+For an `InstancedMesh` with a compatible `ShaderMaterial`, the renderer can read the four columns of an affine `instanceMatrix` as three floats each. It reconstructs the constant last row `(0, 0, 0, 1)` before multiplication. The buffer still uses 16 floats per instance, so full and specialized passes can share it. Set `instanceMatrix.needsUpdate = true` after edits. Projective rows, partial updates, custom compilation and unsupported shader expressions keep the full input. Set `material.affineInstances = false` to force the full input for a custom shader.
+
 On a first draw that uses both position and normal, the renderer can upload the two streams in a single 24-byte vertex layout. This applies to indexed geometry with up to 65,535 vertices and matching static, unnormalized float32 triples. Packing preserves the input order and precision. The temporary copy is released after upload. Instanced attributes, dynamic buffers and streams with custom upload callbacks retain their independent storage.
 
 Set `needsUpdate = true` after editing an attribute in place. The first edit of a packed pair restores independent buffers, so subsequent partial uploads can update one stream at a time. For geometry that changes every frame, set `DynamicDrawUsage` before the first render to skip the temporary copy.
@@ -212,6 +214,8 @@ The renderer falls back to the separate opaque pass for direct canvas output, re
 For small glossy objects, [geometric specular filtering](docs/specular-aa.md) can reduce glints that flicker during motion.
 
 For a separate capture with a few small transparent surfaces, set `glassMaterial.boundTransmission = true` on every transmitting material and call `geometry.computeBoundingBox()` on each transmitting mesh. This is an opt-in guarantee that the standard glass shader samples inside the projected box plus its refraction and filtering margin. The renderer checks up to eight boxes independently. Opaque objects outside every sampling region can skip the capture. A group with any visible member still draws in full. The screen pass and capture resolution remain unchanged.
+
+For a narrow opaque mesh, `setTransmissionBox(mesh, localBox)` snapshots a local `Box3` for just this capture. The box can reject work even with `frustumCulled = false`. It must enclose every vertex after deformation. The renderer follows object and camera motion. Supply a fresh box after editing positions or shader displacement, and mark edited attributes with `needsUpdate`. Changes to geometry, position storage, material or their tracked versions disable the hint. Pass `null` to remove it. Instanced meshes and material arrays do not accept the hint.
 
 Keep the glass boxes and opaque bounding spheres conservative through all vertex motion. For a displaced opaque mesh without reliable bounds, use `mesh.frustumCulled = false`. Recompute boxes after edits. The full capture remains active for missing bounds, custom glass shader hooks, instanced glass, boxes crossing the eye plane or draw callbacks. Disable the optimization when modifying material or camera state during submission.
 
@@ -281,6 +285,8 @@ For an opaque group that fades in or out, register with `{staticIndices: true, o
 Fixed ranges on stock materials also skip unused leading groups of eight transforms. For example, a draw using only slot 47 of a 48-slot array writes slots 40–47. Custom shader inputs retain the full arrays because they can read arbitrary indices.
 
 With fixed indices, `renderer.maxStaticBatchSize` reports 16 or 48 meshes. Batches above 16 use a separate shader with 48 transform slots on devices offering at least 640 vertex uniform vectors. Reserve 528 vectors for those transforms when extending the vertex shader. Groups up to 16 keep the smaller shader. Measure the cost of extra uniforms, shader compilation and any switch to 32-bit indices before choosing a group size.
+
+Use `reuseCaptureLighting: true` on the renderer when the camera, lights, fog and environment stay fixed during submission, including compile and upload callbacks. A separate glass capture can then reuse the same light directions, colors and intensities. It keeps its own linear fog and draw uniforms. Shadow mapping or opaque draw hooks force a separate light collection. The option defaults to false and is independent of transform reuse.
 
 For scenes with glass, the renderer option `reuseCaptureTransforms: true` lets fixed batches reuse their transforms between a separate opaque capture and the main pass of the same render. Both passes still shade the scene. Use this only if the camera, geometry, materials and transforms stay unchanged throughout submission, including compile and upload callbacks. Opaque draw hooks disable reuse. The next render always recomputes the poses.
 

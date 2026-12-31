@@ -51,6 +51,7 @@ if (root) test('prepared custom vectors and composed cameras match independent m
         return {mesh, colors, gain};
       }
       const a = batch(true), b = batch(false);
+      b.mesh.material.affineInstances = false;
       const link = A.createNodeFiber(graph, {sheen: {attribute: a.colors, index: 2}, signal: {cell: a.gain}});
       camera.position.z = 4;
       scene.add(a.mesh, b.mesh);
@@ -91,6 +92,22 @@ if (root) test('prepared custom vectors and composed cameras match independent m
           if ((i & 3) === 2 && actual[i]) lit++;
         }
         results.push({ms, different, lit, changes, error: gl.getError()});
+      }
+      // Verify both the linked GLSL type and the actual image as the same
+      // instance becomes projective, then returns to an affine transform.
+      for (const w of [1, 1.25, 1]) {
+        for (const {mesh} of [a, b]) {
+          mesh.instanceMatrix.array[15] = w;
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+        const actual = draw(true);
+        const program = gl.getParameter(gl.CURRENT_PROGRAM);
+        const inputs = Array.from({length: gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES)},
+          (_, i) => gl.getActiveAttrib(program, i));
+        const matrix = inputs.find(input => input.name === 'instanceMatrix');
+        if (matrix?.type !== (w === 1 ? gl.FLOAT_MAT4x3 : gl.FLOAT_MAT4)) throw Error('Unexpected instance input');
+        const reference = draw(false);
+        if (actual.some((v, i) => v !== reference[i])) throw Error('Instance layout changed the image');
       }
       // A basic replacement follows the same composition rules as a shader
       // material. Alternate it with the stock and opt-out paths on one mesh.

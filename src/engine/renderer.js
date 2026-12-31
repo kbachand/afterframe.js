@@ -8,7 +8,7 @@ import { inspectCapabilities, fitDrawingBuffer } from '../capabilities.mjs';
 import { createPrograms } from './program_store.js';
 import { createTextureStore } from './texture_store.js';
 import { createVertexStore } from './vertex_store.js';
-import { collectLighting,clipPlanes,culled,drawShadow } from './lighting.js';
+import { collectLighting,captureLighting,clipPlanes,culled,drawShadow } from './lighting.js';
 import { Matrix3,Matrix4,Vector2,Color } from './math.js';
 import { Mesh,InstancedMesh,OrthographicCamera } from './graph.js';
 import { PlaneGeometry } from './geometry.js';
@@ -142,12 +142,13 @@ function clipFromWorld(camera, scratch) {
   return matrix.multiplyMatrices(projection, view);
 }
 export class AfterframeRenderer {
-  constructor({canvas,context,alpha=false,limitPixels=false,reuseCaptureTransforms=false,...attributes}={}){
+  constructor({canvas,context,alpha=false,limitPixels=false,reuseCaptureTransforms=false,reuseCaptureLighting=false,...attributes}={}){
     this.domElement=canvas??context?.canvas??document.createElement('canvas');
     this.gl=context??this.domElement.getContext('webgl2',{alpha,...attributes});
     if(!this.gl)throw Error('WebGL 2 unavailable');
     this.alpha=alpha;this.limitPixels=limitPixels;this.ratio=1;this.width=this.domElement.width;this.height=this.domElement.height;
     this.reuseCaptureTransforms=reuseCaptureTransforms===true;
+    this.reuseCaptureLighting=reuseCaptureLighting===true;
     this.info=info();this.debug={};this.shadowMap={enabled:false,autoUpdate:true,needsUpdate:false};
     this.outputColorSpace=SRGBColorSpace;this.toneMapping=0;this.toneMappingExposure=1;
     this.depthMaterials=new WeakMap();this.activeTarget=null;
@@ -556,7 +557,9 @@ export class AfterframeRenderer {
         const regions=stable&&!glass.some(hasRenderHook)
           ?transmissionBounds(glass,camera,this.capture.width,this.capture.height,list):null;
         try{
-          this.setRenderTarget(this.capture);const linear=collectLighting(scene,camera,this);
+          this.setRenderTarget(this.capture);
+          const linear=this.reuseCaptureLighting&&stable&&!separate?captureLighting(frame,camera,this,lights)
+            :collectLighting(scene,camera,this,null,lights.capture??={});
           for(const k of ['directionalShadowMap','afShadowClip','afShadowSettings'])linear.u[k]=frame.u[k];
           drawOpaque(linear,token,null,regions);
         }finally{this.setRenderTarget(target);}

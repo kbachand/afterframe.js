@@ -4,7 +4,7 @@ import {
   AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh, Mesh, createNodeFiber,
   OrthographicCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial
 } from '../src/engine/index.js';
-import {clipPlanes, collectLighting, culled} from '../src/engine/lighting.js';
+import {clipPlanes, collectLighting, captureLighting, culled} from '../src/engine/lighting.js';
 
 // Track context-wide ARRAY_BUFFER separately from each VAO's element binding.
 // The store must upload to the right buffer even when the VAO does not change.
@@ -346,6 +346,32 @@ test('nested renders and throwing hooks cannot change or retain the active queue
   draw();
   assert.equal(renderer.renderScratch.list.items[0],first);
   assert.equal(stats.draws.length,3);
+});
+
+test('shared capture lighting matches independent linear lighting without reusing draw inputs', t => {
+  const {scene,renderer,camera}=setup(t), scratch={};
+  const point=new PointLight(0xffaa66,2,6), sun=new DirectionalLight(0xf0eeee,1.1);
+  point.position.set(1,2,3);
+  point.sourceRadius=.4;
+  scene.add(point,sun,new AmbientLight(0x515151));
+  scene.fog=new Fog(0x774444,.2,5);
+  renderer.toneMapping=1;
+  for(const target of [null,{}]){
+    renderer.getRenderTarget=()=>target;
+    const main=collectLighting(scene,camera,renderer,null,scratch);
+    renderer.getRenderTarget=()=>({});
+    const expected=collectLighting(scene,camera,renderer);
+    const capture=captureLighting(main,camera,renderer,scratch);
+    assert.deepEqual(capture,expected);
+    assert.notEqual(capture.u,main.u);
+    assert.notEqual(capture.token,main.token);
+    assert.equal(capture.u.afLamps,main.u.afLamps);
+    capture.u.afReceive=true;
+    assert.equal(main.u.afReceive,undefined);
+    assert.equal(capture.u.fogColor,scene.fog.color);
+    if(!target)assert.notDeepEqual(main.u.fogColor,capture.u.fogColor);
+    scene.remove(point,sun);
+  }
 });
 
 test('lighting vector reuse resets spot cones when the next frame has point lights', t => {

@@ -516,10 +516,11 @@ vec3 afFilmic(vec3 x){
 vec3 afEncode(vec3 c){return mix(1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,12.92*c,lessThanEqual(c,vec3(.0031308)));}
 vec4 linearToOutputTexel(vec4 c){return vec4(afEncode(c.rgb),c.a);}
 `;
-export function stageSource(src,defines,vertex){
+const affineVs=vs.replace('in mat4 instanceMatrix;', 'in mat4x3 instanceMatrix;');
+export function stageSource(src,defines,vertex,affine=false){
   const expanded=src.replace(/#include\s*<([A-Za-z0-9_]+)>/g,(_,key)=>{
     if(!Object.hasOwn(ShaderChunk,key))throw Error('Unknown shader extension '+key);
     return '\n'+ShaderChunk[key]+'\n';
   });
-  return '#version 300 es\n'+defines+shared+(vertex?vs:fs)+expanded;
+  return '#version 300 es\n'+defines+shared+(vertex?(affine?affineVs:vs):fs)+expanded;
 }

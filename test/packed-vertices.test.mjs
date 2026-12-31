@@ -230,6 +230,43 @@ test('a depth-only first draw uploads only positions and a missing normal stays 
   close();
 });
 
+test('retained layouts revalidate packed slots, direct streams and custom fields across programs',()=>{
+  const {bind,gl,store,live,close}=fixture(),geometry=triangle(),mesh=new Mesh(geometry);
+  const attr=n=>new BufferAttribute(new Float32Array(9).fill(n),3);
+  for(const [k,v] of [['uv',1],['color',2],['afTransformSlot',3],['customOffset',4]]) geometry.setAttribute(k,attr(v));
+  const program=['uv','afTransformSlot','normal','color','position','customOffset'];
+  const secondary=['color','position'];
+  const {fields,vao,draw}=bind(mesh,program),pair=fields[2].buffer;
+  assert.equal(fields[4].buffer,pair);
+  assert.equal(bind(mesh,secondary).fields[1].buffer,pair);
+  const uploads=store.uploads;
+  for(let i=0;i<5;i++){
+    assert.equal(bind(mesh,program).draw,draw);
+    assert.equal(bind(mesh,secondary).fields[1].buffer,pair);
+  }
+  assert.equal(store.uploads,uploads);
+  geometry.setAttribute('uv',attr(5));
+  mesh.afTransformSlot=attr(6);
+  geometry.attributes.color.array=attr(7).array;
+  geometry.setAttribute('customOffset',attr(8));
+  geometry.index.setUsage(DynamicDrawUsage);
+  bind(mesh,secondary);
+  const next=bind(mesh,program);
+  assert.equal(next.vao,vao);
+  assert.equal(vao.index.usage,DynamicDrawUsage);
+  assert.deepEqual([0,1,3,5].map(i=>next.fields[i].buffer.data[0]),[5,6,7,8]);
+  geometry.attributes.normal.setUsage(DynamicDrawUsage);
+  assert.equal(bind(mesh,program).fields[2].buffer.usage,DynamicDrawUsage);
+  assert.ok(live.has(pair),'secondary VAO still owns its packed slot');
+  assert.equal(bind(mesh,secondary).fields[1].stride,0);
+  assert.ok(!live.has(pair));
+  geometry.index.array=Uint32Array.of(1,0,2);
+  assert.equal(bind(mesh,program).draw.indexType,gl.UNSIGNED_INT);
+  assert.equal(bind(mesh,secondary).draw.indexType,gl.UNSIGNED_INT);
+  assert.deepEqual(vao.index.data,geometry.index.array);
+  close();
+});
+
 test('two meshes sharing only positions retain their own normal data',()=>{
   const {bind,live,close}=fixture(),a=new Mesh(triangle()),b=new Mesh(triangle());
   const program=['position','normal'];

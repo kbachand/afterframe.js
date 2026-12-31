@@ -47,7 +47,57 @@ export function transmissionBounds(glass, camera, width, height, scratch) {
   return regions;
 }
 
+// Explicit local bounds for opaque meshes that move or deform. These
+// belong only to the transmission capture. Disabling ordinary frustum
+// culling does not force the camera or shadow passes to use this box.
+const boxes = new WeakMap();
+
+export function setTransmissionBox(mesh, box) {
+  if (!mesh?.isMesh || mesh.isInstancedMesh) return false;
+  const {geometry, material} = mesh, position = geometry?.attributes?.position;
+  const min = box?.min, max = box?.max;
+  if (!position || !material || Array.isArray(material) || !min || !max ||
+      !(min.x <= max.x && min.y <= max.y && min.z <= max.z) ||
+      !Number.isFinite(min.x + min.y + min.z + max.x + max.y + max.z)) {
+    boxes.delete(mesh);
+    return false;
+  }
+  let state = boxes.get(mesh);
+  if (!state) { state = {}; boxes.set(mesh, state); }
+  state.geometry = geometry; state.material = material; state.shader = material.version;
+  state.position = position; state.array = position.array; state.version = position.version;
+  state.x0 = min.x; state.x1 = max.x;
+  state.y0 = min.y; state.y1 = max.y;
+  state.z0 = min.z; state.z1 = max.z;
+  return true;
+}
+
+function boxIntersects(o, box, regions) {
+  const {position} = box, e = o.matrixWorld.elements;
+  if (o.isInstancedMesh || o.geometry !== box.geometry || o.material !== box.material ||
+      o.material.version !== box.shader || o.geometry.attributes.position !== position ||
+      position.version !== box.version || position.array !== box.array ||
+      e[3] !== 0 || e[7] !== 0 || e[11] !== 0 || e[15] !== 1) return true;
+  // Pull each plane into local space and use the most positive corner.
+  // No projection division, even when an edge crosses the eye plane.
+  next: for (let i = 0; i < regions.length; i++) {
+    const p = regions[i];
+    for (let j = 0; j < 4; j++) {
+      const a = p[j], b = p[j+4], c = p[j+8];
+      const u = a*e[0] + b*e[1] + c*e[2], v = a*e[4] + b*e[5] + c*e[6];
+      const w = a*e[8] + b*e[9] + c*e[10], d = a*e[12] + b*e[13] + c*e[14] + p[j+12];
+      const distance = d + u*(u < 0 ? box.x0 : box.x1) + v*(v < 0 ? box.y0 : box.y1) +
+        w*(w < 0 ? box.z0 : box.z1);
+      if (distance < 0 && Number.isFinite(distance)) continue next;
+    }
+    return true;
+  }
+  return false;
+}
+
 function intersects(o, regions) {
+  const box = boxes.get(o);
+  if (box && !boxIntersects(o, box, regions)) return false;
   if (!o.frustumCulled || !o.isMesh) return true;
   const sphere = (o.isInstancedMesh ? o : o.geometry).boundingSphere;
   const e = o.matrixWorld.elements;
