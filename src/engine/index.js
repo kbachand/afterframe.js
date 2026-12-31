@@ -12,6 +12,7 @@ export * from './shaders.js';
 export * from './passes.js';
 export {LensPass} from './lens_pass.js';
 export * from './renderer.js';
+export {setTransmissionBox} from './transmission_bounds.js';
 export {watchDisplayDensity} from './display_density.js';
 export {createDepthBudget} from './depth_budget.js';
 export {createDetailBudget} from './detail_budget.js';

@@ -209,3 +209,5 @@ export async function run(name,mode,options) {
     return {...result,submit,total,intervals,gpu};
   } finally { engine.dispose(); }
 }
+
+export {check, frame, prepare};

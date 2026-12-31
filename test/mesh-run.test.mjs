@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AfterframeRenderer, Color, InstancedMesh, Mesh, MeshStandardMaterial,
+  AfterframeRenderer, Color, InstancedMesh, Mesh, MeshPhysicalMaterial, MeshStandardMaterial,
   OrthographicCamera, PlaneGeometry, Scene
 } from '../src/engine/index.js';
 import {reflectGPUInputs} from '../src/engine/fiber.js';
@@ -49,6 +49,33 @@ test('adjacent meshes share one layout and still update all object inputs on eve
   assert.equal(meshes[1].modelViewMatrix.elements[12],23);
 });
 
+test('a stable glass capture reuses ordinary poses only within one render',()=>{
+  const {renderer,meshes,scene,draw,draws}=fixture();
+  const pane=new Mesh(new PlaneGeometry(),new MeshPhysicalMaterial({transmission:1}));
+  pane.frustumCulled=false;
+  scene.add(pane);
+  renderer.profile={compact:false};
+  renderer.gl.drawingBufferWidth=renderer.gl.drawingBufferHeight=100;
+  renderer.textures={canCapture:()=>false};
+  renderer.setRenderTarget=t=>{renderer.activeTarget=t;};
+  let calls=0;
+  const {normalMatrix}=meshes[0],get=normalMatrix.getNormalMatrix;
+  normalMatrix.getNormalMatrix=function(m){calls++;return get.call(this,m);};
+  draw();
+  assert.equal(calls,2);
+  renderer.reuseCaptureTransforms=true;
+  calls=0;draw();
+  assert.equal(calls,1);
+  assert.equal(draws.length,11);
+  meshes[0].position.x=5;
+  calls=0;draw();
+  assert.equal(calls,1);
+  assert.equal(meshes[0].modelViewMatrix.elements[12],5);
+  meshes[3].onBeforeRender=()=>{};
+  calls=0;draw();
+  assert.equal(calls,2);
+});
+
 test('nested hooks and changing layouts break the run in both directions',()=>{
   const {meshes,draws,binds,draw,renderer,camera}=fixture();
   const child=new Scene(),other=new Mesh(new PlaneGeometry(1,1,2,2),meshes[0].material);
@@ -81,6 +108,27 @@ test('separate shadow variants, instanced attributes, geometry groups and materi
     assert.equal(binds.length,6);
     delete meshes[1][key];
   }
+});
+
+test('alternating transparent materials share an existing VAO without sharing uniforms or ordering',()=>{
+  const {renderer,meshes,material,binds,draw}=fixture();
+  const second=new MeshStandardMaterial();
+  material.transparent=second.transparent=true;
+  const program={program:{},getUniforms:()=>[]},events=[];
+  meshes[1].material=meshes[3].material=second;
+  const prepared=[];
+  renderer.programs.prepare=m=>{
+    prepared.push(m.id);
+    return {program,submit:(frame,obj)=>events.push([m.id,obj.id])};
+  };
+  draw();
+  assert.equal(binds.length,1);
+  assert.deepEqual(prepared,[material.id,second.id]);
+  assert.deepEqual(events,meshes.map(o=>[o.material.id,o.id]));
+  // An intervening hook must invalidate the shared binding on both sides.
+  meshes[2].onBeforeRender=()=>{};
+  draw();
+  assert.deepEqual(binds.map(o=>o.id),[meshes[0],meshes[2],meshes[3]].map(o=>o.id));
 });
 
 test('an upload callback replacing the shared index takes effect on the next mesh',()=>{

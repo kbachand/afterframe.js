@@ -38,6 +38,16 @@ Alternatively, set `AFTERFRAME_BENCH_ROOT` to a directory containing the two ins
 
 For a regression check, retain the reference version, browser, workload and display settings. Run the baseline and candidate on the same machine with separate output filenames. Compare the run medians and p95s in both reports. Recheck a suspected regression when the reference arm also shifts or when the difference is comparable with the spread between rounds. The manifest captures dependency versions and a digest of the exact modules and workload served. Refresh the comparison in a separate run when updating Three.js.
 
+To check consistency, run the standard measurement twice on the same revision and machine. Choose the number of repetitions before timing and keep all completed runs.
+
+```sh
+node benchmarks/three-scenes/bench.mjs --measure --out tmp/first.json
+node benchmarks/three-scenes/bench.mjs --measure --out tmp/second.json
+node benchmarks/three-scenes/summary.mjs tmp/first.json tmp/second.json
+```
+
+The combined summary requires distinct run timestamps, matching inputs, environment, image checks and complete timers. It pools the round summaries and shows which engine submitted each scene faster on the GPU in each matched round. The median gap subtracts Three.js from Afterframe in each round before taking the median. This can differ from the difference of the two pooled medians. Both order columns show median gaps in milliseconds. A positive gap in either order is a reason to check timing sensitivity. The last column requires a lower Afterframe GPU median in every round. An advantage on one device cannot predict a win on another.
+
 ## Workload and parity
 
 The [workload](workload.mjs) builds one indexed ellipsoid with 168 triangles. All 512 shapes remain in view, giving 86,016 triangles per frame. The drawing buffer is 960 × 540 at a device pixel ratio of one. Both libraries use the same orthographic camera motion, geometry arrays, shader bodies, fixed directional light, specular highlight and rim light. The shader applies the same color conversion. Both use back-face culling and less-than-or-equal depth testing. Frustum tests are enabled with explicit conservative bounds. Shadows, postprocessing, multisampling and optional draw grouping are off.
@@ -55,3 +65,21 @@ Uniform writes are excluded from buffer byte counts. In the [runner](bench.mjs),
 Each of four rounds tests all three workloads. The first engine alternates across rounds and every arm starts on a fresh page. After 36 warm-up frames, 120 animation frames measure the CPU and browser cadence. **CPU submit** starts immediately before marking any instance buffer dirty and calling render. **Pose + submit** also includes camera movement, procedural animation and instance matrix generation. **Frame interval** uses successive browser animation timestamps. **GPU** measures rendering during a separate 36-frame phase with asynchronous `EXT_disjoint_timer_query_webgl2` queries when available. The runner discards pending samples on a disjoint reading and records missing queries. CPU and GPU work can overlap.
 
 The results cover a shared application shader. The two libraries' built-in physical materials, loading, first-use compilation, texture streaming, shadow maps and heavy offscreen culling require different experiments. Browser scheduling, GPU clocks and driver behavior can affect these small timings. Test on representative target hardware before choosing a rendering strategy.
+
+## Optional paired GPU measurement
+
+Use this separate trial to check how much the timing result depends on when each engine draws. With the comparison dependencies above installed, run the following command from the repository root.
+
+```sh
+node benchmarks/three-scenes/bench.mjs --paired-gpu --out tmp/paired-gpu.json
+```
+
+Each workload runs on two visible WebGL 2 canvases in the same page, each with its own 960 × 540 drawing buffer. Both engines use the same scene preparation, camera poses and draw calls as the standard comparison. The runner checks the three RGBA hashes, raster state, coverage, topology and uploads before timing. It alternates context creation order across four rounds. Within each round the first draw alternates every animation frame, including the 36 warm-up frames. Each measured frame uses the same pose for both engines. Only the draw is inside each timer query.
+
+The output includes all accepted frame pairs in raw nanoseconds. Each of the four rounds attempts 120 pairs per workload. A GPU disjoint signal from either context discards every pending pair. Nonpositive or nonfinite readings and queries still pending after 30 extra frames count as invalid or incomplete pairs. No slow positive sample is trimmed. The command fails on missing timer support, unequal images, GL errors or a round with no usable pairs.
+
+The `summary` section reports milliseconds. A negative `delta.median` means Afterframe took less GPU time for the median pair. The runner subtracts the two times for each frame before taking this median. Review the 5th and 95th percentiles, median absolute deviation, win and tie counts, discarded pairs and the medians by round, first draw and first context. `consistentDirection` is true only when the median differences in all of these groups have the same nonzero sign. This is a sensitivity check. It cannot establish statistical significance or predict the ranking on another device.
+
+After each animation frame wait, the runner draws one untimed pose per engine in the same order as the first measured pair. These draws use the camera and animation one trial length ahead to exercise the same uploads and reduce the effect of GPU idle time on the first draw. After each warm and timed draw, a single pixel read finishes that context's work before the next draw. All readbacks are outside the timers. This changes scheduling and can affect clock speeds, so this mode measures isolated draws.
+
+For a sustained workload, add `--sustained` to `--paired-gpu`. This runs three consecutive measured pairs between animation frames, 360 pairs per round. An odd number of pairs lets both engines take turns drawing first after the wait. Each draw still has its own query and pose. The extra work can change GPU clocks and makes this a separate measurement. Use the original `--measure` run for asynchronous playback, CPU cost and frame cadence. The original `summary.mjs` expects that separate-page format.

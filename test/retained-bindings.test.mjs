@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-  AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh, createNodeFiber,
+  AfterframeRenderer, AmbientLight, Color, DirectionalLight, Fog, InstancedMesh, Mesh, createNodeFiber,
   OrthographicCamera, PlaneGeometry, PointLight, Scene, ShaderMaterial
 } from '../src/engine/index.js';
-import {collectLighting} from '../src/engine/lighting.js';
+import {clipPlanes, collectLighting, captureLighting, culled} from '../src/engine/lighting.js';
 
 // Track context-wide ARRAY_BUFFER separately from each VAO's element binding.
 // The store must upload to the right buffer even when the VAO does not change.
@@ -59,6 +59,28 @@ function setup(t) {
   t.after(() => renderer.dispose());
   return {gl, renderer, camera, mesh, scene, stats, draw: () => renderer.render(scene, camera)};
 }
+
+test('ordinary siblings reuse a material program while binding distinct vertex layouts', t => {
+  const {gl, renderer, mesh, scene, draw} = setup(t);
+  scene.remove(mesh);
+  const parameter = gl.getProgramParameter;
+  gl.getProgramParameter = (p,k) => k === gl.ACTIVE_ATTRIBUTES ? 1 : parameter.call(gl,p,k);
+  const counts = [];
+  gl.drawElements = (_,count) => counts.push(count);
+  const parts = [1,2,3,4].map(n => new Mesh(new PlaneGeometry(1,1,n,1),mesh.material));
+  parts[3].geometry.setAttribute('color',parts[3].geometry.attributes.normal.clone());
+  scene.add(...parts);
+  draw();
+  counts.length = 0;
+  const prepare = t.mock.method(renderer.programs,'prepare');
+  draw();
+  assert.deepEqual(counts,[6,12,18,24]);
+  assert.equal(prepare.mock.callCount(),2);
+  parts[1].onBeforeRender = () => {};
+  prepare.mock.resetCalls();
+  draw();
+  assert.equal(prepare.mock.callCount(),4);
+});
 
 test('a changing instance stream keeps its bindings while every pose is submitted', t => {
   const {mesh, stats, draw} = setup(t);
@@ -161,6 +183,34 @@ test('switching objects, release, foreign bindings and context restoration reacq
   draw();
   assert.equal(stats.colors.length, before + 1);
   assert.deepEqual(stats.draws.at(-1), [4, -.5, 6]);
+});
+
+test('sphere culling delays the scale calculation until the center crosses a plane', t => {
+  const {mesh}=setup(t);
+  mesh.frustumCulled=true;
+  mesh.computeBoundingSphere();
+  mesh.boundingSphere.radius=.25;
+  const world=mesh.matrixWorld, scale=world.getMaxScaleOnAxis.bind(world);
+  let reads=0;
+  world.getMaxScaleOnAxis=()=>{reads++;return scale();};
+  const lens=new OrthographicCamera(-1,1,1,-1,1,9);
+  lens.position.z=5;
+  lens.updateMatrixWorld();
+  const planes=clipPlanes(lens);
+  const check=(x,y,expected,count)=>{
+    mesh.position.set(x,y,0);
+    mesh.scale.set(2,1,1);
+    mesh.updateMatrixWorld(true);
+    reads=0;
+    assert.equal(culled(mesh,planes),expected);
+    assert.equal(reads,count);
+  };
+  check(0,0,false,0);
+  check(1,1,false,0);
+  check(1.5,1.4,false,1);
+  check(-1.3,1.51,true,1);
+  mesh.boundingSphere.radius=-1;
+  check(0,0,true,1);
 });
 
 test('clip planes are computed only when a visible object requests frustum testing', t => {
@@ -296,6 +346,32 @@ test('nested renders and throwing hooks cannot change or retain the active queue
   draw();
   assert.equal(renderer.renderScratch.list.items[0],first);
   assert.equal(stats.draws.length,3);
+});
+
+test('shared capture lighting matches independent linear lighting without reusing draw inputs', t => {
+  const {scene,renderer,camera}=setup(t), scratch={};
+  const point=new PointLight(0xffaa66,2,6), sun=new DirectionalLight(0xf0eeee,1.1);
+  point.position.set(1,2,3);
+  point.sourceRadius=.4;
+  scene.add(point,sun,new AmbientLight(0x515151));
+  scene.fog=new Fog(0x774444,.2,5);
+  renderer.toneMapping=1;
+  for(const target of [null,{}]){
+    renderer.getRenderTarget=()=>target;
+    const main=collectLighting(scene,camera,renderer,null,scratch);
+    renderer.getRenderTarget=()=>({});
+    const expected=collectLighting(scene,camera,renderer);
+    const capture=captureLighting(main,camera,renderer,scratch);
+    assert.deepEqual(capture,expected);
+    assert.notEqual(capture.u,main.u);
+    assert.notEqual(capture.token,main.token);
+    assert.equal(capture.u.afLamps,main.u.afLamps);
+    capture.u.afReceive=true;
+    assert.equal(main.u.afReceive,undefined);
+    assert.equal(capture.u.fogColor,scene.fog.color);
+    if(!target)assert.notDeepEqual(main.u.fogColor,capture.u.fogColor);
+    scene.remove(point,sun);
+  }
 });
 
 test('lighting vector reuse resets spot cones when the next frame has point lights', t => {

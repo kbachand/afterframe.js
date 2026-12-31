@@ -458,11 +458,22 @@ export const ShaderChunk={
 // Only specialize unmodified engine sources. Extension chunks can change
 // alpha, the light response, material weights or the meaning of a slot.
 const defaults = Object.entries(ShaderChunk);
+function stockEnvironment(material) {
+  return Object.entries(material.defines ?? {}).every(([k,v]) => (k==='STANDARD'||k==='PHYSICAL') && v==='') &&
+    defaults.every(([k,v]) => ShaderChunk[k] === v);
+}
 export function stockStages(recipe, material) {
   return recipe.vertexShader === vertexShader && recipe.fragmentShader === surface &&
-    !Object.keys(recipe.uniforms).length &&
-    Object.entries(material.defines ?? {}).every(([k,v]) => (k==='STANDARD'||k==='PHYSICAL') && v==='') &&
-    defaults.every(([k,v]) => ShaderChunk[k] === v);
+    !Object.keys(recipe.uniforms).length && stockEnvironment(material);
+}
+
+// A fragment extension can add ordinary controls without changing which
+// transforms the stock vertex stage reads. Reject new chunks, slot symbols,
+// macro construction and line splicing. Custom cells still upload in full.
+const slotAccess = /af(?:Views|Worlds|Normals|TransformSlot)|AF_TRANSFORM_SLOTS|\\|#(?!\s*(?:include|if|ifdef|ifndef|elif|else|endif)\b)/;
+export function slotSafeFragment(recipe, material) {
+  return recipe.vertexShader === vertexShader && !slotAccess.test(recipe.fragmentShader) &&
+    Reflect.ownKeys(ShaderChunk).length === defaults.length && stockEnvironment(material);
 }
 const shared=`
 precision highp float;
@@ -516,10 +527,11 @@ vec3 afFilmic(vec3 x){
 vec3 afEncode(vec3 c){return mix(1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,12.92*c,lessThanEqual(c,vec3(.0031308)));}
 vec4 linearToOutputTexel(vec4 c){return vec4(afEncode(c.rgb),c.a);}
 `;
-export function stageSource(src,defines,vertex){
+const affineVs=vs.replace('in mat4 instanceMatrix;', 'in mat4x3 instanceMatrix;');
+export function stageSource(src,defines,vertex,affine=false){
   const expanded=src.replace(/#include\s*<([A-Za-z0-9_]+)>/g,(_,key)=>{
     if(!Object.hasOwn(ShaderChunk,key))throw Error('Unknown shader extension '+key);
     return '\n'+ShaderChunk[key]+'\n';
   });
-  return '#version 300 es\n'+defines+shared+(vertex?vs:fs)+expanded;
+  return '#version 300 es\n'+defines+shared+(vertex?(affine?affineVs:vs):fs)+expanded;
 }

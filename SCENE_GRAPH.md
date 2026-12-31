@@ -157,11 +157,21 @@ export function mountGyroscope(canvas) {
 
 ## Scope and diagnostics
 
+For animated indexed geometry, set `geometry.streamPositionNormal = true` when the position and normal attributes are adjacent views into the same `Float32Array` storage. Use `DynamicDrawUsage`, matching counts and three unnormalized components per vertex. Put all positions first, immediately followed by all normals. Mark each edited attribute with `needsUpdate = true`. Full updates to both views share one upload. Single-plane edits and update ranges still affect only the indicated data. Independent storage, custom upload callbacks and incompatible layouts fall back to separate buffers.
+
+For an `InstancedMesh` with a compatible `ShaderMaterial`, the renderer can read the four columns of an affine `instanceMatrix` as three floats each. It reconstructs the constant last row `(0, 0, 0, 1)` before multiplication. The same constant row is available to the compiler for compatible products with an affine parent model matrix. A projective parent keeps all four model rows. The buffer still uses 16 floats per instance, so full and specialized passes can share it. Set `instanceMatrix.needsUpdate = true` after edits. Projective rows, partial updates, custom compilation and unsupported shader expressions keep the full input. Set `material.affineInstances = false` to force the full input for a custom shader.
+
+On a first draw that uses both position and normal, the renderer can upload the two streams in a single 24-byte vertex layout. This applies to indexed geometry with up to 65,535 vertices and matching static, unnormalized float32 triples. Packing preserves the input order and precision. The temporary copy is released after upload. Instanced attributes, dynamic buffers and streams with custom upload callbacks retain their independent storage.
+
+Set `needsUpdate = true` after editing an attribute in place. The first edit of a packed pair restores independent buffers, so subsequent partial uploads can update one stream at a time. For geometry that changes every frame, set `DynamicDrawUsage` before the first render to skip the temporary copy.
+
 The renderer caches program, texture and material bindings across frames. Give it a dedicated WebGL 2 context. If diagnostic code alters bindings, restore the context defaults and call `renderer.resetState()` before drawing again. Context creation can fail, and a browser can decline to restore a lost context. Keep a fallback visible when graphics are unavailable. The materials approximate coated, metallic and diffuse surfaces with direct and ambient lighting. The demo simulates a rotating assembly without solving gyroscopic forces.
 
 The application controls frame scheduling. The scene graph does not automatically sample a timeline or adapt resolution to measured frame time. For multiple copies of one mesh, consider `InstancedMesh` or the [indexed mesh renderer](MESH_RENDERER.md). For one fullscreen fragment program, see the [scene renderer](SCENE_RENDERER.md).
 
 Inspect `renderer.info.render.calls` and `renderer.info.render.triangles` immediately after a frame. The default counters reset on each render. `renderer.info.memory` counts cached geometry and texture objects. `renderer.profile.gpuTimer` and `renderer.profile.floatColor` indicate optional capabilities. Neither is required for this demo. Readback and GPU timing queries belong in diagnostics, outside the animation loop.
+
+When `bumpMap` and `roughnessMap` on a standard or physical material share the same 2D texture, the renderer can bind them to one texture unit. Each map keeps its own sampling logic. Assigning different textures restores separate bindings on the next draw. Depth textures, render targets and custom sampler inputs keep independent units.
 
 ## Round geometry and studio highlights
 
@@ -207,6 +217,32 @@ The renderer falls back to the separate opaque pass for direct canvas output, re
 
 For small glossy objects, [geometric specular filtering](docs/specular-aa.md) can reduce glints that flicker during motion.
 
+For a separate capture with a few small transparent surfaces, set `glassMaterial.boundTransmission = true` on every transmitting material and call `geometry.computeBoundingBox()` on each transmitting mesh. This is an opt-in guarantee that the standard glass shader samples inside the projected box plus its refraction and filtering margin. The renderer checks up to eight boxes independently. Opaque objects outside every sampling region can skip the capture. A group with any visible member still draws in full. The screen pass and capture resolution remain unchanged.
+
+For a narrow opaque mesh, `setTransmissionBox(mesh, localBox)` snapshots a local `Box3` for just this capture. The box can reject work even with `frustumCulled = false`. It must enclose every vertex after deformation. The renderer follows object and camera motion. Supply a fresh box after editing positions or shader displacement, and mark edited attributes with `needsUpdate`. Changes to geometry, position storage, material or their tracked versions disable the hint. Pass `null` to remove it. Instanced meshes and material arrays do not accept the hint.
+
+Keep the glass boxes and opaque bounding spheres conservative through all vertex motion. For a displaced opaque mesh without reliable bounds, use `mesh.frustumCulled = false`. Recompute boxes after edits. The full capture remains active for missing bounds, custom glass shader hooks, instanced glass, boxes crossing the eye plane or draw callbacks. Disable the optimization when modifying material or camera state during submission.
+
+This capture is valid only for the opted-in glass surfaces. Keep the full capture if any other custom shader reads the opaque texture.
+
+## Orthographic cameras and model matrix uploads
+
+For simple vertex products in a `ShaderMaterial`, the renderer checks for an orthographic projection without shear and an affine view at upload precision. It exposes the constant components to the shader compiler while retaining the original product order. A skewed projection or projective view switches back to the general program. Set `precomposeCamera: false` to leave camera expressions untouched.
+
+Set `packModelRows: true` on a compatible `ShaderMaterial` to represent the built-in vertex `modelMatrix` as four uniform rows and reconstruct the original matrix in the shader. The first upload fills the active rows. Later draws only send the prefix through the last changed row. Moving between two affine transforms typically takes 12 floats instead of 16. A projective transform can change all four rows. A completely unchanged matrix requires no upload.
+
+The renderer keeps the original path for custom matrix bindings, shader declarations that conflict with the internal names, fragment reads of the model matrix and transform batches. Set `material.packModelRows = false` to compare both paths on a device. A smaller uniform update does not guarantee lower GPU time. The driver may copy a larger block internally.
+
+## Preparing a later draw
+
+After linking, an application can supply a detached group of representative meshes to `renderer.preparePipelineSteps(scene, camera, signal, deadline, {root})`. The lighting comes from the scene. For this group the renderer queues one triangle per available program and yields after each submission, so the caller can continue preparing buffers while the GPU works. A yielded step is not a GPU completion signal. Use `waitForSubmission` when completion matters.
+
+Only use this option before the first real frame on a hidden canvas. To prepare a different framebuffer format, bind a disposable render target and pass the same object as `{root, target}`. The caller must restore the target and close the iterator on cancellation. Preparation stops on a target switch, first frame, context change, abort or deadline. Detached preparation skips scenes with shadow maps enabled. Regular scene preparation keeps its original GPU checkpoints.
+
+## Discard multisample data after a full redraw
+
+Set `discardSamples: true` on a `WebGLRenderTarget` only if you clear or fully overwrite color and depth every time you return to it. Switching targets resolves the image and lets the GPU discard the source samples, which can save memory bandwidth on tile-based GPUs. Resolved color and depth textures stay available. Opaque snapshots, single-sample targets and targets with stencil are unaffected. Leave the default `false` for incremental draws or render hooks that switch targets mid-pass.
+
 ## Move objects efficiently
 
 The renderer checks the last opaque, transparent and shadow draw order against each new traversal. It repairs small changes and uses a full stable sort for larger changes. The [CPU benchmark](benchmarks/render-order/README.md) compares the submitted mesh sequences while moving the camera and shuffling priorities.
@@ -238,9 +274,27 @@ const registration = renderer.batchMeshes(marks);
 
 Register 2–16 different meshes once, preferably before preparing shaders. Use one shared, opaque, double-sided standard or physical material with normal blending, no transmission and no wireframe. The renderer needs compatible indexed triangle attributes and full draw ranges. Keep per-object draw hooks, upload hooks, morph attributes and instancing out of the batch. Registration returns `null` for unsupported input. The meshes remain drawable individually.
 
-After visibility checks and sorting, adjacent compatible parts with the same shadow reception can share a draw. The renderer keeps their triangle order, UVs, colors and per-object normal transforms. Picking and shadow passes still use the originals. A single visible part, an incompatible material or an edited attribute falls back to ordinary drawing. Set `attribute.needsUpdate = true` after editing a buffer. Dispose and register again to pack edited sources. Disposing a source geometry, the shared material or the renderer releases the registration.
+After visibility checks and sorting, adjacent compatible parts with the same shadow reception can share a draw. The renderer keeps their triangle order, UVs, colors and per-object normal transforms. Picking and shadow passes still use the originals. An incompatible material or an edited attribute falls back to ordinary drawing. By default a single visible part does too. Set `attribute.needsUpdate = true` after editing a buffer. Dispose and register again to pack edited sources. Disposing a source geometry, the shared material or the renderer releases the registration.
 
 Budget for a copy of the attributes and indices, a second index list for reordering, one byte per vertex for the slot, and three matrix arrays. The GPU also indexes a transform per vertex. Measure CPU, GPU and memory separately on your target devices. For many copies of one shape, consider `InstancedMesh`.
+
+For freshly generated meshes with exclusively owned buffers, use `renderer.batchMeshes(meshes, {adoptVertices: true})` before the first upload. This replaces each vertex attribute's `array` with a disjoint view of the merged storage. Read and edit through the attribute after registration. Old array references no longer address the live vertices. Never transfer or detach a view's backing buffer. The views remain valid after disposal and can keep the entire allocation alive, so group objects with similar lifetimes.
+
+This option needs writable attributes backed by independent, fixed-length buffers. It keeps local index arrays and rebases them as the draw order changes, saving the second index list. Split runs occupy separate ranges in the merged index buffer. Unchanged runs can reuse those ranges across passes. A scene with frequent crossings may benefit from the default precomputed indices.
+
+For frequent changes in visibility or depth order, try `renderer.batchMeshes(meshes, {staticIndices: true})`. The merged index buffer stays fixed. The renderer sends visible ranges in sorted order through `WEBGL_multi_draw`, combining adjacent ranges. Without the extension it draws each range separately. This can increase the number of calls. The two range arrays cost eight bytes per mesh and replace the second index list. Every mesh must have a nonempty index buffer. This option works with `adoptVertices`.
+
+For an opaque group that fades in or out, register with `{staticIndices: true, orderedAlpha: true}` while its material is opaque. You can then animate `opacity` and toggle `transparent`. The renderer retains the merged buffers for isolated parts in both passes. It takes the normal back-to-front order for transparent objects and splits a run wherever another object intervenes. An opaque grouping preference never changes this order. Set `depthWrite` as you would for unbatched transparent meshes. Transmission, custom blending and per-object hooks still use separate draws.
+
+For one-sided surfaces, `{staticIndices: true, matchWinding: true}` accepts basic, standard and physical materials without a depth prepass. The renderer splits a run when the sign of the world transform determinant changes so a mirrored object keeps the correct front face. Add `orderedAlpha: true` to this combination to register a group that is already transparent. A shared material must still use normal blending and a compatible vertex stage.
+
+Fixed ranges on stock materials also skip unused leading groups of eight transforms. For example, a draw using only slot 47 of a 48-slot array writes slots 40–47. A standard or physical material with a fragment-only extension can use the same optimization when the vertex stage, chunks and defines remain standard and the extension leaves transform indexing alone. Custom matrix inputs retain their full arrays.
+
+With fixed indices, `renderer.maxStaticBatchSize` reports 16 or 48 meshes. Batches above 16 use a separate shader with 48 transform slots on devices offering at least 640 vertex uniform vectors. Reserve 528 vectors for those transforms when extending the vertex shader. Groups up to 16 keep the smaller shader. Measure the cost of extra uniforms, shader compilation and any switch to 32-bit indices before choosing a group size.
+
+Use `reuseCaptureLighting: true` on the renderer when the camera, lights, fog and environment stay fixed during submission, including compile and upload callbacks. A separate glass capture can then reuse the same light directions, colors and intensities. It keeps its own linear fog and draw uniforms. Shadow mapping or opaque draw hooks force a separate light collection. The option defaults to false and is independent of transform reuse.
+
+For scenes with glass, the renderer option `reuseCaptureTransforms: true` lets ordinary meshes and fixed batches reuse their transforms between a separate opaque capture and the main pass of the same render. Both passes still shade the scene. Use this only if the camera, geometry, materials and transforms stay unchanged throughout submission, including compile and upload callbacks. Opaque draw hooks disable reuse. A mesh omitted from the capture computes its transforms in the main pass. The next render always recomputes the poses.
 
 The [browser comparison](test/transform-batch.test.mjs) uses three differently shaped meshes. The grouped pass takes one draw instead of three during parent motion. The test checks exact RGBA pixels and triangle counts through motion, culling, ordering changes, edits and disposal. Draw counts alone do not predict frame rate.
 

@@ -20,6 +20,8 @@ export function createTextureStore(gl, info, limits = null) {
   const wraps = new Map([[ClampToEdgeWrapping, gl.CLAMP_TO_EDGE], [RepeatWrapping, gl.REPEAT],
     [MirroredRepeatWrapping, gl.MIRRORED_REPEAT]]);
   const sampleCounts = new Map();
+  const colorSamples = [gl.COLOR_ATTACHMENT0];
+  const colorDepthSamples = [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT];
   const fallbackPixel = new Uint8Array([255, 255, 255, 255]);
   const bound = [];
   let current = null, activeUnit = -1, stateVersion = 0;
@@ -298,6 +300,11 @@ export function createTextureStore(gl, info, limits = null) {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved);
       const mask = gl.COLOR_BUFFER_BIT | (target.depthTexture ? gl.DEPTH_BUFFER_BIT : 0);
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, gl.NEAREST);
+      // Only the source renderbuffers are transient. The resolved textures
+      // remain on DRAW_FRAMEBUFFER for postprocessing and sampling.
+      if (target.discardSamples === true && record.depth !== gl.DEPTH24_STENCIL8 && gl.invalidateFramebuffer) {
+        gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, record.depth ? colorDepthSamples : colorSamples);
+      }
     }
     if (target.texture.generateMipmaps && !target.depthOnly) {
       activate(0);

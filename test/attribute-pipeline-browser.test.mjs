@@ -51,6 +51,7 @@ if (root) test('prepared custom vectors and composed cameras match independent m
         return {mesh, colors, gain};
       }
       const a = batch(true), b = batch(false);
+      b.mesh.material.affineInstances = false;
       const link = A.createNodeFiber(graph, {sheen: {attribute: a.colors, index: 2}, signal: {cell: a.gain}});
       camera.position.z = 4;
       scene.add(a.mesh, b.mesh);
@@ -92,6 +93,41 @@ if (root) test('prepared custom vectors and composed cameras match independent m
         }
         results.push({ms, different, lit, changes, error: gl.getError()});
       }
+      // Verify both the linked GLSL type and the actual image as the same
+      // instance becomes projective, then returns to an affine transform.
+      for (const w of [1, 1.25, 1]) {
+        for (const {mesh} of [a, b]) {
+          mesh.instanceMatrix.array[15] = w;
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+        const actual = draw(true);
+        const program = gl.getParameter(gl.CURRENT_PROGRAM);
+        const inputs = Array.from({length: gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES)},
+          (_, i) => gl.getActiveAttrib(program, i));
+        const matrix = inputs.find(input => input.name === 'instanceMatrix');
+        if (matrix?.type !== (w === 1 ? gl.FLOAT_MAT4x3 : gl.FLOAT_MAT4)) throw Error('Unexpected instance input');
+        const reference = draw(false);
+        if (actual.some((v, i) => v !== reference[i])) throw Error('Instance layout changed the image');
+      }
+      // Change the parent independently of the instance stream. Compare
+      // the specialized matrix product with the full opt-out shader.
+      for (const {mesh} of [a, b]) {
+        mesh.material.vertexShader = mesh.material.vertexShader.replace('instanceMatrix *', 'modelMatrix * instanceMatrix *');
+        mesh.material.precomposeCamera = false;
+        mesh.material.needsUpdate = true;
+        mesh.matrixAutoUpdate = false;
+      }
+      for (const shear of [0, .125, 0]) {
+        for (const {mesh} of [a, b]) {
+          mesh.matrix.makeTranslation(.125, .25, 0);
+          mesh.matrix.elements[3] = shear;
+          mesh.matrixWorldNeedsUpdate = true;
+        }
+        const actual = draw(true), reference = draw(false);
+        if (!reference.some((v, i) => (i & 3) === 2 && v) || actual.some((v, i) => v !== reference[i])) {
+          throw Error('Parent transform changed the instance image');
+        }
+      }
       // A basic replacement follows the same composition rules as a shader
       // material. Alternate it with the stock and opt-out paths on one mesh.
       const panel = new A.Mesh(new A.PlaneGeometry(1, 1), new A.MeshBasicMaterial());
@@ -130,6 +166,48 @@ if (root) test('prepared custom vectors and composed cameras match independent m
       }
       const readings = monitor.signals.sample(0);
       monitor.dispose();
+      // Switch the final row mid-sequence and restore it on the same
+      // program. Compare every pixel against the regular mat4 path.
+      const shader = new A.ShaderMaterial({
+        vertexShader: 'void main(){vec4 p=modelMatrix*vec4(position,1.);gl_Position=projectionMatrix*(viewMatrix*p);}',
+        fragmentShader: 'void main(){gl_FragColor=vec4(.5,.7,.2,1.);}'
+      });
+      panel.material = shader;
+      panel.matrixAutoUpdate = false;
+      panel.frustumCulled = false;
+      const locations = new Set(), writes = [];
+      const locate = gl.getUniformLocation, upload = gl.uniform4fv;
+      gl.getUniformLocation = function(program, name) {
+        const location = locate.call(this, program, name);
+        if (name.startsWith('afModelRows')) locations.add(location);
+        return location;
+      };
+      gl.uniform4fv = function(...args) {
+        if (locations.has(args[0])) writes.push(args[3]);
+        return upload.apply(this, args);
+      };
+      for (const [x, projection] of [[0,0],[.25,0],[-.5,.25],[.25,0]]) {
+        panel.matrix.makeTranslation(x,0,0);
+        panel.matrix.elements[3] = projection;
+        panel.matrixWorldNeedsUpdate = true;
+        shader.packModelRows = false;
+        const reference = capture();
+        shader.packModelRows = true;
+        if (!reference.some((v,i)=>v && !(i%4)) || capture().some((v,i)=>v!==reference[i])) {
+          throw Error('Model row upload changed the image');
+        }
+      }
+      gl.getUniformLocation = locate;
+      gl.uniform4fv = upload;
+      if (writes.join(',') !== '16,4,16,16') throw Error('Unexpected model uploads ' + writes);
+      shader.packModelRows = false;
+      for (const skew of [0,.25,0]) {
+        camera.projectionMatrix.elements[4] = skew;
+        shader.precomposeCamera = false;
+        const regular = capture();
+        shader.precomposeCamera = true;
+        if (capture().some((v,i)=>v!==regular[i])) throw Error('Camera layout change altered the image');
+      }
       const error = gl.getError();
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       const idle = !ext || !gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY);

@@ -103,6 +103,78 @@ function normalizeRange(n, start, end) {
   }
 }
 
+// Direct access is only safe for the built-in, tightly packed attribute
+// layout. Preserve decoded reads, custom accessors and hooks elsewhere.
+const accessors = ['getComponent', 'getX', 'getY', 'getZ', 'setComponent', 'setX', 'setY',
+  'setZ', 'setXY', 'setXYZ', 'onUploadCallback'].map(key => [key, BufferAttribute.prototype[key]]);
+function plainAttribute(a, size) {
+  const proto = Object.getPrototypeOf(a);
+  if ((proto !== BufferAttribute.prototype && proto !== Float32BufferAttribute.prototype) ||
+      a.itemSize !== size || a.normalized || !Number.isInteger(a.count) || a.count * size !== a.array.length) return false;
+  for (const [key, fn] of accessors) if (a[key] !== fn) return false;
+  return true;
+}
+
+function floatPositions(p) {
+  return p.array instanceof Float32Array && plainAttribute(p, 3);
+}
+
+// Keep Math.min/max for signed zero and NaN. Each slice extends the same
+// box, without allocating a vertex or rounding the resulting bounds.
+function extendFloatBox(box, data, start, end) {
+  const {min, max} = box;
+  let lx = min.x, ly = min.y, lz = min.z, hx = max.x, hy = max.y, hz = max.z;
+  for (let i = start * 3; i < end * 3; i += 3) {
+    const x = data[i], y = data[i + 1], z = data[i + 2];
+    lx = Math.min(lx, x); ly = Math.min(ly, y); lz = Math.min(lz, z);
+    hx = Math.max(hx, x); hy = Math.max(hy, y); hz = Math.max(hz, z);
+  }
+  min.set(lx, ly, lz);
+  max.set(hx, hy, hz);
+}
+
+function maxFloatDistance2(center, data, start, end, max) {
+  const {x, y, z} = center;
+  for (let i = start * 3; i < end * 3; i += 3) {
+    const dx = data[i] - x, dy = data[i + 1] - y, dz = data[i + 2] - z;
+    max = Math.max(max, dx * dx + dy * dy + dz * dz);
+  }
+  return max;
+}
+
+function directNormals(p, n, index, order, start, end) {
+  if (!(order instanceof Uint16Array || order instanceof Uint32Array) || order.length % 3 || index?.array !== order ||
+      !(p.array instanceof Float32Array && n.array instanceof Float32Array) || p.count !== n.count ||
+      n.array.buffer === order.buffer || !plainAttribute(p, 3) || !plainAttribute(n, 3) || !plainAttribute(index, 1)) return false;
+  // Validate only this slice so incremental preparation remains bounded.
+  for (let i = start; i < end; i++) if (order[i] >= p.count) return false;
+  return true;
+}
+
+function accumulateFloatNormals(position, normal, order, start, end) {
+  const p = position.array, n = normal.array;
+  for (let i = start; i < end; i += 3) {
+    const a = order[i] * 3, b = order[i + 1] * 3, c = order[i + 2] * 3;
+    const ax = p[a] - p[b], ay = p[a + 1] - p[b + 1], az = p[a + 2] - p[b + 2];
+    const cx = p[c] - p[b], cy = p[c + 1] - p[b + 1], cz = p[c + 2] - p[b + 2];
+    const x = cy * az - cz * ay, y = cz * ax - cx * az, z = cx * ay - cy * ax;
+    // Each corner rounds to Float32 before the next one, including repeats.
+    for (let j = i; j < i + 3; j++) {
+      const k = order[j] * 3;
+      n[k] += x; n[k + 1] += y; n[k + 2] += z;
+    }
+  }
+}
+
+function normalizeFloats(normal, start, end) {
+  const n = normal.array;
+  for (let i = start * 3; i < end * 3; i += 3) {
+    const x = n[i], y = n[i + 1], z = n[i + 2];
+    const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    n[i] = x * scale; n[i + 1] = y * scale; n[i + 2] = z * scale;
+  }
+}
+
 function accumulateNormals(position, normal, order, start, end) {
   const a = new Vector3(), b = new Vector3(), c = new Vector3();
   // Shared vertices accumulate area vectors in draw order. Rounding after
@@ -209,6 +281,10 @@ export class BufferGeometry {
     box.makeEmpty();
     const position = this.attributes.position;
     if (!position) return;
+    if (floatPositions(position) && box.expandByPoint === Box3.prototype.expandByPoint &&
+        box.min.min === Vector3.prototype.min && box.max.max === Vector3.prototype.max) {
+      return extendFloatBox(box, position.array, 0, position.count);
+    }
     const point = new Vector3();
     for (let i = 0; i < position.count; i++) box.expandByPoint(point.fromBufferAttribute(position, i));
   }
@@ -216,7 +292,14 @@ export class BufferGeometry {
     const sphere = this.boundingSphere ??= new Sphere();
     const position = this.attributes.position;
     if (!position) return;
-    const box = new Box3(), point = new Vector3();
+    const box = new Box3();
+    if (floatPositions(position)) {
+      extendFloatBox(box, position.array, 0, position.count);
+      box.getCenter(sphere.center);
+      sphere.radius = Math.sqrt(maxFloatDistance2(sphere.center, position.array, 0, position.count, 0));
+      return;
+    }
+    const point = new Vector3();
     for (let i = 0; i < position.count; i++) box.expandByPoint(point.fromBufferAttribute(position, i));
     box.getCenter(sphere.center);
     let distance2 = 0;
@@ -233,16 +316,29 @@ export class BufferGeometry {
     const {array, version, count} = position, previous = this.boundingSphere;
     const stale = () => this.attributes.position !== position || position.array !== array ||
       position.version !== version || position.count !== count || previous !== this.boundingSphere;
-    const box = new Box3(), point = new Vector3(), center = new Vector3();
-    for (let i = 0; i < count; i++) {
-      if (i && !(i & 2047)) { yield; if (stale()) return; }
-      box.expandByPoint(point.fromBufferAttribute(position, i));
+    const box = new Box3(), center = new Vector3();
+    let point;
+    for (let i = 0; i < count; i += 2048) {
+      if (i) { yield; if (stale()) return; }
+      const end = Math.min(i + 2048, count);
+      if (floatPositions(position)) extendFloatBox(box, array, i, end);
+      else {
+        point ??= new Vector3();
+        for (let j = i; j < end; j++) box.expandByPoint(point.fromBufferAttribute(position, j));
+      }
     }
     box.getCenter(center);
     let distance2 = 0;
-    for (let i = 0; i < count; i++) {
-      if (!(i & 2047) && (i || count >= 2048)) { yield; if (stale()) return; }
-      distance2 = Math.max(distance2, point.fromBufferAttribute(position, i).distanceToSquared(center));
+    for (let i = 0; i < count; i += 2048) {
+      if (i || count >= 2048) { yield; if (stale()) return; }
+      const end = Math.min(i + 2048, count);
+      if (floatPositions(position)) distance2 = maxFloatDistance2(center, array, i, end, distance2);
+      else {
+        point ??= new Vector3();
+        for (let j = i; j < end; j++) {
+          distance2 = Math.max(distance2, point.fromBufferAttribute(position, j).distanceToSquared(center));
+        }
+      }
     }
     const sphere = this.boundingSphere ??= new Sphere();
     sphere.center.copy(center);
@@ -258,8 +354,14 @@ export class BufferGeometry {
     const normal = this.attributes.normal ??= new BufferAttribute(new Float32Array(position.count * 3), 3);
     const order = this.index?.array;
     normal.array.fill(0);
-    accumulateNormals(position, normal, order, 0, order?.length ?? position.count);
-    this.normalizeNormals();
+    if (this.normalizeNormals === BufferGeometry.prototype.normalizeNormals &&
+        directNormals(position, normal, this.index, order, 0, order?.length)) {
+      accumulateFloatNormals(position, normal, order, 0, order.length);
+      normalizeFloats(normal, 0, normal.count);
+    } else {
+      accumulateNormals(position, normal, order, 0, order?.length ?? position.count);
+      this.normalizeNormals();
+    }
     normal.needsUpdate = true;
   }
   // The current attribute remains renderable throughout preparation. Publish
@@ -271,13 +373,18 @@ export class BufferGeometry {
       ? new BufferAttribute(new normal.array.constructor(normal.array.length), normal.itemSize, normal.normalized)
       : new BufferAttribute(new Float32Array(position.count * 3), 3);
     const order = this.index?.array, count = order?.length ?? position.count;
+    let direct = true;
     for (let i = 0; i < count; i += 3072) {
-      accumulateNormals(position, next, order, i, Math.min(count, i + 3072));
+      const end = Math.min(count, i + 3072);
+      direct &&= directNormals(position, normal ?? next, this.index, order, i, end);
+      const accumulate = direct ? accumulateFloatNormals : accumulateNormals;
+      accumulate(position, next, order, i, end);
       if (i + 3072 < count) yield;
     }
+    const normalize = direct && count ? normalizeFloats : normalizeRange;
     for (let i = 0; i < next.count; i += 2048) {
       if (i || count >= 3072) yield;
-      normalizeRange(next, i, Math.min(next.count, i + 2048));
+      normalize(next, i, Math.min(next.count, i + 2048));
     }
     if (normal) normal.array.set(next.array);
     else this.setAttribute('normal', next);

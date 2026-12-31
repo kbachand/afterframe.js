@@ -64,6 +64,44 @@ test('linked draws share frame inputs, respect overrides and rebind mutable mate
   assert(events.filter(e=>e[0]==='overlay').every(e=>e[2]===1));
 });
 
+test('model-only shaders read live inputs across pass reuse, callbacks and material changes', () => {
+  const seen = [], program = {}, token = {}, batch = {}, custom = {tint:{value:1}};
+  const input = (name, perFrame=false) => ({name, perFrame, write(v, b) {
+    seen.push([name,v,b]);
+    if (name === 'modelMatrix' && v === 4) custom.tint = {value:7};
+  }});
+  const camera = input('viewMatrix',true), model = input('modelMatrix'), tint = input('tint');
+  const values = {viewMatrix:2, modelMatrix:3};
+  const bind = linkProgramInputs([camera,model,tint],custom,{tint:11},values,program);
+  const sibling = linkProgramInputs([camera,model,tint],{tint:{value:5}},{},values,program);
+  const override = linkProgramInputs([camera,model,tint],{viewMatrix:{value:8},tint:{value:6}},{},values,program);
+  bind(values,token,batch);
+  sibling(values,token);
+  values.modelMatrix = 4;
+  bind(values,token);
+  values.modelMatrix = null;
+  override(values,token);
+  custom.tint.value = 0;
+  bind(values,token);
+  delete custom.tint;
+  values.tint = 9;
+  bind(values,token);
+  delete values.tint;
+  bind(values,token);
+  assert.deepEqual(seen,[
+    ['viewMatrix',2,undefined],['modelMatrix',3,batch],['tint',1,undefined],
+    ['modelMatrix',3,undefined],['tint',5,undefined],
+    ['modelMatrix',4,undefined],['tint',7,undefined],
+    ['viewMatrix',8,undefined],['tint',6,undefined],
+    ['viewMatrix',2,undefined],['tint',0,undefined],
+    ['tint',9,undefined],['tint',11,undefined]
+  ]);
+  seen.length = 0;
+  const bare = linkProgramInputs([model],{}, {},values);
+  bare({modelMatrix:12});
+  assert.deepEqual(seen,[['modelMatrix',12,undefined]]);
+});
+
 test('a complete linked pass skips field checks and survives overrides, nested draws and interrupted passes', () => {
   let checks = 0;
   const uploaded = {}, program = {}, values = {viewMatrix:1, afLamps:2, afShadowClip:3, modelMatrix:4};
@@ -127,6 +165,44 @@ test('polygon offset follows material edits, depth draws and context state reset
   renderer.state = {};
   main(frame,object);
   assert.deepEqual(offsets,[[2,1],[-1,1],[-1,4],[-1,4]]);
+});
+
+test('single float and vector inputs switch representations, preserve signed zero and skip exact repeats', () => {
+  const calls = [];
+  const scalar = (name, ...values) => calls.push([name, ...values]);
+  const packed = (name, values) => calls.push([name, ...values]);
+  const gl = {
+    FLOAT:1, FLOAT_VEC2:2, FLOAT_VEC3:3, FLOAT_VEC4:4,
+    getProgramParameter:()=>4, getUniformLocation:(_,name)=>name,
+    getActiveUniform:(_,i)=>({type:i+1, size:1, name:'u'+(i+1)}),
+    uniform1f:scalar, uniform2f:scalar, uniform3f:scalar, uniform4f:scalar,
+    uniform2fv:packed, uniform3fv:packed, uniform4fv:packed
+  };
+  const inputs = reflectGPUInputs(gl, {});
+  for (const [i,{name,write}] of inputs.entries()) {
+    calls.length = 0;
+    const data = new Float32Array(i+1), axes = 'xyzw';
+    const named = Object.fromEntries([...axes.slice(0,i+1)].map(axis=>[axis,0]));
+    write(data);
+    write(i ? named : 0);
+    data[i] = -0;
+    write(data);
+    write(Array.from(data));
+    named[axes[i]] = .25;
+    write(i ? named : .25);
+    data[i] = .25;
+    write(data);
+    assert.deepEqual(calls, [0,-0,.25].map(x=>[name,...Array(i).fill(0),x]));
+  }
+  calls.length = 0;
+  const tint = {r:1,g:2,b:3};
+  const {write} = inputs[2];
+  write(tint);
+  write({x:1,y:2,z:3});
+  tint.g += 1e-12;
+  write(tint);
+  write(new Float32Array([1,2,3]));
+  assert.deepEqual(calls, [['u3',1,2,3], ['u3',1,2+1e-12,3], ['u3',1,2,3]]);
 });
 
 function matrixFixture(size = 1) {

@@ -1,5 +1,6 @@
 import {registerInstanceBatch,prepareInstanceRun} from './instance_batch.js';
-import {registerTransformBatch,prepareTransformRun,opaqueGroupKey} from './transform_batch.js';
+import {transmissionBounds,neededForTransmission} from './transmission_bounds.js';
+import {registerTransformBatch,prepareTransformRun,opaqueGroupKey,TRANSFORM_SLOTS,WIDE_TRANSFORM_SLOTS} from './transform_batch.js';
 import {waitForSubmission} from './carbon_fiber.js';
 import {linkDrawFiber} from './fiber.js';
 import { createDrawStream } from '../draw-stream.mjs';
@@ -7,7 +8,7 @@ import { inspectCapabilities, fitDrawingBuffer } from '../capabilities.mjs';
 import { createPrograms } from './program_store.js';
 import { createTextureStore } from './texture_store.js';
 import { createVertexStore } from './vertex_store.js';
-import { collectLighting,clipPlanes,culled,drawShadow } from './lighting.js';
+import { collectLighting,captureLighting,clipPlanes,culled,drawShadow } from './lighting.js';
 import { Matrix3,Matrix4,Vector2,Color } from './math.js';
 import { Mesh,InstancedMesh,OrthographicCamera } from './graph.js';
 import { PlaneGeometry } from './geometry.js';
@@ -30,7 +31,8 @@ function hasRenderHook({o}){
   return o.onBeforeRender!==defaultBefore || o.onAfterRender!==defaultAfter;
 }
 function meshRun(list){
-  return list.length>1?{geometry:null,material:null,version:0,receive:false,wire:false,variant:null,draw:null}:null;
+  return list.length>1?{geometry:null,material:null,version:0,slots:0,receive:false,wire:false,variant:null,draw:null,
+    other:null,otherVersion:0,otherVariant:null}:null;
 }
 function orderOpaque(a,b){return a.priority-b.priority||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
 function orderAlpha(a,b){return a.priority-b.priority||b.z-a.z||a.o.id-b.o.id;}
@@ -48,7 +50,7 @@ class RenderList {
   push(o,m,group,z,shadow,batches){
     if(!m?.visible)return;
     const target=shadow?this.opaque:m.transmission>0?this.glass:m.transparent?this.alpha:this.opaque;
-    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0,slot:0,priority:0};
+    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0,slot:0,priority:0,captured:null};
     item.o=o;item.m=m;item.group=group;item.z=z;item.slot=target.length;
     item.cluster=batches?.size&&target===this.opaque&&!group?opaqueGroupKey(batches,o,m):0;
     target.push(item);
@@ -94,7 +96,7 @@ class RenderList {
   clear(){
     for(let i=0;i<this.count;i++){
       const item=this.items[i];
-      item.o=item.m=item.group=null;
+      item.o=item.m=item.group=item.captured=null;
       item.priority=0;
     }
     this.opaque.length=this.glass.length=this.alpha.length=this.spare.length=this.count=0;
@@ -141,11 +143,13 @@ function clipFromWorld(camera, scratch) {
   return matrix.multiplyMatrices(projection, view);
 }
 export class AfterframeRenderer {
-  constructor({canvas,context,alpha=false,limitPixels=false,...attributes}={}){
+  constructor({canvas,context,alpha=false,limitPixels=false,reuseCaptureTransforms=false,reuseCaptureLighting=false,...attributes}={}){
     this.domElement=canvas??context?.canvas??document.createElement('canvas');
     this.gl=context??this.domElement.getContext('webgl2',{alpha,...attributes});
     if(!this.gl)throw Error('WebGL 2 unavailable');
     this.alpha=alpha;this.limitPixels=limitPixels;this.ratio=1;this.width=this.domElement.width;this.height=this.domElement.height;
+    this.reuseCaptureTransforms=reuseCaptureTransforms===true;
+    this.reuseCaptureLighting=reuseCaptureLighting===true;
     this.info=info();this.debug={};this.shadowMap={enabled:false,autoUpdate:true,needsUpdate:false};
     this.outputColorSpace=SRGBColorSpace;this.toneMapping=0;this.toneMappingExposure=1;
     this.depthMaterials=new WeakMap();this.activeTarget=null;
@@ -157,6 +161,7 @@ export class AfterframeRenderer {
   }
   initialize(){
     const gl=this.gl,limits=this.profile=inspectCapabilities(gl);
+    this.staticBatchLimit=undefined;
     this.extensions={has:name=>Boolean(gl.getExtension(name)),get:name=>gl.getExtension(name)};
     this.capabilities={maxSamples:limits.maxSamples,maxTextureSize:limits.maxWidth,getMaxAnisotropy:()=>this.textures.maxAnisotropy};
     this.maxShadow=Math.min(limits.maxWidth,limits.maxHeight,limits.compact?1536:4096);
@@ -174,7 +179,16 @@ export class AfterframeRenderer {
   instanceBatches=new Map();
   batchInstances(meshes,options){return this.disposed?null:registerInstanceBatch(this.instanceBatches,meshes,options);}
   batches=new Map();
-  batchMeshes(meshes,options){return this.disposed?null:registerTransformBatch(this.batches,meshes,options);}
+  get maxStaticBatchSize(){
+    // Reserve at least 112 vectors for non-batch vertex uniforms.
+    return this.staticBatchLimit??=(this.gl?.getParameter?.(this.gl.MAX_VERTEX_UNIFORM_VECTORS)>=640
+      ?WIDE_TRANSFORM_SLOTS:TRANSFORM_SLOTS);
+  }
+  batchMeshes(meshes,options){
+    if(this.disposed)return null;
+    const limit=options?.staticIndices===true&&meshes?.length>TRANSFORM_SLOTS?this.maxStaticBatchSize:TRANSFORM_SLOTS;
+    return registerTransformBatch(this.batches,meshes,options,limit);
+  }
   getContext(){return this.gl;}
   getDrawingBufferSize(out){return out.set(this.gl.drawingBufferWidth,this.gl.drawingBufferHeight);}
   getSize(out){return out.set(this.width,this.height);}
@@ -313,25 +327,45 @@ export class AfterframeRenderer {
     // vertex layout. Each list owns the run. Hooks, even those that render
     // a nested scene or change attributes, always end it before they run.
     const hooks=!depth&&hasRenderHook(item);
+    // Split static ranges share a shader when their palette sizes agree.
+    // Dynamic batches can rewrite their index storage between runs.
+    const slots=o.transformBatch?.capacity??0;
     const reusable=run&&!hooks&&!group&&o.isMesh&&!o.isInstancedMesh&&
-      !o.transformBatch&&!o.afTransformSlot&&!o.instanceMatrix&&!o.instanceColor&&!o.isPoints&&!o.isLine;
+      (!o.transformBatch||o.transformBatch.spans)&&!o.afTransformSlot&&!o.instanceMatrix&&!o.instanceColor&&!o.isPoints&&!o.isLine;
     let variant,draw;
-    if(reusable&&run.geometry===o.geometry&&run.material===m&&run.version===m.version&&
-       run.receive===o.receiveShadow&&run.wire===m.wireframe){
+    if(reusable&&run.geometry&&run.slots===slots&&run.material===m&&run.version===m.version&&
+       run.receive===o.receiveShadow&&run.wire===m.wireframe&&
+       (run.geometry===o.geometry||!!run.geometry.attributes.color===!!o.geometry.attributes.color)){
       variant=run.variant;
-      draw=run.draw;
-    }else{
+      if(!slots&&run.geometry===o.geometry)draw=run.draw;
+    }
+    if(!draw&&reusable&&!slots&&!run.slots&&run.geometry===o.geometry&&run.other===m&&
+       run.otherVersion===m.version&&run.receive===o.receiveShadow&&run.wire===m.wireframe){
+      variant=run.otherVariant;draw=run.draw;
+    }
+    if(!draw){
+      // A transparent run can alternate materials while keeping one VAO.
+      // Reuse only an already-linked program on the exact same layout.
+      // A first compile or a draw hook can replace attributes.
+      const previous=reusable&&!slots&&!run.slots&&run.geometry===o.geometry&&
+        run.receive===o.receiveShadow&&run.wire===m.wireframe?run.variant.program:null;
       if(run)run.geometry=null;
       if(hooks)o.onBeforeRender?.(this,scene,camera,o.geometry,m,group);
       const uploads=this.vertices.uploads;
-      variant=this.programs.prepare(m,o,frame,depth);
+      // Color is the only geometry attribute involved in the program key
+      // for ordinary meshes. Distinct geometries still bind their own VAOs.
+      variant??=this.programs.prepare(m,o,frame,depth);
       variant.inputs??=variant.program.getUniforms();
-      draw=this.vertices.bind(o,variant.program.program,m.wireframe&&o.isMesh);
+      const shared=previous&&variant.program===previous&&variant.submit;
+      draw=shared?run.draw:this.vertices.bind(o,variant.program.program,m.wireframe&&o.isMesh);
       if(!draw)return;
       // First-time compile and upload callbacks can edit the material or
       // replace attributes during binding. Revalidate on the next sibling.
       if(reusable&&variant.submit&&this.vertices.uploads===uploads){
-        run.geometry=o.geometry;run.material=m;run.version=m.version;
+        run.other=shared?run.material:null;
+        run.otherVariant=shared?run.variant:null;
+        run.otherVersion=run.version;
+        run.geometry=o.geometry;run.slots=slots;run.material=m;run.version=m.version;
         run.receive=o.receiveShadow;run.wire=m.wireframe;
         run.variant=variant;run.draw=draw;
       }
@@ -347,15 +381,19 @@ export class AfterframeRenderer {
     if(o.transformBatch){
       const batch=o.transformBatch;
       u.afViews=batch.views;u.afWorlds=batch.worlds;u.afNormals=batch.normals;
-    }else{
+    }else if(!item.captured||item.captured!==frame.replay||item.captured.frame!==this.info.render.frame){
+      // Only a draw that survived the capture bounds owns these matrices.
+      // A nested render can overwrite them, even when the camera is stable.
       o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,o.matrixWorld);
       o.normalMatrix.getNormalMatrix(o.modelViewMatrix);
+      if(frame.capture&&!o.isInstancedMesh&&!group)item.captured=frame.capture;
     }
     u.modelViewMatrix=o.modelViewMatrix;u.modelMatrix=o.matrixWorld;u.normalMatrix=o.normalMatrix;
     u.afReceive=o.receiveShadow;u.diffuse=m.color;u.emissive=this.emissive.copy(m.emissive).multiplyScalar(m.emissiveIntensity);
     u.afMapMatrix=matrix(m.map??m.roughnessMap);u.afBumpMatrix=matrix(m.bumpMap);u.afPointScale=m.sizeAttenuation?this.height*this.ratio*.5:1;
     variant.submit ??= linkDrawFiber(this,variant.program,variant.inputs,variant.custom,m,u,depth,variant.opaque);
-    variant.submit(frame,o,mode,start*stride,end-start,indexType,instances);
+    const spans=o.transformBatch?.spans;
+    variant.submit(frame,o,mode,start*stride,end-start,indexType,instances,!group&&spans?.length>1?spans:null);
     if(!depth&&o.onAfterRender!==defaultAfter){
       if(run)run.geometry=null;
       o.onAfterRender?.(this,scene,camera,o.geometry,m,group);
@@ -415,31 +453,35 @@ export class AfterframeRenderer {
   // shaders for the actual vertex layout and framebuffer on the first draw.
   // Exercise one triangle per program through the normal draw fiber, with
   // independent GPU checkpoints so another visible surface can keep drawing.
-  *preparePipelineSteps(scene,camera,signal,deadline=performance.now()+140){
+  *preparePipelineSteps(scene,camera,signal,deadline=performance.now()+140,{root=scene,target=null}={}){
     const gl=this.gl,programs=this.programs;
     const valid=()=>performance.now()<deadline&&!this.disposed&&!this.lost&&!signal?.aborted&&
-      programs===this.programs&&!this.activeTarget&&!this.info.render.frame&&!gl.isContextLost();
+      programs===this.programs&&this.activeTarget===target&&!this.info.render.frame&&!gl.isContextLost();
     // A single linked pipeline has no competing batches to separate.
     // Leave its only submission to the real frame, avoiding an extra fence.
-    if(!this.shadowMap.enabled&&this.info.programs.length===1)return;
+    if((root!==scene||target)&&this.shadowMap.enabled)return;
+    if(root===scene&&!this.shadowMap.enabled&&this.info.programs.length===1)return;
     if(!Number.isFinite(deadline)||!valid()||!gl.fenceSync||!gl.clientWaitSync||!gl.deleteSync)return;
     if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
     if(!camera.parent)camera.updateMatrixWorld();
+    if(root!==scene&&root.matrixWorldAutoUpdate!==false)root.updateMatrixWorld();
     const list=new RenderList(),frame=collectLighting(scene,camera,this),seen=new Set();
     try{
       if(frame.shadow){
         this.renderShadow(scene,frame,list);
         if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
       }
-      frameList(list,scene,camera,false,this.batches);
+      frameList(list,root,camera,false,this.batches);
       for(const items of [list.opaque,list.alpha])for(let i=0;i<items.length;){
+        // Blending can select a different pipeline even for the same program.
+        if(root!==scene&&items===list.alpha&&i===0)seen.clear();
         // Use the actual merged vertex layout. A single source mesh has a
         // different transform/instance shader and cannot prime the batch.
         let item=items[i],count=0;
         if(this.instanceBatches.size&&item.o.isInstancedMesh){
           count=prepareInstanceRun(this.instanceBatches,items,i,camera);
           if(count)item=this.instanceBatches.get(item.o).item;
-        }else if(items===list.opaque&&this.batches.size){
+        }else if(this.batches.size){
           count=prepareTransformRun(this.batches,items,i,camera);
           if(count)item=this.batches.get(item.o).batch.item;
         }
@@ -454,7 +496,13 @@ export class AfterframeRenderer {
         if(start+3>(group?.start??0)+(group?.count??Infinity)||start+3>(range?.start??0)+(range?.count??Infinity))continue;
         seen.add(program);
         this.submit({o,m,group:{start,count:3}},scene,camera,frame);
-        if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
+        if(root!==scene){
+          // Queue a detached subset while other resources are prepared.
+          // No CPU dependency on completion of the preceding triangle.
+          gl.flush();
+          yield;
+          if(!valid())return;
+        }else if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
       }
     }finally{list.clear();}
   }
@@ -488,24 +536,25 @@ export class AfterframeRenderer {
       this.enableWrites();
       return;
     }
-    const drawList=(list,f,transforms)=>{
+    const drawList=(list,f,capture,replay,regions)=>{
       const run=meshRun(list);
+      const pass=this.batches.size?{capture,replay}:null;
       for(let i=0;i<list.length;){
         let item=list[i],count=0;
         if(this.instanceBatches.size&&item.o.isInstancedMesh){
           count=prepareInstanceRun(this.instanceBatches,list,i,camera);
           if(count)item=this.instanceBatches.get(item.o).item;
-        }else if(transforms&&this.batches.size){
-          count=prepareTransformRun(this.batches,list,i,camera);
+        }else if(this.batches.size){
+          count=prepareTransformRun(this.batches,list,i,camera,pass);
           if(count)item=this.batches.get(item.o).batch.item;
         }
-        this.submit(item,scene,camera,f,false,run);
+        if(!regions||neededForTransmission(regions,list,i,count||1))this.submit(item,scene,camera,f,false,run);
         i+=count||1;
       }
     };
-    const drawOpaque=f=>{
+    const drawOpaque=(f,capture,replay,regions)=>{
       this.clear(scene,f);
-      drawList(opaque,f,true);
+      drawList(opaque,f,capture,replay,regions);
     };
     if(glass.length){
       const target=this.activeTarget;
@@ -520,18 +569,26 @@ export class AfterframeRenderer {
       }else{
         this.capture??=new WebGLRenderTarget(1,1,{type:HalfFloatType});
         this.capture.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
+        const stable=!opaque.some(hasRenderHook);
+        const token=this.reuseCaptureTransforms&&stable?{frame:this.info.render.frame}:null;
+        const regions=stable&&!glass.some(hasRenderHook)
+          ?transmissionBounds(glass,camera,this.capture.width,this.capture.height,list):null;
         try{
-          this.setRenderTarget(this.capture);const linear=collectLighting(scene,camera,this);
+          this.setRenderTarget(this.capture);
+          const linear=this.reuseCaptureLighting&&stable&&!separate?captureLighting(frame,camera,this,lights)
+            :collectLighting(scene,camera,this,null,lights.capture??={});
           for(const k of ['directionalShadowMap','afShadowClip','afShadowSettings'])linear.u[k]=frame.u[k];
-          drawOpaque(linear);
+          if(token)linear.capture=token;
+          drawOpaque(linear,token,null,regions);
         }finally{this.setRenderTarget(target);}
         frame.u.afOpaque=this.capture.texture;
-        drawOpaque(frame);
+        if(token&&token.frame===this.info.render.frame)frame.replay=token;
+        drawOpaque(frame,null,frame.replay);
       }
       frame.u.afViewport=new Vector2(w,h);
     }else drawOpaque(frame);
     for(const item of glass)this.submit(item,scene,camera,frame);
-    drawList(alpha,frame,false);
+    drawList(alpha,frame);
     this.enableWrites();
   }
   resetState(){

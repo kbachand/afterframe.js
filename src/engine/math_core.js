@@ -480,6 +480,23 @@ function cofactor(a, row, col) {
   return (row + col) % 2 ? -minor : minor;
 }
 
+// One column of the adjugate comes from deleting one row and, in turn,
+// each column of the input. Keep the terms in cofactor order, including
+// the reversed subtractions that would otherwise change signed zero.
+function adjugateColumn(a, offset, sign, i, j, k) {
+  const j0 = a[j], j1 = a[j+4], j2 = a[j+8], j3 = a[j+12];
+  const k0 = a[k], k1 = a[k+4], k2 = a[k+8], k3 = a[k+12];
+  const p01 = j0*k1 - k0*j1, p02 = j0*k2 - k0*j2;
+  const p12 = j1*k2 - k1*j2, p13 = j1*k3 - k1*j3;
+  const p20 = j2*k0 - j0*k2, p23 = j2*k3 - k2*j3;
+  const p30 = j3*k0 - j0*k3, p31 = j3*k1 - j1*k3;
+  const x = a[i], y = a[i+4], z = a[i+8], w = a[i+12];
+  work[offset]   =  sign * (y*p23 + z*p31 + w*p12);
+  work[offset+1] = -sign * (x*p23 + z*p30 + w*p02);
+  work[offset+2] =  sign * (x*p13 + y*p30 + w*p01);
+  work[offset+3] = -sign * (x*p12 + y*p20 + z*p01);
+}
+
 const origin = new Vector3(), unit = new Vector3(1, 1, 1);
 const forward = new Vector3(), right = new Vector3(), vertical = new Vector3();
 let normalizedFrame;
@@ -540,7 +557,10 @@ export class Matrix4 extends Matrix {
   }
   invert() {
     const a = this.elements;
-    for (let i = 0; i < 16; i++) work[i] = cofactor(a, i >> 2, i & 3);
+    adjugateColumn(a, 0,  1, 1, 2, 3);
+    adjugateColumn(a, 4, -1, 0, 2, 3);
+    adjugateColumn(a, 8,  1, 0, 1, 3);
+    adjugateColumn(a,12, -1, 0, 1, 2);
     const det = a[0] * work[0] + a[1] * work[4] + a[2] * work[8] + a[3] * work[12];
     if (det === 0) { a.fill(0); return this; }
     const factor = 1 / det;
