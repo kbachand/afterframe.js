@@ -50,7 +50,7 @@ class RenderList {
   push(o,m,group,z,shadow,batches){
     if(!m?.visible)return;
     const target=shadow?this.opaque:m.transmission>0?this.glass:m.transparent?this.alpha:this.opaque;
-    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0,slot:0,priority:0};
+    const item=this.items[this.count++]??={o:null,m:null,group:null,z:0,cluster:0,slot:0,priority:0,captured:null};
     item.o=o;item.m=m;item.group=group;item.z=z;item.slot=target.length;
     item.cluster=batches?.size&&target===this.opaque&&!group?opaqueGroupKey(batches,o,m):0;
     target.push(item);
@@ -96,7 +96,7 @@ class RenderList {
   clear(){
     for(let i=0;i<this.count;i++){
       const item=this.items[i];
-      item.o=item.m=item.group=null;
+      item.o=item.m=item.group=item.captured=null;
       item.priority=0;
     }
     this.opaque.length=this.glass.length=this.alpha.length=this.spare.length=this.count=0;
@@ -381,9 +381,12 @@ export class AfterframeRenderer {
     if(o.transformBatch){
       const batch=o.transformBatch;
       u.afViews=batch.views;u.afWorlds=batch.worlds;u.afNormals=batch.normals;
-    }else{
+    }else if(!item.captured||item.captured!==frame.replay||item.captured.frame!==this.info.render.frame){
+      // Only a draw that survived the capture bounds owns these matrices.
+      // A nested render can overwrite them, even when the camera is stable.
       o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse,o.matrixWorld);
       o.normalMatrix.getNormalMatrix(o.modelViewMatrix);
+      if(frame.capture&&!o.isInstancedMesh&&!group)item.captured=frame.capture;
     }
     u.modelViewMatrix=o.modelViewMatrix;u.modelMatrix=o.matrixWorld;u.normalMatrix=o.normalMatrix;
     u.afReceive=o.receiveShadow;u.diffuse=m.color;u.emissive=this.emissive.copy(m.emissive).multiplyScalar(m.emissiveIntensity);
@@ -567,7 +570,7 @@ export class AfterframeRenderer {
         this.capture??=new WebGLRenderTarget(1,1,{type:HalfFloatType});
         this.capture.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
         const stable=!opaque.some(hasRenderHook);
-        const token=this.reuseCaptureTransforms&&this.batches.size&&stable?{}:null;
+        const token=this.reuseCaptureTransforms&&stable?{frame:this.info.render.frame}:null;
         const regions=stable&&!glass.some(hasRenderHook)
           ?transmissionBounds(glass,camera,this.capture.width,this.capture.height,list):null;
         try{
@@ -575,10 +578,12 @@ export class AfterframeRenderer {
           const linear=this.reuseCaptureLighting&&stable&&!separate?captureLighting(frame,camera,this,lights)
             :collectLighting(scene,camera,this,null,lights.capture??={});
           for(const k of ['directionalShadowMap','afShadowClip','afShadowSettings'])linear.u[k]=frame.u[k];
+          if(token)linear.capture=token;
           drawOpaque(linear,token,null,regions);
         }finally{this.setRenderTarget(target);}
         frame.u.afOpaque=this.capture.texture;
-        drawOpaque(frame,null,token);
+        if(token&&token.frame===this.info.render.frame)frame.replay=token;
+        drawOpaque(frame,null,frame.replay);
       }
       frame.u.afViewport=new Vector2(w,h);
     }else drawOpaque(frame);

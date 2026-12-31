@@ -30,6 +30,30 @@ function fixture(count = 3) {
   return { renderer, meshes, material, camera, parent, run };
 }
 
+test('single-sided ranges split on winding and restore each run before drawing', () => {
+  const {renderer, meshes, material, parent, run} = fixture();
+  material.side = 0;
+  material.transparent = true;
+  const options = {matchWinding:true, orderedAlpha:true, staticIndices:true};
+  for (const change of [{staticIndices:false}, {matchWinding:1}, {orderedAlpha:false}, {matchWinding:false}]) {
+    assert.equal(renderer.batchMeshes(meshes, {...options, ...change}), null);
+  }
+  const handle = renderer.batchMeshes(meshes, options);
+  const batch = renderer.batches.get(meshes[0]).batch;
+  assert.equal(run(meshes), 3);
+  meshes[1].scale.x *= -1;
+  meshes[2].scale.x *= -1;
+  parent.updateMatrixWorld();
+  assert.equal(run(meshes), 1);
+  assert.ok(batch.mesh.matrixWorld.determinant() > 0);
+  assert.equal(run(meshes, 1), 2);
+  assert.ok(batch.mesh.matrixWorld.determinant() < 0);
+  material.depthPrepass = true;
+  assert.equal(run(meshes, 1), 0);
+  handle.dispose();
+  assert.equal(renderer.batches.size, 0);
+});
+
 test('registration is atomic and limits batching to compatible indexed opaque meshes', () => {
   const { renderer, meshes, material } = fixture(TRANSFORM_SLOTS + 1);
   const [a, b] = meshes;
@@ -701,6 +725,17 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
         pixel[i] > pixel[(i + 1) % 3] + 30 && pixel[i] > pixel[(i + 2) % 3] + 30);
       Object.assign(gl, {bufferData, bufferSubData});
       fading.dispose();
+      const sided = new AF.MeshBasicMaterial({transparent:true, opacity:.65, depthWrite:false, vertexColors:true});
+      for (const layer of layers) layer.material = sided;
+      const decals = grouped.batchMeshes(layers.slice(0, 3), {staticIndices:true, orderedAlpha:true, matchWinding:true});
+      if (!decals) throw Error('Expected single-sided ranges');
+      overlap('one-sided overlapping decals', [0,1,2,3], 2);
+      layers[0].scale.x = layers[1].scale.x = -1;
+      overlap('two mirrored decals then a regular decal', [0,1,2,3], 3);
+      layers[2].scale.x = -1;
+      overlap('a mirrored run followed by a regular draw', [0,1,2,3], 2);
+      decals.dispose();
+      sided.dispose();
       for (const layer of layers) {
         layer.removeFromParent();
         layer.geometry.dispose();

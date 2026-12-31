@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AfterframeRenderer, Color, InstancedMesh, Mesh, MeshStandardMaterial,
+  AfterframeRenderer, Color, InstancedMesh, Mesh, MeshPhysicalMaterial, MeshStandardMaterial,
   OrthographicCamera, PlaneGeometry, Scene
 } from '../src/engine/index.js';
 import {reflectGPUInputs} from '../src/engine/fiber.js';
@@ -47,6 +47,33 @@ test('adjacent meshes share one layout and still update all object inputs on eve
   assert.deepEqual(draws.map(x=>x.x),[0,23,2,3,4]);
   assert.ok(draws.every(x=>x.start===3&&x.count===3));
   assert.equal(meshes[1].modelViewMatrix.elements[12],23);
+});
+
+test('a stable glass capture reuses ordinary poses only within one render',()=>{
+  const {renderer,meshes,scene,draw,draws}=fixture();
+  const pane=new Mesh(new PlaneGeometry(),new MeshPhysicalMaterial({transmission:1}));
+  pane.frustumCulled=false;
+  scene.add(pane);
+  renderer.profile={compact:false};
+  renderer.gl.drawingBufferWidth=renderer.gl.drawingBufferHeight=100;
+  renderer.textures={canCapture:()=>false};
+  renderer.setRenderTarget=t=>{renderer.activeTarget=t;};
+  let calls=0;
+  const {normalMatrix}=meshes[0],get=normalMatrix.getNormalMatrix;
+  normalMatrix.getNormalMatrix=function(m){calls++;return get.call(this,m);};
+  draw();
+  assert.equal(calls,2);
+  renderer.reuseCaptureTransforms=true;
+  calls=0;draw();
+  assert.equal(calls,1);
+  assert.equal(draws.length,11);
+  meshes[0].position.x=5;
+  calls=0;draw();
+  assert.equal(calls,1);
+  assert.equal(meshes[0].modelViewMatrix.elements[12],5);
+  meshes[3].onBeforeRender=()=>{};
+  calls=0;draw();
+  assert.equal(calls,2);
 });
 
 test('nested hooks and changing layouts break the run in both directions',()=>{

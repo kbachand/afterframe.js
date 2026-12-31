@@ -1,6 +1,6 @@
 import {BufferAttribute, mergeGeometries} from './geometry_buffers.js';
 import {Mesh} from './graph.js';
-import {DoubleSide, NormalBlending} from './constants.js';
+import {FrontSide, BackSide, DoubleSide, NormalBlending} from './constants.js';
 
 // Each slot needs at most eleven vertex uniform vectors. Sixteen slots
 // leave space for the camera and material under WebGL 2's minimum limits.
@@ -16,8 +16,10 @@ function eligible(o, material) {
     g.index.count % 3 === 0 && !g.drawRange.start && g.drawRange.count >= g.index.count;
 }
 
-function supported(m, orderedAlpha = false) {
-  return m?.isMeshStandardMaterial && m.side === DoubleSide && !m.wireframe &&
+function supported(m, orderedAlpha = false, matchWinding = false) {
+  return (m?.isMeshStandardMaterial || (matchWinding && m?.isMeshBasicMaterial)) &&
+    (m.side === DoubleSide || (matchWinding && (m.side === FrontSide || m.side === BackSide))) &&
+    !m.wireframe && (!matchWinding || !m.depthPrepass) &&
     (!m.transparent || orderedAlpha) && !m.transmission && m.blending === NormalBlending;
 }
 
@@ -60,7 +62,7 @@ function canAdopt(objects) {
 // The original objects stay in the graph for picking, culling and shadows.
 // Only consecutive entries in the sorted pass can coalesce. A batch that
 // opts into alpha keeps its immutable ranges even for isolated entries.
-export function registerTransformBatch(registry, objects, {groupOpaque = false, adoptVertices = false, staticIndices = false, orderedAlpha = false} = {}, maxSlots = TRANSFORM_SLOTS) {
+export function registerTransformBatch(registry, objects, {groupOpaque = false, adoptVertices = false, staticIndices = false, orderedAlpha = false, matchWinding = false} = {}, maxSlots = TRANSFORM_SLOTS) {
   if (typeof adoptVertices !== 'boolean' || typeof staticIndices !== 'boolean') return null;
   if (typeof orderedAlpha !== 'boolean' || (orderedAlpha && !staticIndices)) return null;
   const capacity = staticIndices && maxSlots === WIDE_TRANSFORM_SLOTS && objects?.length > TRANSFORM_SLOTS
@@ -68,7 +70,8 @@ export function registerTransformBatch(registry, objects, {groupOpaque = false, 
   if (!Array.isArray(objects) || objects.length < 2 || objects.length > capacity ||
       new Set(objects).size !== objects.length) return null;
   const material = objects[0]?.material;
-  if (!supported(material)) return null;
+  if (typeof matchWinding !== 'boolean' || (matchWinding && !staticIndices)) return null;
+  if (!supported(material, matchWinding && orderedAlpha, matchWinding)) return null;
   for (const o of objects) {
     if (!o || registry.has(o) || !eligible(o, material)) return null;
     const g = o.geometry;
@@ -86,7 +89,7 @@ export function registerTransformBatch(registry, objects, {groupOpaque = false, 
   merged.setAttribute('afTransformSlot', new BufferAttribute(slots, 1));
   const mesh = new Mesh(merged, material);
   const batch = {
-    mesh, material, entries:[], order:[], dispose, orderedAlpha, groupOpaque:groupOpaque === true, liveSlots:0,
+    mesh, material, entries:[], order:[], dispose, orderedAlpha, matchWinding, groupOpaque:groupOpaque === true, liveSlots:0,
     pass:null, written:objects.length, used:0, offset:0, previousOffset:0,
     spans:staticIndices ? {starts:new Int32Array(objects.length), counts:new Int32Array(objects.length), length:0, owner:null} : null,
     item:{o:mesh, m:material, group:null},
@@ -192,6 +195,9 @@ function prepareSpans(registry, batch, list, start, end, camera, replay) {
   spans.length = length;
   batch.firstSlot = firstSlot;
   batch.liveSlots = liveSlots;
+  // A single draw has one front face. The slot still owns the actual
+  // position and normal transforms, including for a mirrored run.
+  if (batch.matchWinding) mesh.matrixWorld.copy(list[start].o.matrixWorld);
   mesh.receiveShadow = list[start].o.receiveShadow;
   mesh.geometry.setDrawRange(starts[0] / stride, counts[0]);
   return end - start;
@@ -199,7 +205,7 @@ function prepareSpans(registry, batch, list, start, end, camera, replay) {
 
 export function prepareTransformRun(registry, list, start, camera, pass = null) {
   const first = registry.get(list[start].o);
-  if (!first || !supported(first.batch.material, first.batch.orderedAlpha)) return 0;
+  if (!first || !supported(first.batch.material, first.batch.orderedAlpha, first.batch.matchWinding)) return 0;
   const {batch} = first;
   const {mesh, order} = batch;
   // Only fixed indices keep every split run's poses in disjoint slots.
@@ -211,10 +217,13 @@ export function prepareTransformRun(registry, list, start, camera, pass = null) 
     return prepareSpans(registry, batch, list, start, start + first.capturedCount, camera, true);
   }
   const receive = first.object.receiveShadow;
+  const sided = batch.matchWinding && batch.material.side !== DoubleSide;
+  const mirror = sided && first.object.matrixWorld.determinant() < 0;
   let end = start, mask = 0, high = 0;
   while (end < list.length) {
     const item = list[end], entry = registry.get(item.o);
     if (entry?.batch !== batch || item.o.receiveShadow !== receive || !valid(entry, item)) break;
+    if (sided && end !== start && (item.o.matrixWorld.determinant() < 0) !== mirror) break;
     const bit = 1 << entry.slot;
     if (entry.slot < 32) {
       if (mask & bit) break;
