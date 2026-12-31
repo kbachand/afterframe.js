@@ -177,22 +177,80 @@ export function linkProgramInputs(uniforms, custom, material, initial, program) 
   };
 }
 
+// A program can alternate named components and packed views. Match the
+// setter's source and width so a color never probes a fourth component.
+function vectorWriter(gl, location, type) {
+  let x, y, z, w;
+  if(type===gl.FLOAT_VEC2) return v=>{
+    const vx=v.x, named=vx!==undefined;
+    const a=named?vx:v[0], b=named?v.y:v[1];
+    if(Object.is(a,x)&&Object.is(b,y))return;
+    if(named)gl.uniform2f(location,a,b);
+    else gl.uniform2fv(location,v);
+    x=a;y=b;
+  };
+  if(type===gl.FLOAT_VEC3) return v=>{
+    const r=v.r, vx=r===undefined?v.x:r, named=vx!==undefined;
+    const a=named?vx:v[0], b=r!==undefined?v.g:named?v.y:v[1], c=r!==undefined?v.b:named?v.z:v[2];
+    if(Object.is(a,x)&&Object.is(b,y)&&Object.is(c,z))return;
+    if(named)gl.uniform3f(location,a,b,c);
+    else gl.uniform3fv(location,v);
+    x=a;y=b;z=c;
+  };
+  return v=>{
+    const vx=v.x, named=vx!==undefined;
+    const a=named?vx:v[0], b=named?v.y:v[1], c=named?v.z:v[2], d=named?v.w:v[3];
+    if(Object.is(a,x)&&Object.is(b,y)&&Object.is(c,z)&&Object.is(d,w))return;
+    if(named)gl.uniform4f(location,a,b,c,d);
+    else gl.uniform4fv(location,v);
+    x=a;y=b;z=c;w=d;
+  };
+}
+
+// Rows are stored independently in the program. An affine transform usually
+// changes only the first three. Always handle the full projective case,
+// including a return to affine, without switching programs or losing precision.
+function modelRowsWriter(gl, location, size) {
+  const rows = new Float32Array(16);
+  let initialized = false;
+  return matrix => {
+    const a = matrix.elements;
+    let end = initialized ? 0 : size;
+    for (let i = 0; i < size; i++) {
+      const j = i * 4;
+      const x = Math.fround(a[i]), y = Math.fround(a[i+4]);
+      const z = Math.fround(a[i+8]), w = Math.fround(a[i+12]);
+      if (Object.is(rows[j],x) && Object.is(rows[j+1],y) &&
+          Object.is(rows[j+2],z) && Object.is(rows[j+3],w)) continue;
+      rows[j] = x; rows[j+1] = y; rows[j+2] = z; rows[j+3] = w;
+      if (initialized) end = i+1;
+    }
+    if (end) {
+      initialized = false;
+      gl.uniform4fv(location, rows, 0, end * 4);
+      initialized = true;
+    }
+  };
+}
+
 // Select a native WebGL setter once per active input. Never query a
 // uniform location on a hot draw. All snapshots belong to the linked
 // program and are discarded with its WebGL context.
-export function reflectGPUInputs(gl,p,tex){
+export function reflectGPUInputs(gl,p,tex,packedModel=false){
   const total=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS),output=[];
   for(let i=0;i<total;i++){
     const {name:full,type,size}=gl.getActiveUniform(p,i);
     const name=full.replace(/\[0\]$/,''),l=gl.getUniformLocation(p,full);
     if(l==null)continue;
+    if(packedModel && name==='afModelRows'){
+      output.push({name:'modelMatrix', write:modelRowsWriter(gl,l,size), perFrame:false, texture:false});
+      continue;
+    }
     let write;
     switch(type){
       case gl.INT:case gl.BOOL:write=v=>gl.uniform1i(l,v);break;
-      case gl.FLOAT:write=size>1?v=>gl.uniform1fv(l,v):v=>gl.uniform1f(l,typeof v==='number'?v:v[0]);break;
-      case gl.FLOAT_VEC2:write=v=>v.x!==undefined?gl.uniform2f(l,v.x,v.y):gl.uniform2fv(l,v);break;
-      case gl.FLOAT_VEC3:write=v=>v.r!==undefined?gl.uniform3f(l,v.r,v.g,v.b):v.x!==undefined?gl.uniform3f(l,v.x,v.y,v.z):gl.uniform3fv(l,v);break;
-      case gl.FLOAT_VEC4:write=v=>v.x!==undefined?gl.uniform4f(l,v.x,v.y,v.z,v.w):gl.uniform4fv(l,v);break;
+      case gl.FLOAT:if(size>1)write=v=>gl.uniform1fv(l,v);break;
+      case gl.FLOAT_VEC2:case gl.FLOAT_VEC3:case gl.FLOAT_VEC4:break;
       case gl.FLOAT_MAT3:write=v=>gl.uniformMatrix3fv(l,false,v.elements??v);break;
       case gl.FLOAT_MAT4:write=v=>gl.uniformMatrix4fv(l,false,v.elements??v);break;
       case gl.SAMPLER_2D:case gl.SAMPLER_2D_SHADOW:break;
@@ -245,16 +303,17 @@ export function reflectGPUInputs(gl,p,tex){
       write=(v,slot)=>{tex.bind(v,slot);if(slot!==assigned){gl.uniform1i(l,slot);assigned=slot;}};
     }else if(size===1){
       const upload=write;
-      if(type===gl.FLOAT||type===gl.BOOL||type===gl.INT){
+      if(type===gl.FLOAT){
+        let prev;
+        write=v=>{
+          const next=typeof v==='number'?v:v[0];
+          if(typeof next!=='number'||!Object.is(prev,next)){gl.uniform1f(l,next);prev=next;}
+        };
+      }else if(type===gl.BOOL||type===gl.INT){
         let prev;
         write=v=>{if(typeof v==='object'||prev!==v){upload(v);prev=v;}};
       }else if(type===gl.FLOAT_VEC2||type===gl.FLOAT_VEC3||type===gl.FLOAT_VEC4){
-        let a,b,c,d;
-        write=v=>{
-          const x=v.x??v.r??v[0],y=v.y??v.g??v[1],z=v.z??v.b??v[2],w=v.w??v[3];
-          if(a===x&&b===y&&c===z&&d===w)return;
-          a=x;b=y;c=z;d=w;upload(v);
-        };
+        write=vectorWriter(gl,l,type);
       }else if(type===gl.FLOAT_MAT3||type===gl.FLOAT_MAT4){
         const snapshot=new Float64Array(type===gl.FLOAT_MAT3?9:16).fill(NaN);
         // Keep comparisons at source precision. Only the final WebGL call
@@ -274,7 +333,18 @@ export function reflectGPUInputs(gl,p,tex){
           if(Array.isArray(values)&&values.length===n){
             // Repack the full matrix since the preceding upload may have
             // used a typed view or changed multiple columns.
-            for(let k=0;k<n;k++)staging[k]=snapshot[k]=values[k];
+            // Both widths share nine fixed offsets. A mat4 has seven more.
+            staging[0]=snapshot[0]=values[0]; staging[1]=snapshot[1]=values[1];
+            staging[2]=snapshot[2]=values[2]; staging[3]=snapshot[3]=values[3];
+            staging[4]=snapshot[4]=values[4]; staging[5]=snapshot[5]=values[5];
+            staging[6]=snapshot[6]=values[6]; staging[7]=snapshot[7]=values[7];
+            staging[8]=snapshot[8]=values[8];
+            if(n===16){
+              staging[9]=snapshot[9]=values[9]; staging[10]=snapshot[10]=values[10];
+              staging[11]=snapshot[11]=values[11]; staging[12]=snapshot[12]=values[12];
+              staging[13]=snapshot[13]=values[13]; staging[14]=snapshot[14]=values[14];
+              staging[15]=snapshot[15]=values[15];
+            }
             upload(staging);
           }else{
             snapshot.set(values);

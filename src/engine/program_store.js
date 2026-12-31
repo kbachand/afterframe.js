@@ -1,7 +1,7 @@
 import {TRANSFORM_SLOTS} from './transform_batch.js';
 import {reflectGPUInputs} from './fiber.js';
 import {ShaderLib,stageSource,stockStages} from './shaders.js';
-import {UniformsUtils} from './appearance.js';
+import {ShaderMaterial,UniformsUtils} from './appearance.js';
 import {BackSide,DoubleSide,NormalBlending} from './constants.js';
 
 const maps=['map','normalMap','bumpMap','alphaMap','roughnessMap','metalnessMap','emissiveMap','aoMap'];
@@ -54,10 +54,51 @@ export function composeCameraPair(material, recipe) {
   return true;
 }
 
+// Check the actual matrices, including custom projections and projective
+// camera parents. A view inverse can round to 1 only at upload precision.
+function sparseCamera(u) {
+  const p = u?.projectionMatrix?.elements, v = u?.viewMatrix?.elements;
+  return p && v && p[1]===0 && p[2]===0 && p[3]===0 && p[4]===0 &&
+    p[6]===0 && p[7]===0 && p[8]===0 && p[9]===0 && p[11]===0 &&
+    Math.fround(p[15])===1 && v[3]===0 && v[7]===0 && v[11]===0 && Math.fround(v[15])===1;
+}
+
+// Expose structural zeros and ones to the shader compiler without changing
+// matrix multiplication order or baking scale, rotation or translation.
+function specializeCamera(recipe) {
+  const {vertexShader:vertex, uniforms} = recipe;
+  if (!uniforms || Object.hasOwn(uniforms,'projectionMatrix') || Object.hasOwn(uniforms,'viewMatrix') ||
+      /#(?!\s*(?:ifdef|ifndef|else|endif)\b)|\/\*|\/\//.test(vertex)) return;
+  const product = /([=(])(\s*)(projectionMatrix|viewMatrix)\b(?=\s*\*)/g;
+  // Reject other uses, including struct members and parameter declarations.
+  if (/\b(?:projectionMatrix|viewMatrix)\b/.test(vertex.replace(product,'$1'))) return;
+  recipe.vertexShader = vertex.replace(product, (_, op, space, name) => op + space + (name==='projectionMatrix'
+    ? 'mat4(projectionMatrix[0].x,0.,0.,0.,0.,projectionMatrix[1].y,0.,0.,0.,0.,projectionMatrix[2].z,0.,projectionMatrix[3].xyz,1.)'
+    : 'mat4(vec4(viewMatrix[0].xyz,0.),vec4(viewMatrix[1].xyz,0.),vec4(viewMatrix[2].xyz,0.),vec4(viewMatrix[3].xyz,1.))'));
+}
+
+// Keep the application's matrix products in the original order. Only use a
+// row-backed model matrix for ordinary vertex reads of the built-in uniform.
+// Reject custom bindings, declarations, macros and shared fragment inputs.
+export function packModelRows(material, recipe) {
+  const vertex = recipe.vertexShader, fragment = recipe.fragmentShader;
+  if (!material.isShaderMaterial || material.packModelRows !== true ||
+      !/\bmodelMatrix\b/.test(vertex) || Object.keys(material.defines ?? {}).length ||
+      /\b(?:afModelRows|modelMatrix)\b|#\s*(?:define|include)/.test(fragment) ||
+      /\b(?:afModelRows|transpose)\b|#(?!\s*(?:ifdef|ifndef|else|endif)\b)|\/\*|\/\//.test(vertex) ||
+      !recipe.uniforms || Object.hasOwn(recipe.uniforms, 'modelMatrix') || Object.hasOwn(recipe.uniforms, 'afModelRows')) return false;
+  // Local declarations, field accesses, function parameters and directives
+  // must stay untouched. Allow reads in expressions only.
+  if (/\bmodelMatrix\b/.test(vertex.replace(/([=(*+\-\/])\s*\bmodelMatrix\b/g, '$1'))) return false;
+  recipe.vertexShader = 'uniform vec4 afModelRows[4];\n' +
+    '#define modelMatrix transpose(mat4(afModelRows[0],afModelRows[1],afModelRows[2],afModelRows[3]))\n' + vertex;
+  return true;
+}
+
 export function createPrograms(renderer,tex){
   const gl=renderer.getContext(),parallel=gl.getExtension('KHR_parallel_shader_compile');
   const shared=new Map(),byMaterial=new WeakMap(),filtered=new WeakMap(),entries=renderer.info.programs;
-  function link(vs,fs,name){
+  function link(vs,fs,name,packedModel){
     const p=gl.createProgram();
     function attach(kind,source){
       const shader=gl.createShader(kind);gl.shaderSource(shader,source);gl.compileShader(shader);gl.attachShader(p,shader);return shader;
@@ -74,7 +115,7 @@ export function createPrograms(renderer,tex){
           renderer.debug.onShaderError?.(gl,p,v,f);
           throw Error('Afterframe shader '+name+': '+err);
         }
-        uniforms=reflectGPUInputs(gl,p,tex);return uniforms;
+        uniforms=reflectGPUInputs(gl,p,tex,packedModel);return uniforms;
       }};
     entries.push(record);return record;
   }
@@ -113,12 +154,17 @@ export function createPrograms(renderer,tex){
       (physical&&m.sheen===0?256:0)+(physical&&m.clearcoat===0?128:0)+(solid?64:0)+
       (o.transformBatch?32:0)+(depth?16:0)+(o.isPoints?8:0)+(o.geometry?.attributes.color?4:0)+
       (o.instanceColor?2:0)+(o.isInstancedMesh?1:0);
-    if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera){
-      variants={version:m.version,precompose:m.precomposeCamera,cache:new Map()};cache.set(m,variants);
+    if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera||variants.packRows!==m.packModelRows){
+      const cameraProducts=m.isShaderMaterial && m.precomposeCamera!==false &&
+        /\b(?:projectionMatrix|viewMatrix)\s*\*/.test(m.vertexShader);
+      variants={version:m.version,precompose:m.precomposeCamera,packRows:m.packModelRows,cameraProducts,cache:new Map()};cache.set(m,variants);
     }
     // Keep the wide layout outside the signed variant range without
     // constructing a string for every split draw.
-    const key=o.transformBatch?.capacity>TRANSFORM_SLOTS?4294967296+variant:variant;
+    const sparse=!depth && variants.cameraProducts &&
+      m.onBeforeCompile===ShaderMaterial.prototype.onBeforeCompile && sparseCamera(frame.u);
+    const layout=o.transformBatch?.capacity>TRANSFORM_SLOTS?4294967296+variant:variant;
+    const key=sparse?8589934592+layout:layout;
     const cached=variants.cache.get(key);if(cached)return cached;
     // All depth variants use the same lighting-free layout. Shader warmup
     // and shadow rendering must not diverge with the color target or fog.
@@ -128,6 +174,8 @@ export function createPrograms(renderer,tex){
       uniforms:m.isShaderMaterial?m.uniforms:UniformsUtils.clone(lib.uniforms)};
     m.onBeforeCompile?.(recipe,renderer);
     const composed = !depth && (m.isShaderMaterial || recipe.vertexShader !== lib.vertexShader) && composeCameraPair(m, recipe);
+    if (sparse && !composed && !Object.keys(m.defines ?? {}).length) specializeCamera(recipe);
+    const packedModel = !depth && !o.transformBatch && packModelRows(m, recipe);
     const stock=physical && stockStages(recipe,m);
     let opaque=false;
     if(automatic && stock){
@@ -164,11 +212,11 @@ export function createPrograms(renderer,tex){
       if(m.sheen===0)defines+='#define AF_SKIP_SHEEN 1\n';
       if(m.clearcoat===0)defines+='#define AF_SKIP_COAT 1\n';
     }
-    const id=defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
+    const id=(packedModel?'rows\0':'')+defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
     let program=shared.get(id);
     if(!program){
       const v=stageSource(recipe.vertexShader,defines,true),f=stageSource(recipe.fragmentShader,defines,false);
-      program=link(v,f,m.name||m.type);
+      program=link(v,f,m.name||m.type,packedModel);
       // Only engine-indexed arrays may omit slots beyond the visible run.
       // A custom shader can read arbitrary slots, including in a macro.
       program.slotIndexed=!!(o.transformBatch && stock);

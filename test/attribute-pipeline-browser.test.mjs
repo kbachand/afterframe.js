@@ -130,6 +130,48 @@ if (root) test('prepared custom vectors and composed cameras match independent m
       }
       const readings = monitor.signals.sample(0);
       monitor.dispose();
+      // Switch the final row mid-sequence and restore it on the same
+      // program. Compare every pixel against the regular mat4 path.
+      const shader = new A.ShaderMaterial({
+        vertexShader: 'void main(){vec4 p=modelMatrix*vec4(position,1.);gl_Position=projectionMatrix*(viewMatrix*p);}',
+        fragmentShader: 'void main(){gl_FragColor=vec4(.5,.7,.2,1.);}'
+      });
+      panel.material = shader;
+      panel.matrixAutoUpdate = false;
+      panel.frustumCulled = false;
+      const locations = new Set(), writes = [];
+      const locate = gl.getUniformLocation, upload = gl.uniform4fv;
+      gl.getUniformLocation = function(program, name) {
+        const location = locate.call(this, program, name);
+        if (name.startsWith('afModelRows')) locations.add(location);
+        return location;
+      };
+      gl.uniform4fv = function(...args) {
+        if (locations.has(args[0])) writes.push(args[3]);
+        return upload.apply(this, args);
+      };
+      for (const [x, projection] of [[0,0],[.25,0],[-.5,.25],[.25,0]]) {
+        panel.matrix.makeTranslation(x,0,0);
+        panel.matrix.elements[3] = projection;
+        panel.matrixWorldNeedsUpdate = true;
+        shader.packModelRows = false;
+        const reference = capture();
+        shader.packModelRows = true;
+        if (!reference.some((v,i)=>v && !(i%4)) || capture().some((v,i)=>v!==reference[i])) {
+          throw Error('Model row upload changed the image');
+        }
+      }
+      gl.getUniformLocation = locate;
+      gl.uniform4fv = upload;
+      if (writes.join(',') !== '16,4,16,16') throw Error('Unexpected model uploads ' + writes);
+      shader.packModelRows = false;
+      for (const skew of [0,.25,0]) {
+        camera.projectionMatrix.elements[4] = skew;
+        shader.precomposeCamera = false;
+        const regular = capture();
+        shader.precomposeCamera = true;
+        if (capture().some((v,i)=>v!==regular[i])) throw Error('Camera layout change altered the image');
+      }
       const error = gl.getError();
       const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
       const idle = !ext || !gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY);
