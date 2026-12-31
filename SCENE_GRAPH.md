@@ -171,6 +171,8 @@ The application controls frame scheduling. The scene graph does not automaticall
 
 Inspect `renderer.info.render.calls` and `renderer.info.render.triangles` immediately after a frame. The default counters reset on each render. `renderer.info.memory` counts cached geometry and texture objects. `renderer.profile.gpuTimer` and `renderer.profile.floatColor` indicate optional capabilities. Neither is required for this demo. Readback and GPU timing queries belong in diagnostics, outside the animation loop.
 
+When `bumpMap` and `roughnessMap` on a standard or physical material share the same 2D texture, the renderer can bind them to one texture unit. Each map keeps its own sampling logic. Assigning different textures restores separate bindings on the next draw. Depth textures, render targets and custom sampler inputs keep independent units.
+
 ## Round geometry and studio highlights
 
 For smooth, untextured objects, import `IcosphereGeometry` from the scene graph module. Adjacent faces share positions and unit normals across the entire surface. Use `SphereGeometry` when the material needs UV coordinates.
@@ -286,7 +288,7 @@ For an opaque group that fades in or out, register with `{staticIndices: true, o
 
 For one-sided surfaces, `{staticIndices: true, matchWinding: true}` accepts basic, standard and physical materials without a depth prepass. The renderer splits a run when the sign of the world transform determinant changes so a mirrored object keeps the correct front face. Add `orderedAlpha: true` to this combination to register a group that is already transparent. A shared material must still use normal blending and a compatible vertex stage.
 
-Fixed ranges on stock materials also skip unused leading groups of eight transforms. For example, a draw using only slot 47 of a 48-slot array writes slots 40–47. Custom shader inputs retain the full arrays because they can read arbitrary indices.
+Fixed ranges on stock materials also skip unused leading groups of eight transforms. For example, a draw using only slot 47 of a 48-slot array writes slots 40–47. A standard or physical material with a fragment-only extension can use the same optimization when the vertex stage, chunks and defines remain standard and the extension leaves transform indexing alone. Custom matrix inputs retain their full arrays.
 
 With fixed indices, `renderer.maxStaticBatchSize` reports 16 or 48 meshes. Batches above 16 use a separate shader with 48 transform slots on devices offering at least 640 vertex uniform vectors. Reserve 528 vectors for those transforms when extending the vertex shader. Groups up to 16 keep the smaller shader. Measure the cost of extra uniforms, shader compilation and any switch to 32-bit indices before choosing a group size.
 

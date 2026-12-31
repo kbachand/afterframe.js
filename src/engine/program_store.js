@@ -1,6 +1,6 @@
 import {TRANSFORM_SLOTS} from './transform_batch.js';
 import {reflectGPUInputs} from './fiber.js';
-import {ShaderLib,stageSource,stockStages} from './shaders.js';
+import {ShaderLib,stageSource,stockStages,slotSafeFragment} from './shaders.js';
 import {ShaderMaterial,UniformsUtils} from './appearance.js';
 import {BackSide,DoubleSide,NormalBlending} from './constants.js';
 
@@ -241,14 +241,15 @@ export function createPrograms(renderer,tex){
       if(m.sheen===0)defines+='#define AF_SKIP_SHEEN 1\n';
       if(m.clearcoat===0)defines+='#define AF_SKIP_COAT 1\n';
     }
-    const id=(affine?'affine\0':'')+(packedModel?'rows\0':'')+defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
+    // Chunk replacements can change slot use even with the same unexpanded
+    // source strings. Keep the reflected uniform layout in the shared key.
+    const slotIndexed=!!(o.transformBatch && physical && (stock || slotSafeFragment(recipe,m)));
+    const id=(slotIndexed?'slots\0':'')+(affine?'affine\0':'')+(packedModel?'rows\0':'')+defines+'\0'+recipe.vertexShader+'\0'+recipe.fragmentShader;
     let program=shared.get(id);
     if(!program){
       const v=stageSource(recipe.vertexShader,defines,true,affine),f=stageSource(recipe.fragmentShader,defines,false);
       program=link(v,f,m.name||m.type,packedModel);
-      // Only engine-indexed arrays may omit slots beyond the visible run.
-      // A custom shader can read arbitrary slots, including in a macro.
-      program.slotIndexed=!!(o.transformBatch && stock);
+      program.slotIndexed=slotIndexed;
       program.cacheKey=(depth?'depth':m.type)+','+entries.length+','+defines.trim().replaceAll('\n',',');
       shared.set(id,program);
     }

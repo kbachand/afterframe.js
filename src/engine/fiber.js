@@ -124,11 +124,17 @@ export function createFiber(timeline, slots) {
 export function linkProgramInputs(uniforms, custom, material, initial, program) {
   const pass = [], draw = [], local = [], cells = [], samplers = [];
   let wholePass = true;
+  let bump = -1, roughness = -1;
   for (const input of uniforms) {
     const {name, texture, perFrame} = input;
     const supplied = Object.hasOwn(custom, name);
     if (texture) {
-      samplers.push({name, write:input.write, source:supplied ? custom : Object.hasOwn(initial, name) ? null : material, supplied});
+      const source = supplied ? custom : Object.hasOwn(initial, name) ? null : material;
+      if (input.single2D && !supplied && source === material && material?.isMeshStandardMaterial === true) {
+        if (name === 'bumpMap') bump = samplers.length;
+        if (name === 'roughnessMap') roughness = samplers.length;
+      }
+      samplers.push({name, write:input.write, source, supplied});
     } else if (supplied) {
       cells.push(input);
       if (perFrame) wholePass = false;
@@ -136,6 +142,9 @@ export function linkProgramInputs(uniforms, custom, material, initial, program) 
     else if (Object.hasOwn(initial, name)) draw.push(input);
     else local.push(input);
   }
+  // Driver reflection order varies. Never renumber other samplers, including
+  // any between the two maps. The material may replace either map at any draw.
+  const first = Math.min(bump, roughness), second = first < 0 ? -1 : Math.max(bump, roughness);
   function writePass(values, token) {
     // A complete pass belongs to the linked program, shared across materials.
     // Invalidate before writing so a nested pass or a failed upload can't
@@ -187,9 +196,15 @@ export function linkProgramInputs(uniforms, custom, material, initial, program) 
       }
       if (value != null) field.write(value);
     }
+    let detail;
     for (let i = 0; i < samplers.length; i++) {
       const {name, write, source, supplied} = samplers[i];
-      write(supplied ? source[name]?.value : (source ?? values)[name], i);
+      const value = supplied ? source[name]?.value : (source ?? values)[name];
+      if (i === first) detail = value;
+      // Keep the regular writer so a version change or binding invalidation
+      // is respected even when both uniforms currently select the same unit.
+      write(value, i === second && value === detail && value?.isTexture === true &&
+        !value.isDepthTexture && !value.isRenderTargetTexture ? first : i);
     }
   };
 }
@@ -379,7 +394,8 @@ export function reflectGPUInputs(gl,p,tex,packedModel=false,slotIndexed=false){
       }
     }
     const perFrame=/^(directionalLights\[|afLamps$|afEmission$|afCone$|afSpread$|afGround$|afSky$|afAmbient$|viewMatrix$|projectionMatrix$|afClipFromWorld$|cameraPosition$|afShadowClip$|afShadowSettings$|toneMappingExposure$|fog(?:Density|Color|Near|Far)$)/.test(name);
-    output.push({name,write,perFrame,texture:type===gl.SAMPLER_2D||type===gl.SAMPLER_2D_SHADOW});
+    output.push({name,write,perFrame,texture:type===gl.SAMPLER_2D||type===gl.SAMPLER_2D_SHADOW,
+      single2D:type===gl.SAMPLER_2D&&size===1&&full===name});
   }
   return output;
 }

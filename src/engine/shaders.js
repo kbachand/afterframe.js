@@ -458,11 +458,22 @@ export const ShaderChunk={
 // Only specialize unmodified engine sources. Extension chunks can change
 // alpha, the light response, material weights or the meaning of a slot.
 const defaults = Object.entries(ShaderChunk);
+function stockEnvironment(material) {
+  return Object.entries(material.defines ?? {}).every(([k,v]) => (k==='STANDARD'||k==='PHYSICAL') && v==='') &&
+    defaults.every(([k,v]) => ShaderChunk[k] === v);
+}
 export function stockStages(recipe, material) {
   return recipe.vertexShader === vertexShader && recipe.fragmentShader === surface &&
-    !Object.keys(recipe.uniforms).length &&
-    Object.entries(material.defines ?? {}).every(([k,v]) => (k==='STANDARD'||k==='PHYSICAL') && v==='') &&
-    defaults.every(([k,v]) => ShaderChunk[k] === v);
+    !Object.keys(recipe.uniforms).length && stockEnvironment(material);
+}
+
+// A fragment extension can add ordinary controls without changing which
+// transforms the stock vertex stage reads. Reject new chunks, slot symbols,
+// macro construction and line splicing. Custom cells still upload in full.
+const slotAccess = /af(?:Views|Worlds|Normals|TransformSlot)|AF_TRANSFORM_SLOTS|\\|#(?!\s*(?:include|if|ifdef|ifndef|elif|else|endif)\b)/;
+export function slotSafeFragment(recipe, material) {
+  return recipe.vertexShader === vertexShader && !slotAccess.test(recipe.fragmentShader) &&
+    Reflect.ownKeys(ShaderChunk).length === defaults.length && stockEnvironment(material);
 }
 const shared=`
 precision highp float;
