@@ -31,7 +31,7 @@ function hasRenderHook({o}){
   return o.onBeforeRender!==defaultBefore || o.onAfterRender!==defaultAfter;
 }
 function meshRun(list){
-  return list.length>1?{geometry:null,material:null,version:0,receive:false,wire:false,variant:null,draw:null}:null;
+  return list.length>1?{geometry:null,material:null,version:0,slots:0,receive:false,wire:false,variant:null,draw:null}:null;
 }
 function orderOpaque(a,b){return a.priority-b.priority||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
 function orderAlpha(a,b){return a.priority-b.priority||b.z-a.z||a.o.id-b.o.id;}
@@ -325,14 +325,17 @@ export class AfterframeRenderer {
     // vertex layout. Each list owns the run. Hooks, even those that render
     // a nested scene or change attributes, always end it before they run.
     const hooks=!depth&&hasRenderHook(item);
+    // Split static ranges share a shader when their palette sizes agree.
+    // Dynamic batches can rewrite their index storage between runs.
+    const slots=o.transformBatch?.capacity??0;
     const reusable=run&&!hooks&&!group&&o.isMesh&&!o.isInstancedMesh&&
-      !o.transformBatch&&!o.afTransformSlot&&!o.instanceMatrix&&!o.instanceColor&&!o.isPoints&&!o.isLine;
+      (!o.transformBatch||o.transformBatch.spans)&&!o.afTransformSlot&&!o.instanceMatrix&&!o.instanceColor&&!o.isPoints&&!o.isLine;
     let variant,draw;
-    if(reusable&&run.geometry&&run.material===m&&run.version===m.version&&
+    if(reusable&&run.geometry&&run.slots===slots&&run.material===m&&run.version===m.version&&
        run.receive===o.receiveShadow&&run.wire===m.wireframe&&
        (run.geometry===o.geometry||!!run.geometry.attributes.color===!!o.geometry.attributes.color)){
       variant=run.variant;
-      if(run.geometry===o.geometry)draw=run.draw;
+      if(!slots&&run.geometry===o.geometry)draw=run.draw;
     }
     if(!draw){
       if(run)run.geometry=null;
@@ -347,7 +350,7 @@ export class AfterframeRenderer {
       // First-time compile and upload callbacks can edit the material or
       // replace attributes during binding. Revalidate on the next sibling.
       if(reusable&&variant.submit&&this.vertices.uploads===uploads){
-        run.geometry=o.geometry;run.material=m;run.version=m.version;
+        run.geometry=o.geometry;run.slots=slots;run.material=m;run.version=m.version;
         run.receive=o.receiveShadow;run.wire=m.wireframe;
         run.variant=variant;run.draw=draw;
       }
@@ -452,13 +455,15 @@ export class AfterframeRenderer {
       }
       frameList(list,root,camera,false,this.batches);
       for(const items of [list.opaque,list.alpha])for(let i=0;i<items.length;){
+        // Blending can select a different pipeline even for the same program.
+        if(root!==scene&&items===list.alpha&&i===0)seen.clear();
         // Use the actual merged vertex layout. A single source mesh has a
         // different transform/instance shader and cannot prime the batch.
         let item=items[i],count=0;
         if(this.instanceBatches.size&&item.o.isInstancedMesh){
           count=prepareInstanceRun(this.instanceBatches,items,i,camera);
           if(count)item=this.instanceBatches.get(item.o).item;
-        }else if(items===list.opaque&&this.batches.size){
+        }else if(this.batches.size){
           count=prepareTransformRun(this.batches,items,i,camera);
           if(count)item=this.batches.get(item.o).batch.item;
         }
@@ -513,15 +518,15 @@ export class AfterframeRenderer {
       this.enableWrites();
       return;
     }
-    const drawList=(list,f,transforms,capture,replay,regions)=>{
+    const drawList=(list,f,capture,replay,regions)=>{
       const run=meshRun(list);
-      const pass=transforms&&this.batches.size?{capture,replay}:null;
+      const pass=this.batches.size?{capture,replay}:null;
       for(let i=0;i<list.length;){
         let item=list[i],count=0;
         if(this.instanceBatches.size&&item.o.isInstancedMesh){
           count=prepareInstanceRun(this.instanceBatches,list,i,camera);
           if(count)item=this.instanceBatches.get(item.o).item;
-        }else if(transforms&&this.batches.size){
+        }else if(this.batches.size){
           count=prepareTransformRun(this.batches,list,i,camera,pass);
           if(count)item=this.batches.get(item.o).batch.item;
         }
@@ -531,7 +536,7 @@ export class AfterframeRenderer {
     };
     const drawOpaque=(f,capture,replay,regions)=>{
       this.clear(scene,f);
-      drawList(opaque,f,true,capture,replay,regions);
+      drawList(opaque,f,capture,replay,regions);
     };
     if(glass.length){
       const target=this.activeTarget;
@@ -561,7 +566,7 @@ export class AfterframeRenderer {
       frame.u.afViewport=new Vector2(w,h);
     }else drawOpaque(frame);
     for(const item of glass)this.submit(item,scene,camera,frame);
-    drawList(alpha,frame,false);
+    drawList(alpha,frame);
     this.enableWrites();
   }
   resetState(){

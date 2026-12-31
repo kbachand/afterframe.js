@@ -134,6 +134,53 @@ test('static index registration rejects invalid options and empty ranges before 
   reject(true);
 });
 
+test('only opted-in static batches keep sorted ranges as opaque meshes fade', () => {
+  const {renderer, meshes, material, run} = fixture();
+  const [a, b, c] = meshes;
+  const options = {staticIndices:true, orderedAlpha:true};
+  for (const orderedAlpha of [null, 1, 'false']) {
+    assert.equal(renderer.batchMeshes(meshes, {...options, orderedAlpha}), null);
+  }
+  assert.equal(renderer.batchMeshes(meshes, {orderedAlpha:true}), null);
+  const ordinary = renderer.batchMeshes(meshes, {staticIndices:true});
+  assert.equal(run([b]), 0);
+  material.transparent = true;
+  assert.equal(run(meshes), 0);
+  ordinary.dispose();
+  assert.equal(renderer.batchMeshes(meshes, options), null, 'registration still requires opaque meshes');
+  material.transparent = false;
+  const handle = renderer.batchMeshes(meshes, options);
+  assert.ok(handle);
+  const {batch} = renderer.batches.get(a);
+  const {index} = batch.mesh.geometry, {version} = index;
+  const fixed = index.array.slice();
+  const other = new Mesh(new PlaneGeometry(), material);
+  const sorted = [c, a, other, b];
+  material.transparent = true;
+  material.opacity = .6;
+  assert.equal(run(sorted), 2);
+  const {spans} = batch;
+  assert.equal(spans.length, 2);
+  assert.deepEqual([...spans.starts.slice(0, 2)], [36, 0]);
+  assert.deepEqual([...spans.counts.slice(0, 2)], [18, 6]);
+  assert.equal(run(sorted, 2), 0);
+  assert.equal(run(sorted, 3), 1);
+  assert.equal(spans.length, 1);
+  assert.equal(spans.starts[0], 12);
+  assert.equal(spans.counts[0], 12);
+  assert.deepEqual(batch.mesh.geometry.drawRange, {start:6, count:12});
+  assert.equal(batch.liveSlots, 2);
+  assert.deepEqual(index.array, fixed);
+  assert.equal(index.version, version);
+  assert.deepEqual(index.updateRanges, []);
+  material.transmission = .4;
+  assert.equal(run(sorted), 0);
+  material.transmission = 0;
+  b.geometry.index.needsUpdate = true;
+  assert.equal(run(sorted, 3), 0, 'a stale singleton must fall back to the source geometry');
+  handle.dispose();
+});
+
 test('only static batches with enough uniform vectors can use slots 32 through 47', () => {
   for (const [vectors, limit] of [[639, 16], [640, 48]]) {
     const {renderer, meshes, run} = fixture(49);
@@ -596,6 +643,53 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
       a.geometry.dispose();
       compare('source disposal', 2, 2);
       handle.dispose();
+
+      // Three colored layers share a batch. An unregistered gray layer
+      // crosses the others as they fade, splitting the sorted alpha pass.
+      parent.visible = false;
+      const paint = new AF.MeshStandardMaterial({side:AF.DoubleSide, vertexColors:true});
+      const layers = [[1,0,0], [0,1,0], [0,0,1], [.3,.3,.3]].map((rgb, i) => {
+        const geometry = new AF.PlaneGeometry(1.3, 1.3, i + 1, 1);
+        const colors = new Float32Array(geometry.attributes.position.count * 3);
+        for (let j = 0; j < colors.length; j += 3) colors.set(rgb, j);
+        geometry.setAttribute('color', new AF.BufferAttribute(colors, 3));
+        const layer = new AF.Mesh(geometry, paint);
+        scene.add(layer);
+        return layer;
+      });
+      const fading = grouped.batchMeshes(layers.slice(0, 3), {staticIndices:true, orderedAlpha:true});
+      if (!fading) throw Error('Expected a static batch with ordered alpha');
+      const gl = grouped.getContext(), uploads = [];
+      const {bufferData, bufferSubData} = gl;
+      for (const [name, original] of Object.entries({bufferData, bufferSubData})) {
+        gl[name] = function(target, ...args) {
+          if (target === gl.ELEMENT_ARRAY_BUFFER) uploads.push(name);
+          return original.call(this, target, ...args);
+        };
+      }
+      function overlap(label, depths, calls) {
+        layers.forEach((layer, i) => { layer.position.z = depths[i]; });
+        const pixels = compare(label, 4, calls);
+        return pixels.slice(center, center + 3);
+      }
+      overlap('opaque layers before fading', [2,1,0,-1], 2);
+      const initialUploads = uploads.splice(0);
+      paint.transparent = true;
+      paint.depthWrite = false;
+      paint.opacity = .65;
+      const frontBlue = overlap('alpha contiguous after gray', [0,1,2,-1], 2);
+      const frontGreen = overlap('alpha blue, red, gray, green', [0,2,-1,1], extension ? 3 : 4);
+      const frontRed = overlap('alpha green, blue, gray, red', [2,-1,0,1], 3);
+      const depthOrder = [frontRed, frontGreen, frontBlue].every((pixel, i) =>
+        pixel[i] > pixel[(i + 1) % 3] + 30 && pixel[i] > pixel[(i + 2) % 3] + 30);
+      Object.assign(gl, {bufferData, bufferSubData});
+      fading.dispose();
+      for (const layer of layers) {
+        layer.removeFromParent();
+        layer.geometry.dispose();
+      }
+      paint.dispose();
+      parent.visible = true;
       const active = grouped.batchMeshes(meshes);
       compare('re-register retained sources', 2, 1);
       grouped.dispose();
@@ -604,7 +698,8 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
       map.dispose();
       material.dispose();
       for (const mesh of meshes) mesh.geometry.dispose();
-      return { rows, hooks, prepass, motion: changed(first, motion), recolor: changed(previous, repaint), edit: changed(repaint, edit),
+      return { rows, hooks, prepass, initialUploads, uploads, depthOrder,
+        motion: changed(first, motion), recolor: changed(previous, repaint), edit: changed(repaint, edit),
         fixedRedWins: fixedRed[center] > fixedRed[center + 1] + 30,
         fixedGreenWins: fixedGreen[center + 1] > fixedGreen[center] + 30,
         redWins: red[center] > red[center + 1] + 30, greenWins: green[center + 1] > green[center] + 30,
@@ -619,6 +714,9 @@ if (root) test('batchMeshes preserves framebuffer pixels during motion, reorderi
       assert.equal(row.triangles, row.originalTriangles, row.label);
     }
     assert.equal(result.hooks, 2);
+    assert.deepEqual(result.initialUploads, ['bufferData', 'bufferData'], 'one batch and one separate index buffer');
+    assert.deepEqual(result.uploads, [], 'fading and depth changes must reuse the existing index buffers');
+    assert(result.depthOrder, 'each front layer must dominate the overlapping center');
     assert.equal(result.prepass.calls, result.prepass.expected);
     assert.equal(result.prepass.triangles, 12);
     assert.equal(result.prepass.triangles, result.prepass.expectedTriangles);

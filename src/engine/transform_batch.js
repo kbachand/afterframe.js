@@ -16,9 +16,9 @@ function eligible(o, material) {
     g.index.count % 3 === 0 && !g.drawRange.start && g.drawRange.count >= g.index.count;
 }
 
-function supported(m) {
+function supported(m, orderedAlpha = false) {
   return m?.isMeshStandardMaterial && m.side === DoubleSide && !m.wireframe &&
-    !m.transparent && !m.transmission && m.blending === NormalBlending;
+    (!m.transparent || orderedAlpha) && !m.transmission && m.blending === NormalBlending;
 }
 
 function uploadHook(a) {
@@ -58,9 +58,11 @@ function canAdopt(objects) {
 
 // Opt-in for static indexed topology with independent animated transforms.
 // The original objects stay in the graph for picking, culling and shadows.
-// Only contiguous runs after the renderer's regular opaque sort can coalesce.
-export function registerTransformBatch(registry, objects, {groupOpaque = false, adoptVertices = false, staticIndices = false} = {}, maxSlots = TRANSFORM_SLOTS) {
+// Only consecutive entries in the sorted pass can coalesce. A batch that
+// opts into alpha keeps its immutable ranges even for isolated entries.
+export function registerTransformBatch(registry, objects, {groupOpaque = false, adoptVertices = false, staticIndices = false, orderedAlpha = false} = {}, maxSlots = TRANSFORM_SLOTS) {
   if (typeof adoptVertices !== 'boolean' || typeof staticIndices !== 'boolean') return null;
+  if (typeof orderedAlpha !== 'boolean' || (orderedAlpha && !staticIndices)) return null;
   const capacity = staticIndices && maxSlots === WIDE_TRANSFORM_SLOTS && objects?.length > TRANSFORM_SLOTS
     ? WIDE_TRANSFORM_SLOTS : TRANSFORM_SLOTS;
   if (!Array.isArray(objects) || objects.length < 2 || objects.length > capacity ||
@@ -84,7 +86,7 @@ export function registerTransformBatch(registry, objects, {groupOpaque = false, 
   merged.setAttribute('afTransformSlot', new BufferAttribute(slots, 1));
   const mesh = new Mesh(merged, material);
   const batch = {
-    mesh, material, entries:[], order:[], dispose, groupOpaque:groupOpaque === true, liveSlots:0,
+    mesh, material, entries:[], order:[], dispose, orderedAlpha, groupOpaque:groupOpaque === true, liveSlots:0,
     pass:null, written:objects.length, used:0, offset:0, previousOffset:0,
     spans:staticIndices ? {starts:new Int32Array(objects.length), counts:new Int32Array(objects.length), length:0} : null,
     item:{o:mesh, m:material, group:null},
@@ -173,7 +175,7 @@ function writePose(batch, o, camera, slot) {
 function prepareSpans(registry, batch, list, start, end, camera, replay) {
   const {spans, mesh} = batch, {starts, counts} = spans;
   const stride = mesh.geometry.index.array.BYTES_PER_ELEMENT;
-  let length = 0, previousEnd = -1, liveSlots = 0;
+  let length = 0, previousEnd = -1, liveSlots = 0, firstSlot = batch.entries.length;
   for (let i = start; i < end; i++) {
     const {o} = list[i], {slot, first, indices} = registry.get(o);
     if (first === previousEnd) counts[length-1] += indices.length;
@@ -182,10 +184,12 @@ function prepareSpans(registry, batch, list, start, end, camera, replay) {
       counts[length++] = indices.length;
     }
     previousEnd = first + indices.length;
+    firstSlot = Math.min(firstSlot, slot);
     liveSlots = Math.max(liveSlots, slot + 1);
     if (!replay) writePose(batch, o, camera, slot);
   }
   spans.length = length;
+  batch.firstSlot = firstSlot;
   batch.liveSlots = liveSlots;
   mesh.receiveShadow = list[start].o.receiveShadow;
   mesh.geometry.setDrawRange(starts[0] / stride, counts[0]);
@@ -194,7 +198,7 @@ function prepareSpans(registry, batch, list, start, end, camera, replay) {
 
 export function prepareTransformRun(registry, list, start, camera, pass = null) {
   const first = registry.get(list[start].o);
-  if (!first || !supported(first.batch.material)) return 0;
+  if (!first || !supported(first.batch.material, first.batch.orderedAlpha)) return 0;
   const {batch} = first;
   const {mesh, order} = batch;
   // Only fixed indices keep every split run's poses in disjoint slots.
@@ -218,7 +222,7 @@ export function prepareTransformRun(registry, list, start, camera, pass = null) 
     end++;
   }
   const count = end - start;
-  if (count < 2) return 0;
+  if (!count || (count === 1 && !batch.orderedAlpha)) return 0;
   if (batch.spans) {
     first.capture = pass?.capture ?? null;
     first.capturedStart = start;

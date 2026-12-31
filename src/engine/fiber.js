@@ -236,7 +236,7 @@ function modelRowsWriter(gl, location, size) {
 // Select a native WebGL setter once per active input. Never query a
 // uniform location on a hot draw. All snapshots belong to the linked
 // program and are discarded with its WebGL context.
-export function reflectGPUInputs(gl,p,tex,packedModel=false){
+export function reflectGPUInputs(gl,p,tex,packedModel=false,slotIndexed=false){
   const total=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS),output=[];
   for(let i=0;i<total;i++){
     const {name:full,type,size}=gl.getActiveUniform(p,i);
@@ -263,15 +263,23 @@ export function reflectGPUInputs(gl,p,tex,packedModel=false){
         : name==='afViews'?'views':name==='afWorlds'?'worlds':null;
       if(field){
         const width=type===gl.FLOAT_MAT3?9:16, full=write;
+        // Fixed ranges can start late in a sparse batch. Resolve a bounded
+        // set of destinations at link time, never on the first visible draw.
+        const blocks=[l];
+        if(slotIndexed)for(let i=8;i<size;i+=8)blocks.push(gl.getUniformLocation(p,name+'['+i+']'));
         write=(v,batch)=>{
           const count=batch?.liveSlots;
-          if(!Number.isInteger(count)||count<=0||count>=size||batch[field]!==v||v.length!==size*width){
+          if(!Number.isInteger(count)||count<=0||count>size||batch[field]!==v||v.length!==size*width){
             full(v);
             return;
           }
           // WebGL 2 takes offsets and lengths in floats, not bytes.
-          if(width===9)gl.uniformMatrix3fv(l,false,v,0,count*width);
-          else gl.uniformMatrix4fv(l,false,v,0,count*width);
+          const block=batch.firstSlot>>>3;
+          const start=block*8<count&&blocks[block]!=null?block*8:0;
+          if(!start&&count===size){full(v);return;}
+          const location=start?blocks[block]:l;
+          if(width===9)gl.uniformMatrix3fv(location,false,v,start*width,(count-start)*width);
+          else gl.uniformMatrix4fv(location,false,v,start*width,(count-start)*width);
         };
       }
     }

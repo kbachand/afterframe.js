@@ -115,7 +115,7 @@ export function createPrograms(renderer,tex){
           renderer.debug.onShaderError?.(gl,p,v,f);
           throw Error('Afterframe shader '+name+': '+err);
         }
-        uniforms=reflectGPUInputs(gl,p,tex,packedModel);return uniforms;
+        uniforms=reflectGPUInputs(gl,p,tex,packedModel,record.slotIndexed);return uniforms;
       }};
     entries.push(record);return record;
   }
