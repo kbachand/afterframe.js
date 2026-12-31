@@ -1,4 +1,5 @@
 import {registerInstanceBatch,prepareInstanceRun} from './instance_batch.js';
+import {transmissionBounds,neededForTransmission} from './transmission_bounds.js';
 import {registerTransformBatch,prepareTransformRun,opaqueGroupKey,TRANSFORM_SLOTS,WIDE_TRANSFORM_SLOTS} from './transform_batch.js';
 import {waitForSubmission} from './carbon_fiber.js';
 import {linkDrawFiber} from './fiber.js';
@@ -431,23 +432,25 @@ export class AfterframeRenderer {
   // shaders for the actual vertex layout and framebuffer on the first draw.
   // Exercise one triangle per program through the normal draw fiber, with
   // independent GPU checkpoints so another visible surface can keep drawing.
-  *preparePipelineSteps(scene,camera,signal,deadline=performance.now()+140){
+  *preparePipelineSteps(scene,camera,signal,deadline=performance.now()+140,{root=scene,target=null}={}){
     const gl=this.gl,programs=this.programs;
     const valid=()=>performance.now()<deadline&&!this.disposed&&!this.lost&&!signal?.aborted&&
-      programs===this.programs&&!this.activeTarget&&!this.info.render.frame&&!gl.isContextLost();
+      programs===this.programs&&this.activeTarget===target&&!this.info.render.frame&&!gl.isContextLost();
     // A single linked pipeline has no competing batches to separate.
     // Leave its only submission to the real frame, avoiding an extra fence.
-    if(!this.shadowMap.enabled&&this.info.programs.length===1)return;
+    if((root!==scene||target)&&this.shadowMap.enabled)return;
+    if(root===scene&&!this.shadowMap.enabled&&this.info.programs.length===1)return;
     if(!Number.isFinite(deadline)||!valid()||!gl.fenceSync||!gl.clientWaitSync||!gl.deleteSync)return;
     if(scene.matrixWorldAutoUpdate!==false)scene.updateMatrixWorld();
     if(!camera.parent)camera.updateMatrixWorld();
+    if(root!==scene&&root.matrixWorldAutoUpdate!==false)root.updateMatrixWorld();
     const list=new RenderList(),frame=collectLighting(scene,camera,this),seen=new Set();
     try{
       if(frame.shadow){
         this.renderShadow(scene,frame,list);
         if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
       }
-      frameList(list,scene,camera,false,this.batches);
+      frameList(list,root,camera,false,this.batches);
       for(const items of [list.opaque,list.alpha])for(let i=0;i<items.length;){
         // Use the actual merged vertex layout. A single source mesh has a
         // different transform/instance shader and cannot prime the batch.
@@ -470,7 +473,13 @@ export class AfterframeRenderer {
         if(start+3>(group?.start??0)+(group?.count??Infinity)||start+3>(range?.start??0)+(range?.count??Infinity))continue;
         seen.add(program);
         this.submit({o,m,group:{start,count:3}},scene,camera,frame);
-        if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
+        if(root!==scene){
+          // Queue a detached subset while other resources are prepared.
+          // No CPU dependency on completion of the preceding triangle.
+          gl.flush();
+          yield;
+          if(!valid())return;
+        }else if(!(yield waitForSubmission(gl,signal,deadline))||!valid())return;
       }
     }finally{list.clear();}
   }
@@ -504,7 +513,7 @@ export class AfterframeRenderer {
       this.enableWrites();
       return;
     }
-    const drawList=(list,f,transforms,capture,replay)=>{
+    const drawList=(list,f,transforms,capture,replay,regions)=>{
       const run=meshRun(list);
       const pass=transforms&&this.batches.size?{capture,replay}:null;
       for(let i=0;i<list.length;){
@@ -516,13 +525,13 @@ export class AfterframeRenderer {
           count=prepareTransformRun(this.batches,list,i,camera,pass);
           if(count)item=this.batches.get(item.o).batch.item;
         }
-        this.submit(item,scene,camera,f,false,run);
+        if(!regions||neededForTransmission(regions,list,i,count||1))this.submit(item,scene,camera,f,false,run);
         i+=count||1;
       }
     };
-    const drawOpaque=(f,capture,replay)=>{
+    const drawOpaque=(f,capture,replay,regions)=>{
       this.clear(scene,f);
-      drawList(opaque,f,true,capture,replay);
+      drawList(opaque,f,true,capture,replay,regions);
     };
     if(glass.length){
       const target=this.activeTarget;
@@ -537,11 +546,14 @@ export class AfterframeRenderer {
       }else{
         this.capture??=new WebGLRenderTarget(1,1,{type:HalfFloatType});
         this.capture.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
-        const token=this.reuseCaptureTransforms&&this.batches.size&&!opaque.some(hasRenderHook)?{}:null;
+        const stable=!opaque.some(hasRenderHook);
+        const token=this.reuseCaptureTransforms&&this.batches.size&&stable?{}:null;
+        const regions=stable&&!glass.some(hasRenderHook)
+          ?transmissionBounds(glass,camera,this.capture.width,this.capture.height,list):null;
         try{
           this.setRenderTarget(this.capture);const linear=collectLighting(scene,camera,this);
           for(const k of ['directionalShadowMap','afShadowClip','afShadowSettings'])linear.u[k]=frame.u[k];
-          drawOpaque(linear,token);
+          drawOpaque(linear,token,null,regions);
         }finally{this.setRenderTarget(target);}
         frame.u.afOpaque=this.capture.texture;
         drawOpaque(frame,null,token);

@@ -211,6 +211,26 @@ The renderer falls back to the separate opaque pass for direct canvas output, re
 
 For small glossy objects, [geometric specular filtering](docs/specular-aa.md) can reduce glints that flicker during motion.
 
+For a separate capture with a few small transparent surfaces, set `glassMaterial.boundTransmission = true` on every transmitting material and call `geometry.computeBoundingBox()` on each transmitting mesh. This is an opt-in guarantee that the standard glass shader samples inside the projected box plus its refraction and filtering margin. The renderer checks up to eight boxes independently. Opaque objects outside every sampling region can skip the capture. A group with any visible member still draws in full. The screen pass and capture resolution remain unchanged.
+
+Keep the glass boxes and opaque bounding spheres conservative through all vertex motion. For a displaced opaque mesh without reliable bounds, use `mesh.frustumCulled = false`. Recompute boxes after edits. The full capture remains active for missing bounds, custom glass shader hooks, instanced glass, boxes crossing the eye plane or draw callbacks. Disable the optimization when modifying material or camera state during submission.
+
+This capture is valid only for the opted-in glass surfaces. Keep the full capture if any other custom shader reads the opaque texture.
+
+## Orthographic cameras and model matrix uploads
+
+For simple vertex products in a `ShaderMaterial`, the renderer checks for an orthographic projection without shear and an affine view at upload precision. It exposes the constant components to the shader compiler while retaining the original product order. A skewed projection or projective view switches back to the general program. Set `precomposeCamera: false` to leave camera expressions untouched.
+
+Set `packModelRows: true` on a compatible `ShaderMaterial` to represent the built-in vertex `modelMatrix` as four uniform rows and reconstruct the original matrix in the shader. The first upload fills the active rows. Later draws only send the prefix through the last changed row. Moving between two affine transforms typically takes 12 floats instead of 16. A projective transform can change all four rows. A completely unchanged matrix requires no upload.
+
+The renderer keeps the original path for custom matrix bindings, shader declarations that conflict with the internal names, fragment reads of the model matrix and transform batches. Set `material.packModelRows = false` to compare both paths on a device. A smaller uniform update does not guarantee lower GPU time. The driver may copy a larger block internally.
+
+## Preparing a later draw
+
+After linking, an application can supply a detached group of representative meshes to `renderer.preparePipelineSteps(scene, camera, signal, deadline, {root})`. The lighting comes from the scene. For this group the renderer queues one triangle per available program and yields after each submission, so the caller can continue preparing buffers while the GPU works. A yielded step is not a GPU completion signal. Use `waitForSubmission` when completion matters.
+
+Only use this option before the first real frame on a hidden canvas. To prepare a different framebuffer format, bind a disposable render target and pass the same object as `{root, target}`. The caller must restore the target and close the iterator on cancellation. Preparation stops on a target switch, first frame, context change, abort or deadline. Detached preparation skips scenes with shadow maps enabled. Regular scene preparation keeps its original GPU checkpoints.
+
 ## Discard multisample data after a full redraw
 
 Set `discardSamples: true` on a `WebGLRenderTarget` only if you clear or fully overwrite color and depth every time you return to it. Switching targets resolves the image and lets the GPU discard the source samples, which can save memory bandwidth on tile-based GPUs. Resolved color and depth textures stay available. Opaque snapshots, single-sample targets and targets with stencil are unaffected. Leave the default `false` for incremental draws or render hooks that switch targets mid-pass.

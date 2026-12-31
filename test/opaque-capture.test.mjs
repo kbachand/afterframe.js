@@ -147,6 +147,29 @@ if (root) test('linear glass reads opaque color once and keeps depth, including 
         renderer.setRenderTarget(null);
         target?.dispose();
       }
+      // The separate capture can skip a small opaque mesh to one side.
+      // The screen pass always draws it, and moving the glass over it
+      // must restore it to the capture on that same frame.
+      plane.computeBoundingBox();
+      front.position.z = .25;
+      front.scale.set(.10, .10, 1);
+      glass.scale.set(.18, .18, 1);
+      for (const [x, expected] of [[.5,4],[-.75,5],[.5,4]]) {
+        glass.position.x = x;
+        const images = [];
+        for (const bounded of [false, true]) {
+          glass.material.boundTransmission = bounded;
+          renderer.render(scene, camera);
+          if (renderer.info.render.calls !== (bounded ? expected : 5)) throw Error('Unexpected glass draw count');
+          const pixels = new Uint8Array(100 * 100 * 4);
+          gl.readPixels(0,0,100,100,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+          images.push(pixels);
+        }
+        if (!images[0].every((v,i)=>images[1][i]===v)) throw Error('Glass bounds changed visible pixels');
+      }
+      front.onBeforeRender = () => {};
+      renderer.render(scene, camera);
+      if (renderer.info.render.calls !== 5) throw Error('A draw hook must keep the full capture');
       output.dispose();
       renderer.dispose();
       return {reports, fallback, error:gl.getError(), textures:renderer.info.memory.textures};

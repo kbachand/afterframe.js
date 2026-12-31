@@ -116,6 +116,22 @@ if (root) test('pipeline preparation preserves pixels and yields to the first re
           if (target) { f.renderer.setRenderTarget(null); target.dispose(); }
           takeover.push({mode, completed, done: next.done, preserved, extra: f.draws.length - count, error: f.gl.getError()});
         }
+        // Detached meshes can warm the target layout without rendering the rest
+        // of the lit scene. A switch back to the canvas cancels the iterator.
+        const detached = fixture('detached');
+        const root = new A.Group();
+        root.add(new A.Mesh(new A.PlaneGeometry(1, 1), new A.MeshBasicMaterial()));
+        root.add(detached.scene.children[2]);
+        const target = new A.WebGLRenderTarget(16, 16);
+        detached.renderer.setRenderTarget(target);
+        await detached.renderer.compileAsync(root, detached.camera, detached.scene);
+        const steps = detached.renderer.preparePipelineSteps(detached.scene, detached.camera,
+          undefined, performance.now()+1500, {root, target});
+        if (steps.next().done || detached.draws.length!==1 || detached.draws[0][0]!==3) throw Error('No detached draw');
+        detached.renderer.setRenderTarget(null);
+        if (!steps.next().done || detached.draws.length!==1 || detached.hooks.length) throw Error('Drew after target change');
+        target.dispose();
+        if(detached.gl.getError() || detached.renderer.info.render.frame) throw Error('Detached target failed');
         const hooks = warm.hooks.slice();
         // Reuse all six real contexts. Browsers without timers should still
         // draw every chart, with no synthetic GPU measurement.
