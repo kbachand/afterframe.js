@@ -208,6 +208,23 @@ test('only static batches with enough uniform vectors can use slots 32 through 4
   }
 });
 
+test('one fixed capture reuses the range table through the second pass', t => {
+  const {renderer, meshes, camera} = fixture(4);
+  const handle = renderer.batchMeshes(meshes, {staticIndices:true});
+  const {batch} = renderer.batches.get(meshes[0]);
+  const range = t.mock.method(batch.mesh.geometry, 'setDrawRange');
+  const items = [2, 0, 1, 3].map(i => ({o:meshes[i], m:meshes[i].material}));
+  const token = {};
+  for (const pass of [{capture:token}, {replay:token}]) {
+    assert.equal(prepareTransformRun(renderer.batches, items, 0, camera, pass), 4);
+    assert.equal(batch.spans.length, 3);
+    assert.equal(range.mock.callCount(), 1);
+  }
+  prepareTransformRun(renderer.batches, items, 0, camera, {capture:{}});
+  assert.equal(range.mock.callCount(), 2);
+  handle.dispose();
+});
+
 test('only a matching static capture reuses poses, restoring each split range on replay', t => {
   for (const staticIndices of [false, true]) {
     const {renderer, meshes, camera} = fixture(4);

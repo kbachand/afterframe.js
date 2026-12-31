@@ -136,22 +136,39 @@ export function linkProgramInputs(uniforms, custom, material, initial, program) 
     else if (Object.hasOwn(initial, name)) draw.push(input);
     else local.push(input);
   }
-  return (values, token, batch) => {
+  function writePass(values, token) {
     // A complete pass belongs to the linked program, shared across materials.
     // Invalidate before writing so a nested pass or a failed upload can't
     // leave an older pass marked complete. Sparse passes retry missing fields.
-    if (pass.length && (!token || program?.passToken !== token)) {
-      if (program) program.passToken = null;
-      let complete = wholePass;
-      for (let i = 0; i < pass.length; i++) {
-        const field = pass[i];
-        if (field.token === token) continue;
-        const value = values[field.name];
-        if (value != null) { field.write(value); field.token = token; }
-        else complete = false;
-      }
-      if (program && complete) program.passToken = token;
+    if (program) program.passToken = null;
+    let complete = wholePass;
+    for (let i = 0; i < pass.length; i++) {
+      const field = pass[i];
+      if (field.token === token) continue;
+      const value = values[field.name];
+      if (value != null) { field.write(value); field.token = token; }
+      else complete = false;
     }
+    if (program && complete) program.passToken = token;
+  }
+  // Meshes with a single model transform and an optional surface parameter
+  // can bind directly, with no per-draw layout walk. Read the cell after
+  // the matrix upload, as callbacks can replace it or change its value.
+  if (draw.length===1 && draw[0].name==='modelMatrix' && wholePass && !local.length &&
+      !samplers.length && cells.length<=1) {
+    const matrix=draw[0], cell=cells[0], name=cell?.name;
+    return (values, token, batch) => {
+      if (pass.length && (!token || program?.passToken !== token)) writePass(values,token);
+      const model=values.modelMatrix;
+      if (model != null) matrix.write(model,batch);
+      if (cell) {
+        const value=custom[name]?.value ?? values[name] ?? material[name];
+        if (value != null) cell.write(value);
+      }
+    };
+  }
+  return (values, token, batch) => {
+    if (pass.length && (!token || program?.passToken !== token)) writePass(values,token);
     for (let i = 0; i < draw.length; i++) {
       const field = draw[i], value = values[field.name];
       if (value != null) field.write(value, batch);

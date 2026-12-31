@@ -83,6 +83,27 @@ test('separate shadow variants, instanced attributes, geometry groups and materi
   }
 });
 
+test('alternating transparent materials share an existing VAO without sharing uniforms or ordering',()=>{
+  const {renderer,meshes,material,binds,draw}=fixture();
+  const second=new MeshStandardMaterial();
+  material.transparent=second.transparent=true;
+  const program={program:{},getUniforms:()=>[]},events=[];
+  meshes[1].material=meshes[3].material=second;
+  const prepared=[];
+  renderer.programs.prepare=m=>{
+    prepared.push(m.id);
+    return {program,submit:(frame,obj)=>events.push([m.id,obj.id])};
+  };
+  draw();
+  assert.equal(binds.length,1);
+  assert.deepEqual(prepared,[material.id,second.id]);
+  assert.deepEqual(events,meshes.map(o=>[o.material.id,o.id]));
+  // An intervening hook must invalidate the shared binding on both sides.
+  meshes[2].onBeforeRender=()=>{};
+  draw();
+  assert.deepEqual(binds.map(o=>o.id),[meshes[0],meshes[2],meshes[3]].map(o=>o.id));
+});
+
 test('an upload callback replacing the shared index takes effect on the next mesh',()=>{
   const {renderer,geometry,draws,draw}=fixture();
   const gl={createBuffer:()=>({}),createVertexArray:()=>({}),getProgramParameter:()=>0,

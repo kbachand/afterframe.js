@@ -78,7 +78,14 @@ test('affine instances preserve multiplication order and keep custom shader inpu
   const source=prepare().source;
   assert.ok(affine(source));
   assert.doesNotMatch(source,/in mat4 instanceMatrix;/);
-  assert.match(source,/world = modelMatrix \* mat4\(instanceMatrix\);/);
+  assert.match(source,/world = mat4\(mat4x3\(modelMatrix\)\) \* mat4\(instanceMatrix\);/);
+  mesh.matrixWorld.elements[3]=.125;
+  const projective=prepare().source;
+  assert.match(projective,/world = modelMatrix \* mat4\(instanceMatrix\);/);
+  assert.ok(affine(projective));
+  mesh.matrixWorld.elements[3]=0;
+  assert.equal(prepare().source,source);
+  assert.equal(prepare(mesh,material({uniforms:{modelMatrix:{value:new Matrix4()}}})).source,projective);
   const direct='void main(){gl_Position = instanceMatrix * vec4(position,1.);}';
   assert.ok(affine(prepare(mesh,material({vertexShader:direct})).source));
   for (const options of [

@@ -64,6 +64,16 @@ function instanceProducts(m) {
   return !/\binstanceMatrix\b/.test(v.replace(/([=(])\s*instanceMatrix\b(?=\s*\*)|(\*)\s*instanceMatrix\b(?=\s*[;*)])/g,'$1$2'));
 }
 
+// When the parent and instance are both affine, both constant last
+// rows can be propagated through a world transform. Keep the original
+// left-to-right multiplication and the mat4 uniform on the CPU side.
+function affineParent(m) {
+  const v=m.vertexShader;
+  return !m.packModelRows && !Object.hasOwn(m.uniforms??{},'modelMatrix') &&
+    /\bmodelMatrix\s*\*\s*instanceMatrix\b/.test(v) &&
+    !/\bmodelMatrix\b/.test(v.replace(/([=(])\s*modelMatrix\b(?=\s*[*;)])/g,'$1'));
+}
+
 // Check the actual matrices, including custom projections and projective
 // camera parents. A view inverse can round to 1 only at upload precision.
 function sparseCamera(u) {
@@ -167,7 +177,9 @@ export function createPrograms(renderer,tex){
     if(!variants||variants.version!==m.version||variants.precompose!==m.precomposeCamera||variants.packRows!==m.packModelRows){
       const cameraProducts=m.isShaderMaterial && m.precomposeCamera!==false &&
         /\b(?:projectionMatrix|viewMatrix)\s*\*/.test(m.vertexShader);
-      variants={version:m.version,precompose:m.precomposeCamera,packRows:m.packModelRows,cameraProducts,instanceProducts:instanceProducts(m),cache:new Map()};cache.set(m,variants);
+      const instances=instanceProducts(m);
+      variants={version:m.version,precompose:m.precomposeCamera,packRows:m.packModelRows,cameraProducts,
+        instanceProducts:instances,affineParent:instances&&affineParent(m),cache:new Map()};cache.set(m,variants);
     }
     // Keep the wide layout outside the signed variant range without
     // constructing a string for every split draw.
@@ -177,7 +189,9 @@ export function createPrograms(renderer,tex){
     const affine=!depth && o.isInstancedMesh && !o.transformBatch && variants.instanceProducts &&
       m.affineInstances!==false && m.onBeforeCompile===ShaderMaterial.prototype.onBeforeCompile &&
       renderer.vertices?.affineStream?.(o.instanceMatrix);
-    const key=layout+(sparse?8589934592:0)+(affine?17179869184:0);
+    const world=affine&&variants.affineParent&&o.matrixWorld?.elements;
+    const parent=world&&world[3]===0&&world[7]===0&&world[11]===0&&world[15]===1;
+    const key=layout+(sparse?8589934592:0)+(parent?34359738368:affine?17179869184:0);
     const cached=variants.cache.get(key);if(cached)return cached;
     // All depth variants use the same lighting-free layout. Shader warmup
     // and shadow rendering must not diverge with the color target or fog.
@@ -189,6 +203,7 @@ export function createPrograms(renderer,tex){
     const composed = !depth && (m.isShaderMaterial || recipe.vertexShader !== lib.vertexShader) && composeCameraPair(m, recipe);
     if (sparse && !composed && !Object.keys(m.defines ?? {}).length) specializeCamera(recipe);
     if(affine)recipe.vertexShader=recipe.vertexShader.replace(/\binstanceMatrix\b/g,'mat4(instanceMatrix)');
+    if(parent)recipe.vertexShader=recipe.vertexShader.replace(/\bmodelMatrix\b/g,'mat4(mat4x3(modelMatrix))');
     const packedModel = !depth && !o.transformBatch && packModelRows(m, recipe);
     const stock=physical && stockStages(recipe,m);
     let opaque=false;

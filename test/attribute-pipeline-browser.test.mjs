@@ -109,6 +109,25 @@ if (root) test('prepared custom vectors and composed cameras match independent m
         const reference = draw(false);
         if (actual.some((v, i) => v !== reference[i])) throw Error('Instance layout changed the image');
       }
+      // Change the parent independently of the instance stream. Compare
+      // the specialized matrix product with the full opt-out shader.
+      for (const {mesh} of [a, b]) {
+        mesh.material.vertexShader = mesh.material.vertexShader.replace('instanceMatrix *', 'modelMatrix * instanceMatrix *');
+        mesh.material.precomposeCamera = false;
+        mesh.material.needsUpdate = true;
+        mesh.matrixAutoUpdate = false;
+      }
+      for (const shear of [0, .125, 0]) {
+        for (const {mesh} of [a, b]) {
+          mesh.matrix.makeTranslation(.125, .25, 0);
+          mesh.matrix.elements[3] = shear;
+          mesh.matrixWorldNeedsUpdate = true;
+        }
+        const actual = draw(true), reference = draw(false);
+        if (!reference.some((v, i) => (i & 3) === 2 && v) || actual.some((v, i) => v !== reference[i])) {
+          throw Error('Parent transform changed the instance image');
+        }
+      }
       // A basic replacement follows the same composition rules as a shader
       // material. Alternate it with the stock and opt-out paths on one mesh.
       const panel = new A.Mesh(new A.PlaneGeometry(1, 1), new A.MeshBasicMaterial());

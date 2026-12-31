@@ -1,13 +1,19 @@
 // Vertex arrays capture attribute pointers and the element binding. The data
 // buffers are shared by identity across programs, shadow passes and instances.
 import {BufferAttribute} from './geometry_buffers.js';
-import {StaticDrawUsage} from './constants.js';
+import {StaticDrawUsage, DynamicDrawUsage} from './constants.js';
 
 // Pack only pristine, CPU-owned float streams. An edit switches back to the
 // normal independent upload path so a partial change never copies its peer.
 function staticVector(a) {
   return a && a.version === 0 && a.itemSize === 3 && !a.normalized && !a.isInstancedBufferAttribute &&
     a.usage === StaticDrawUsage && !a.updateRanges?.length && a.array instanceof Float32Array &&
+    a.onUploadCallback === BufferAttribute.prototype.onUploadCallback;
+}
+
+function dynamicVector(a) {
+  return a && a.usage === DynamicDrawUsage && a.itemSize === 3 && !a.normalized && !a.isInstancedBufferAttribute &&
+    a.array instanceof Float32Array && a.count > 0 && a.array.length === 3 * a.count && Number.isInteger(a.count) &&
     a.onUploadCallback === BufferAttribute.prototype.onUploadCallback;
 }
 
@@ -139,7 +145,7 @@ export function createVertexStore(gl, info) {
         position.count !== normal.count || position.count > 65535 || !Number.isInteger(position.count) ||
         position.array.length !== 3 * position.count || normal.array.length !== position.array.length) return null;
     const current = pairs.get(position);
-    if (current && current.positions === position.array && current.normal === normal &&
+    if (current && !current.stream && current.positions === position.array && current.normal === normal &&
         current.normals === normal.array) return current;
     if (!create || current || buffers.has(position) || buffers.has(normal)) return null;
     // Keep the public arrays, triangle order, vertex IDs and precision intact.
@@ -159,6 +165,58 @@ export function createVertexStore(gl, info) {
     const data = {position, normal, positions, normals, handle, users:0, count:position.count, length:positions.length};
     pairs.set(position, data);
     return data;
+  }
+
+  // Adjacent dynamic planes need no interleaving or staging copy. A joint
+  // update sends both views at once. Preserve the independent revision and
+  // subrange semantics when only part of either plane was modified.
+  function streamPair(position, normal) {
+    if (!dynamicVector(position) || !dynamicVector(normal) || position.count !== normal.count) return null;
+    const positions = position.array, normals = normal.array;
+    if (positions.buffer !== normals.buffer || positions.byteOffset + positions.byteLength !== normals.byteOffset) return null;
+    let pair = pairs.get(position);
+    if (!pair) {
+      if (buffers.has(position) || buffers.has(normal)) return null;
+      const stream = new Float32Array(positions.buffer, positions.byteOffset, positions.length * 2);
+      const handle = gl.createBuffer();
+      if (!handle) throw new Error('Unable to allocate a WebGL vertex buffer');
+      pair = {position, normal, positions, normals, handle, users:0, stream};
+      gl.bindBuffer(gl.ARRAY_BUFFER, handle);
+      boundArray = handle;
+      gl.bufferData(gl.ARRAY_BUFFER, stream, DynamicDrawUsage);
+      uploads++;
+      pairs.set(position, pair);
+    } else {
+      if (!pair.stream || pair.normal !== normal || pair.positions !== positions || pair.normals !== normals ||
+          pair.stream.length !== positions.length * 2) return null;
+      const p = pair.pVersion !== position.version, n = pair.nVersion !== normal.version;
+      if (!p && !n) return pair;
+      if (boundArray !== pair.handle) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, pair.handle);
+        boundArray = pair.handle;
+      }
+      if (p && n && !position.updateRanges.length && !normal.updateRanges.length) {
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, pair.stream);
+        uploads++;
+      } else {
+        if (p) updatePlane(position, pair.pVersion, 0);
+        if (n) updatePlane(normal, pair.nVersion, positions.byteLength);
+      }
+    }
+    if (pair.pVersion !== position.version) position.clearUpdateRanges();
+    if (pair.nVersion !== normal.version) normal.clearUpdateRanges();
+    pair.pVersion = position.version;
+    pair.nVersion = normal.version;
+    return pair;
+  }
+
+  function updatePlane(a, version, offset) {
+    if (version + 1 === a.version && a.updateRanges.length) {
+      for (const {start, count} of a.updateRanges) {
+        if (count > 0) gl.bufferSubData(gl.ARRAY_BUFFER, offset + start * 4, a.array, start, count);
+      }
+    } else gl.bufferSubData(gl.ARRAY_BUFFER, offset, a.array);
+    uploads++;
   }
 
   function upload(data, target, attach, affine = false) {
@@ -274,12 +332,14 @@ export function createVertexStore(gl, info) {
     }
     let limit = instanced ? Math.max(0, Math.floor(object.count)) : null;
     let pair = null;
-    if (geometry.index) {
+    if (geometry.index && geometry.streamPositionNormal && entry.inputs.packed >= 0) {
+      pair = streamPair(position, geometry.attributes.normal);
+    } else if (geometry.index) {
       // The VAO still owns this stream until its first packed input is
       // replaced. Match both sources, including edits without a version bump.
       const normal = geometry.attributes.normal;
       const current = entry.inputs.packed >= 0 ? entry.fields[entry.inputs.packed]?.data : null;
-      if (current?.position === position && current.positions === position.array &&
+      if (current?.position === position && !current.stream && current.positions === position.array &&
           current.normal === normal && current.normals === normal.array &&
           position.count === current.count && normal.count === current.count &&
           position.array.length === current.length && normal.array.length === current.length &&
@@ -298,7 +358,8 @@ export function createVertexStore(gl, info) {
           boundArray = pair.handle;
         }
         gl.enableVertexAttribArray(input.location);
-        gl.vertexAttribPointer(input.location, 3, gl.FLOAT, false, 24, input.packedOffset);
+        if (pair.stream) gl.vertexAttribPointer(input.location, 3, gl.FLOAT, false, 0, input.packedOffset ? pair.positions.byteLength : 0);
+        else gl.vertexAttribPointer(input.location, 3, gl.FLOAT, false, 24, input.packedOffset);
         gl.vertexAttribDivisor(input.location, 0);
         continue;
       }

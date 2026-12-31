@@ -138,6 +138,79 @@ test('indexed static positions and normals share one lossless vertex stream acro
   close();
 });
 
+function dynamicTriangle() {
+  const g=triangle(), view=new Float32Array(21).fill(-1);
+  const {position,normal}=g.attributes;
+  view.set(position.array,1);
+  view.set(normal.array,10);
+  position.array=view.subarray(1,10);
+  normal.array=view.subarray(10,19);
+  for (const a of [position,normal]) a.setUsage(DynamicDrawUsage);
+  g.streamPositionNormal=true;
+  return g;
+}
+
+test('adjacent dynamic planes share one exact upload across depth and color draws',()=>{
+  const {store,bind,patches,close}=fixture(),g=dynamicTriangle(),mesh=new Mesh(g);
+  const {position:p,normal:n}=g.attributes;
+  const depth=['position'],color=['normal','position'];
+  const stream=bind(mesh,depth).fields[0].buffer;
+  const {fields}=bind(mesh,color);
+  assert.equal(stream.usage,DynamicDrawUsage);
+  assert.equal(fields[0].buffer,stream);
+  assert.equal(fields[1].buffer,stream);
+  assert.deepEqual(fields.map(f=>[f.stride,f.offset]),[[0,36],[0,0]]);
+  assert.equal(store.uploads,2);
+  for(let i=0;i<3;i++){
+    p.setX(0,i+8);n.setY(1,i*.12);
+    p.needsUpdate=true;n.needsUpdate=true;
+    bind(mesh,color);
+    bind(mesh,depth);
+    assert.deepEqual([...stream.data],[...p.array,...n.array]);
+    assert.equal(store.uploads,3+i);
+    assert.deepEqual(patches[i],[stream,0,0,18]);
+  }
+  const oldX=p.array[0];
+  p.setX(0,14);n.setY(0,55);n.needsUpdate=true;
+  bind(mesh,color);
+  assert.equal(stream.data[0],oldX);
+  assert.deepEqual(patches.at(-1),[stream,36,0,9]);
+  n.setY(0,77);n.setY(1,.25);n.addUpdateRange(4,1);
+  p.needsUpdate=true;n.needsUpdate=true;
+  bind(mesh,depth);bind(mesh,color);
+  assert.deepEqual(patches.slice(-2),[[stream,0,0,9],[stream,52,4,1]]);
+  assert.equal(stream.data[0],14);
+  assert.equal(stream.data[10],55);
+  assert.equal(stream.data[13],.25);
+  assert.equal(n.updateRanges.length,0);
+  close();
+});
+
+test('dynamic streams split on replacement and custom uploads, with independent VAO lifetimes',()=>{
+  for (const change of ['array','attribute','callback','usage','opt-out','normalized']){
+    const {bind,live,close}=fixture(),g=dynamicTriangle(),mesh=new Mesh(g);
+    const color=['position','normal'],depth=['position'];
+    const {normal}=g.attributes;
+    const stream=bind(mesh,color).fields[1].buffer;
+    bind(mesh,depth);
+    let called=0;
+    if(change==='array')normal.array=normal.array.slice();
+    if(change==='attribute')g.setAttribute('normal',normal.clone());
+    if(change==='callback')normal.onUpload(()=>called++);
+    if(change==='usage')normal.setUsage(StaticDrawUsage);
+    if(change==='opt-out')g.streamPositionNormal=false;
+    if(change==='normalized')normal.normalized=true;
+    const {fields}=bind(mesh,color);
+    assert.notEqual(fields[0].buffer,fields[1].buffer,change);
+    assert.deepEqual(fields[1].buffer.data,g.attributes.normal.array);
+    assert.equal(called,change==='callback'?1:0);
+    assert.ok(live.has(stream));
+    bind(mesh,depth);
+    assert.ok(!live.has(stream));
+    close();
+  }
+});
+
 test('the first edit splits a packed pair, then small patches upload once across programs',()=>{
   const {bind,live,patches,close}=fixture(),geometry=triangle(),mesh=new Mesh(geometry);
   const {position,normal}=geometry.attributes;

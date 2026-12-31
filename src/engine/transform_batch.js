@@ -88,7 +88,7 @@ export function registerTransformBatch(registry, objects, {groupOpaque = false, 
   const batch = {
     mesh, material, entries:[], order:[], dispose, orderedAlpha, groupOpaque:groupOpaque === true, liveSlots:0,
     pass:null, written:objects.length, used:0, offset:0, previousOffset:0,
-    spans:staticIndices ? {starts:new Int32Array(objects.length), counts:new Int32Array(objects.length), length:0} : null,
+    spans:staticIndices ? {starts:new Int32Array(objects.length), counts:new Int32Array(objects.length), length:0, owner:null} : null,
     item:{o:mesh, m:material, group:null},
     capacity,
     views:new Float32Array(16 * capacity),
@@ -188,6 +188,7 @@ function prepareSpans(registry, batch, list, start, end, camera, replay) {
     liveSlots = Math.max(liveSlots, slot + 1);
     if (!replay) writePose(batch, o, camera, slot);
   }
+  spans.owner = list[start].o;
   spans.length = length;
   batch.firstSlot = firstSlot;
   batch.liveSlots = liveSlots;
@@ -204,6 +205,9 @@ export function prepareTransformRun(registry, list, start, camera, pass = null) 
   // Only fixed indices keep every split run's poses in disjoint slots.
   // The same sorted list is drawn twice for a separate glass capture.
   if (pass?.replay && first.capture === pass.replay && first.capturedStart === start) {
+    // A single contiguous run still owns the exact range table from the
+    // capture. Split runs overwrite this table and must restore their slice.
+    if (batch.spans.owner === first.object) return first.capturedCount;
     return prepareSpans(registry, batch, list, start, start + first.capturedCount, camera, true);
   }
   const receive = first.object.receiveShadow;

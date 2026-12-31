@@ -31,7 +31,8 @@ function hasRenderHook({o}){
   return o.onBeforeRender!==defaultBefore || o.onAfterRender!==defaultAfter;
 }
 function meshRun(list){
-  return list.length>1?{geometry:null,material:null,version:0,slots:0,receive:false,wire:false,variant:null,draw:null}:null;
+  return list.length>1?{geometry:null,material:null,version:0,slots:0,receive:false,wire:false,variant:null,draw:null,
+    other:null,otherVersion:0,otherVariant:null}:null;
 }
 function orderOpaque(a,b){return a.priority-b.priority||a.m.id-b.m.id||a.cluster-b.cluster||a.z-b.z||a.o.id-b.o.id;}
 function orderAlpha(a,b){return a.priority-b.priority||b.z-a.z||a.o.id-b.o.id;}
@@ -338,7 +339,16 @@ export class AfterframeRenderer {
       variant=run.variant;
       if(!slots&&run.geometry===o.geometry)draw=run.draw;
     }
+    if(!draw&&reusable&&!slots&&!run.slots&&run.geometry===o.geometry&&run.other===m&&
+       run.otherVersion===m.version&&run.receive===o.receiveShadow&&run.wire===m.wireframe){
+      variant=run.otherVariant;draw=run.draw;
+    }
     if(!draw){
+      // A transparent run can alternate materials while keeping one VAO.
+      // Reuse only an already-linked program on the exact same layout.
+      // A first compile or a draw hook can replace attributes.
+      const previous=reusable&&!slots&&!run.slots&&run.geometry===o.geometry&&
+        run.receive===o.receiveShadow&&run.wire===m.wireframe?run.variant.program:null;
       if(run)run.geometry=null;
       if(hooks)o.onBeforeRender?.(this,scene,camera,o.geometry,m,group);
       const uploads=this.vertices.uploads;
@@ -346,11 +356,15 @@ export class AfterframeRenderer {
       // for ordinary meshes. Distinct geometries still bind their own VAOs.
       variant??=this.programs.prepare(m,o,frame,depth);
       variant.inputs??=variant.program.getUniforms();
-      draw=this.vertices.bind(o,variant.program.program,m.wireframe&&o.isMesh);
+      const shared=previous&&variant.program===previous&&variant.submit;
+      draw=shared?run.draw:this.vertices.bind(o,variant.program.program,m.wireframe&&o.isMesh);
       if(!draw)return;
       // First-time compile and upload callbacks can edit the material or
       // replace attributes during binding. Revalidate on the next sibling.
       if(reusable&&variant.submit&&this.vertices.uploads===uploads){
+        run.other=shared?run.material:null;
+        run.otherVariant=shared?run.variant:null;
+        run.otherVersion=run.version;
         run.geometry=o.geometry;run.slots=slots;run.material=m;run.version=m.version;
         run.receive=o.receiveShadow;run.wire=m.wireframe;
         run.variant=variant;run.draw=draw;
