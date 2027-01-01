@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {readFile} from 'node:fs/promises';
-import {execFileSync} from 'node:child_process';
 import {runInNewContext} from 'node:vm';
 import {loadTimeline, TimelineError} from '../src/animation.mjs';
 import {createFiber, DoubleSide, FrontSide, Matrix4, MeshStandardMaterial} from '../src/engine/index.js';
@@ -205,9 +204,6 @@ const root = process.env.AFTERFRAME_PLAYWRIGHT_ROOT;
 if (root) test('the documented RGB timeline compiles and drives a live WebGL material', {timeout: 30000}, async t => {
   const guide = await readFile(new URL('../FIBERS.md', import.meta.url), 'utf8');
   const input = guide.match(/scene beacon version 2[^`]+/)[0];
-  const json = execFileSync(process.env.AFTERFRAME_RUBY ?? 'ruby', [
-    '-I.', '-rjson', '-rafterframe', '-e', 'puts JSON.generate(Afterframe.compile(STDIN.read))'
-  ], {cwd: new URL('../lib/', import.meta.url), input, encoding: 'utf8'});
   const {chromium, firefox, webkit} = createRequire(resolve(root, 'package.json'))('playwright');
   const name = process.env.AFTERFRAME_BROWSER ?? 'chromium';
   const engines = {chromium, edge: chromium, firefox, webkit};
@@ -223,9 +219,11 @@ if (root) test('the documented RGB timeline compiles and drives a live WebGL mat
       return route.fulfill({contentType: 'text/javascript', body: await readFile(new URL('..' + pathname, import.meta.url))});
     });
     await page.goto('http://127.0.0.1:4181/');
-    const result = await page.evaluate(async program => {
+    const result = await page.evaluate(async source => {
+      const {compileTimeline} = await import('/src/compiler.mjs');
       const {loadTimeline} = await import('/src/animation.mjs');
       const AF = await import('/src/engine/index.js');
+      const program = compileTimeline(source, {filename: 'beacon.scene'});
       const renderer = new AF.AfterframeRenderer({canvas: document.querySelector('canvas')});
       const scene = new AF.Scene(), camera = new AF.OrthographicCamera();
       camera.position.z = 2;
@@ -248,7 +246,7 @@ if (root) test('the documented RGB timeline compiles and drives a live WebGL mat
       lamp.dispose();
       renderer.dispose();
       return {frames, error};
-    }, JSON.parse(json));
+    }, input);
     t.diagnostic('Beacon RGBA ' + JSON.stringify(result.frames));
     assert.equal(result.error, 0);
     const [start, middle, end, restored] = result.frames;

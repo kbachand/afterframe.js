@@ -4,7 +4,7 @@ The [scene renderer](src/scene-renderer.mjs) pairs a compiled version 2 timeline
 
 ## Make a gradient
 
-Save this as `gradient.scene` and run `ruby bin/compile-timeline gradient.scene > gradient.json`.
+Save this as `gradient.scene` and run `node bin/afterframe.mjs timeline gradient.scene > gradient.json`. The [scene language guide](FORMAT.md#compile-a-scene) also covers browser and Ruby compilation.
 
 ```text
 scene gradient version 2

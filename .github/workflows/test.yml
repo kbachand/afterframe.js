@@ -18,11 +18,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
-      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
-        with:
-          ruby-version: '3.3'
       - name: Test the scene graph, language and browser runtime
-        run: node --test test/*.test.mjs
+        run: npm test
       - name: Check input bindings and recorded benchmark samples
         run: |
           node benchmarks/bindings/bench.mjs
@@ -35,5 +32,22 @@ jobs:
           node benchmarks/instancing/summary.mjs benchmarks/instancing/reference/edge-159-feedback-b.json
           node benchmarks/instance-runs/summary.mjs
           node benchmarks/instance-runs/summary.mjs benchmarks/instance-runs/dynamic.json
-      - name: Test the compiler
+  ruby:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: '3.3'
+      - name: Test the Ruby compilers
         run: ruby -e 'Dir["test/*_test.rb"].sort.each { |file| require_relative file }'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - name: Compare Ruby and JavaScript programs
+        env:
+          AFTERFRAME_COMPARE_RUBY: '1'
+        run: node --test test/cli.test.mjs

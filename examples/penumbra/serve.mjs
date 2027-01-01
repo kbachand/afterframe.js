@@ -1,18 +1,19 @@
 import { createServer } from 'node:http';
-import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { compileTimeline } from '../../src/compiler.mjs';
 
-const file = path => fileURLToPath(new URL(path, import.meta.url));
 const port = Number(process.env.AFTERFRAME_PORT ?? 4174);
-const program = execFileSync(process.env.AFTERFRAME_RUBY ?? 'ruby',
-  [file('../../bin/compile-timeline'), file('orbit.scene')]);
-const routes = new Map([['/orbit.json', [program, 'application/json']]]);
-for (const source of ['index.html', 'demo.mjs', 'orbit.scene', 'planet.frag',
-  ...['animation','frame-budget','draw-stream','webgl2','scene-renderer','capabilities'].map(name => 'src/' + name + '.mjs')]) {
+const sourceText = await readFile(new URL('orbit.scene', import.meta.url), 'utf8');
+const program = compileTimeline(sourceText, { filename: 'orbit.scene' });
+const routes = new Map([
+  ['/orbit.scene', [sourceText, 'text/plain']],
+  ['/orbit.json', [JSON.stringify(program), 'application/json']]
+]);
+const modules = ['animation', 'compiler', 'timeline-format', 'frame-budget', 'draw-stream', 'webgl2', 'scene-renderer', 'capabilities'];
+for (const source of ['index.html', 'demo.mjs', 'planet.frag', ...modules.map(name => 'src/' + name + '.mjs')]) {
   const path = source.startsWith('src/') ? '../../' + source : source;
   const type = source.endsWith('.mjs') ? 'text/javascript' : source.endsWith('.html') ? 'text/html' : 'text/plain';
-  routes.set(source === 'index.html' ? '/' : '/' + source, [await readFile(file(path)), type]);
+  routes.set(source === 'index.html' ? '/' : '/' + source, [await readFile(new URL(path, import.meta.url)), type]);
 }
 export const server = createServer((request, response) => {
   if (!['GET','HEAD'].includes(request.method)) return response.writeHead(405).end();

@@ -1,6 +1,6 @@
-import { createSceneRenderer } from '/src/scene-renderer.mjs';
-
-import { inspectCapabilities, fitDrawingBuffer } from '/src/capabilities.mjs';
+import { compileTimeline } from '../../src/compiler.mjs';
+import { createSceneRenderer } from '../../src/scene-renderer.mjs';
+import { inspectCapabilities, fitDrawingBuffer } from '../../src/capabilities.mjs';
 
 const canvas = document.querySelector('canvas');
 const play = document.querySelector('button');
@@ -10,12 +10,13 @@ const status = document.querySelector('[role=status]');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 async function start() {
-  const [scene, shader] = await Promise.all([fetch('/orbit.json'), fetch('/planet.frag')]);
+  const [scene, shader] = await Promise.all([fetch('./orbit.scene'), fetch('./planet.frag')]);
   if (!scene.ok || !shader.ok) throw new Error('Scene or shader unavailable');
   let playing = !reduced.matches, elapsed = 0, last = null, raf;
   let profile;
   const renderer = createSceneRenderer(canvas, {
-    program: await scene.json(), fragment: await shader.text(),
+    program: compileTimeline(await scene.text(), { filename: 'orbit.scene' }),
+    fragment: await shader.text(),
     onState(state, error) {
       if (state === 'ready') profile = inspectCapabilities(canvas.getContext('webgl2'));
       if (error) console.error(error);

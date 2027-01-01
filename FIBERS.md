@@ -4,7 +4,7 @@ To control lights, local transforms, material properties and individual mesh ins
 
 A fiber connects one to four timeline tracks to a named material input. A single track drives a scalar. Several tracks drive the components of one vector in declaration order. The renderer also links reflected shader inputs to their owners for each material and program variant. Both layers run in the caller's draw loop. They create no threads or background frame requests.
 
-For example, give the hub in the [gyroscope](SCENE_GRAPH.md) an animated metallic finish. Save this as `alloy.scene` and run `ruby bin/compile-timeline alloy.scene > alloy.json` from the project root.
+For example, give the hub in the [gyroscope](SCENE_GRAPH.md) an animated metallic finish. Save this as `alloy.scene` and run `node bin/afterframe.mjs timeline alloy.scene > alloy.json` from the project root. The [scene language guide](FORMAT.md#compile-a-scene) also shows how to compile in the browser or with Ruby.
 
 ```text
 scene alloy version 2
@@ -39,7 +39,7 @@ Call `finish.sample(timeMs)` before `renderer.render(scene, camera)`. With the s
 
 ## Animate an RGB color
 
-Save the following as `beacon.scene`, then run `ruby bin/compile-timeline beacon.scene > beacon.json`. These three scalar tracks animate a material from amber to blue. The shader receives linear RGB values.
+Save the following as `beacon.scene`, then run `node bin/afterframe.mjs timeline beacon.scene > beacon.json`. These three scalar tracks animate a material from amber to blue. The shader receives linear RGB values.
 
 ```text
 scene beacon version 2
@@ -81,7 +81,7 @@ Allocate one cell per slot. Vectors need finite components in a `Float32Array` o
 
 The binder stages and validates all component values before updating any cell. It allocates staging storage once when linking. Vector writes use float32 precision. Scalar cells and the returned track record keep JavaScript number precision. Each track retains its own easing and key times. For a unit direction, normalize the interpolated components in your application or shader. Arbitrary side effects or exceptions in application setters cannot be rolled back.
 
-Run `ruby test/vector_fibers_test.rb` and `node --test test/vector-fibers.test.mjs` to check the compiler and runtime. With the [optional Playwright environment](BENCHMARKING.md) and Ruby available, the Node test also compiles this example, draws its colors through WebGL 2 and verifies that seeking back restores the original pixel.
+Run `node --test test/compiler.test.mjs test/vector-fibers.test.mjs` to check the compiler and runtime. With the [optional Playwright environment](BENCHMARKING.md), the browser also compiles this example, draws its colors through WebGL 2 and verifies that seeking back restores the original pixel.
 
 ## How the connection works
 

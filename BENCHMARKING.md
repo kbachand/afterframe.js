@@ -14,7 +14,7 @@ The [Spectrum atlas](docs/charts.md) has an optional browser test. Install Playw
 
 Run `node examples/penumbra/serve.mjs` and open [Penumbra](http://127.0.0.1:4174/) to inspect the scene interactively. The [browser verifier](examples/penumbra/verify-browser.mjs) starts its own temporary loopback server and closes it on completion.
 
-From the repository root, use Node.js, Ruby and Playwright. The browser runtime itself requires no Playwright installation.
+From the repository root, use Node.js and Playwright. Playwright is only needed for browser verification.
 
 ```sh
 npm install --no-save --no-package-lock playwright
@@ -34,7 +34,6 @@ node examples/penumbra/verify-browser.mjs
 | `AFTERFRAME_BROWSER` | Choose `chromium`, `firefox`, `webkit` or the default `edge`. Edge uses an installed Microsoft Edge browser. |
 | `AFTERFRAME_PLAYWRIGHT_ROOT` | Reuse Playwright installed in another project directory |
 | `AFTERFRAME_OUTPUT` | Set the capture directory, which defaults to `tmp/penumbra` |
-| `AFTERFRAME_RUBY` | Select the Ruby executable for the Penumbra server |
 
 **Edge 159, Firefox 155 and Playwright WebKit 26.6 passed the Penumbra verifier.** It starts with reduced motion, captures the drawing buffer at 0, 15,500 and 24,600 milliseconds, and checks that seeking back to zero reproduces the same image within that run. It then checks playback, pause, resize to a 390 × 844 CSS viewport, browser errors and WebGL error state.
 
@@ -57,14 +56,19 @@ With the same Playwright setup, run `node examples/budget/verify-browser.mjs` to
 
 ## Run the source tests
 
-The repository’s continuous integration uses Node.js 24 and Ruby 3.3 with Minitest.
+The JavaScript suite runs with Node.js alone. Use `npm test` or the command below. Continuous integration uses Node.js 24.
 
 ```sh
 node --test test/*.test.mjs
-ruby test/compiler_test.rb
-ruby test/cli_test.rb
-ruby test/animation_test.rb
 ```
+
+A separate job tests the optional Ruby compilers with Ruby 3.3 and Minitest. You can run the same tests from the checkout.
+
+```sh
+ruby -e 'Dir["test/*_test.rb"].sort.each { |file| require_relative file }'
+```
+
+With both toolchains installed, set `AFTERFRAME_COMPARE_RUBY=1` and run `node --test test/cli.test.mjs` to compare the parsed outputs of both command lines.
 
 ## Measure an application
 

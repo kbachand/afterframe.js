@@ -1,0 +1,36 @@
+{
+  "name": "afterframe.js",
+  "version": "0.0.0-local",
+  "description": "Dependency-free JavaScript 3D library and scene compiler",
+  "license": "MIT",
+  "repository": "github:kbachand/afterframe.js",
+  "type": "module",
+  "main": "./src/engine/index.js",
+  "exports": {
+    ".": "./src/engine/index.js",
+    "./animation": "./src/animation.mjs",
+    "./capabilities": "./src/capabilities.mjs",
+    "./compiler": "./src/compiler.mjs",
+    "./draw-stream": "./src/draw-stream.mjs",
+    "./fixed-step": "./src/fixed-step.mjs",
+    "./frame-budget": "./src/frame-budget.mjs",
+    "./mesh-renderer": "./src/mesh-renderer.mjs",
+    "./render-plan": "./src/render-plan.mjs",
+    "./runtime": "./src/runtime.mjs",
+    "./scene-renderer": "./src/scene-renderer.mjs",
+    "./scheduler": "./src/scheduler.mjs",
+    "./visual-clock": "./src/visual-clock.mjs",
+    "./webgl2": "./src/webgl2.mjs",
+    "./webgpu": "./src/webgpu.mjs"
+  },
+  "bin": {
+    "afterframe": "./bin/afterframe.mjs"
+  },
+  "files": [
+    "src/",
+    "bin/afterframe.mjs"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
