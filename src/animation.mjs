@@ -1,12 +1,7 @@
-const maxDurationMs = 3_600_000;
-const maxTracks = 64;
-const maxFibers = 64;
-const maxKeys = 1_024;
-const maxAbsValue = 1_000_000;
-const identifier = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
-const slotIdentifier = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const reservedNames = new Set(["__proto__", "constructor", "prototype"]);
-const easingMode = Object.freeze({linear: 0, smooth: 1, hold: 2});
+import {
+  easingMode, isName, isRecord, isSlotName, isTrackName,
+  maxAbsValue, maxDurationMs, maxFibers, maxKeys, maxTracks
+} from "./timeline-format.mjs";
 
 export class TimelineError extends Error {
   constructor(message) {
@@ -15,22 +10,12 @@ export class TimelineError extends Error {
   }
 }
 
-function isRecord(value) {
-  if (value === null || typeof value !== "object") return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function hasKeys(value, keys) {
   return isRecord(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
-function isName(value) {
-  return typeof value === "string" && identifier.test(value);
-}
-
 function loadTrack(name, keys, durationMs) {
-  if (!isName(name) || reservedNames.has(name)) throw new TimelineError(`Invalid track name: ${name}`);
+  if (!isTrackName(name)) throw new TimelineError(`Invalid track name: ${name}`);
   if (!Array.isArray(keys) || keys.length < 2 || keys.length > maxKeys) {
     throw new TimelineError(`Track ${name} must have between 2 and ${maxKeys} keys`);
   }
@@ -85,10 +70,7 @@ function loadFibers(input, trackNames) {
       if (!Object.hasOwn(names, j) || !trackNames.includes(name)) throw new TimelineError("Unknown fiber track");
       tracks.push(name);
     }
-    if (typeof slot !== "string" || !slotIdentifier.test(slot) || slot.startsWith("gl_") ||
-        slot.includes("__") || reservedNames.has(slot)) {
-      throw new TimelineError("Invalid fiber slot");
-    }
+    if (!isSlotName(slot)) throw new TimelineError("Invalid fiber slot");
     if (slots.has(slot)) throw new TimelineError(`Duplicate fiber slot: ${slot}`);
     slots.add(slot);
     fibers.push(Object.freeze(vector ? {tracks: Object.freeze(tracks), slot} : {track: tracks[0], slot}));

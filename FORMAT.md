@@ -2,14 +2,45 @@
 
 An Afterframe `.scene` file declares one program. The version in its header selects the grammar. Version 1 controls whether an application-defined render pass can be skipped. Version 2 defines time-based scalar tracks. Keep the two forms in separate files and load both when a scene uses both.
 
-Compile trusted source to JSON with the supplied Ruby commands.
+## Compile a scene
 
-```sh
-ruby bin/compile contracts.json preview.scene > preview.json
-ruby bin/compile-timeline opening.scene > opening.json
+The [JavaScript compiler](src/compiler.mjs) runs in a browser or a JavaScript build script. Pass trusted source text and an optional filename. Both functions return a frozen, JSON-compatible object. Use the package import `afterframe.js/compiler` or a relative URL as shown here.
+
+```js
+import { compileTimeline, compilePolicy } from "./src/compiler.mjs";
+import { loadTimeline } from "./src/animation.mjs";
+import { loadProgram } from "./src/runtime.mjs";
+
+const opening = compileTimeline(`scene opening version 2
+duration 1000
+key opacity 0 0 smooth
+key opacity 1000 1 linear`, { filename: "opening.scene" });
+loadTimeline(opening).sample(500).opacity; // 0.5
+
+const contracts = { preview: { frame: "frame_activity" } };
+const rules = compilePolicy(`scene preview version 1
+skip frame when frame_activity is zero`, { contracts, filename: "preview.scene" });
+const policy = loadProgram(JSON.stringify(rules), { scene: "preview", passes: contracts.preview });
+policy.shouldSkip("frame", 0); // true
 ```
 
-The compiler reports invalid source with a filename and line number. Keep scene source and compiled format versions separate from application asset versions. The [getting started guide](GETTING_STARTED.md) shows complete browser and Rails wiring.
+To generate JSON files ahead of time, choose one of the following command lines from the repository root. The Node.js commands use the same compiler as the browser.
+
+```sh
+node bin/afterframe.mjs timeline opening.scene > opening.json
+node bin/afterframe.mjs policy contracts.json preview.scene > preview.json
+```
+
+With a local package installation, use `afterframe timeline` and `afterframe policy` in npm scripts. Ruby projects can use the standalone Ruby commands instead.
+
+```sh
+ruby bin/compile-timeline opening.scene > opening.json
+ruby bin/compile contracts.json preview.scene > preview.json
+```
+
+The Ruby APIs are [`Afterframe.compile(source, filename: path)`](lib/afterframe.rb) and [`RenderPolicy.compile(source, contracts: registry, filename: path)`](lib/render_policy.rb). JavaScript and Ruby produce the same program format. Numeric spellings can differ after serialization.
+
+Invalid statements raise a `CompileError` with a filename and line number. Keep scene source and compiled format versions separate from application asset versions. The [getting started guide](GETTING_STARTED.md) shows browser and Rails wiring.
 
 ## Version 1 render policies
 
@@ -48,7 +79,7 @@ key radius 0 0 smooth
 key radius 1000 1 linear
 ```
 
-As in version 1, blank lines and `#` comments are permitted. Identifiers are case-sensitive and have a maximum of 64 ASCII characters. The first character is a letter or underscore. Remaining characters can also include digits and hyphens. Track names reserve `__proto__`, `constructor`, and `prototype`. Milliseconds are non-negative decimal integers with no leading zeroes except `0`. Scalars can include a sign, a decimal point, and a scientific-notation exponent. Tracks can interleave in source. The compiler sorts the emitted tracks by name.
+As in version 1, blank lines and `#` comments are permitted. Identifiers are case-sensitive and have a maximum of 64 ASCII characters. The first character is a letter or underscore. Remaining characters can also include digits and hyphens. Track names reserve `__proto__`, `constructor`, and `prototype`. Milliseconds are non-negative decimal integers with no leading zeroes except `0`. Scalar tokens can contain up to 32 ASCII characters, including an optional sign, decimal point and scientific-notation exponent. Tracks can interleave in source. The compiler sorts the emitted tracks by name.
 
 `surface <identifier> version <number>` declares an app-owned rendering profile. Its version is an integer from 1 to 65,535. The compiler emits it as an optional `surface` object with `name` and `version`. When supplied, `loadTimeline()` returns a frozen copy in `timeline.surface`. Existing timelines omit the declaration and return `null` there. Applications match the profile and version against their supported materials before applying a policy. The declaration contains an identifier and version only.
 

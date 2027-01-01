@@ -10,7 +10,7 @@ Afterframe’s WebGL 2 engine exposes two ready-to-use renderers and a lower-lev
 
 ## Follow a frame through Penumbra
 
-1. The [server](examples/penumbra/serve.mjs) compiles [`orbit.scene`](examples/penumbra/orbit.scene) to JSON at startup. The browser loads that program and the [planet shader](examples/penumbra/planet.frag).
+1. The browser fetches [`orbit.scene`](examples/penumbra/orbit.scene) and the [planet shader](examples/penumbra/planet.frag) in parallel. The [JavaScript compiler](src/compiler.mjs) converts the timeline text into a program once at startup.
 2. The [demo](examples/penumbra/demo.mjs) reads [context capabilities](CAPABILITIES.md) and fits a full-size drawing buffer to the canvas.
 3. On playback, the browser supplies a timestamp. The application advances its playhead and passes elapsed time and the measured frame interval to `draw`, both in milliseconds.
 4. The renderer samples `angle`, `tilt`, `sunlight` and `zoom`. It binds those values, the actual buffer resolution and time in seconds. The shader computes the planet, rings, moon and shadows in one pass.

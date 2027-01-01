@@ -8,7 +8,7 @@
 <p align="center">
   <strong>JavaScript 3D Library</strong><br>
   Build interactive scenes in the browser with WebGL 2, physical materials and a small animation language.<br>
-  The runtime ships as standard ES modules with no third-party dependencies.
+  The renderer and scene compiler ship as standard ES modules with no third-party dependencies.
 </p>
 
 <p align="center">
@@ -21,6 +21,18 @@
 </p>
 
 [![Calibre 01 in Afterframe.js, with a sunray dial and a cutaway showing the moving train](docs/images/calibre.png)](examples/calibre/)
+
+## Use Afterframe.js
+
+Serve the `src/` directory alongside your page and import the engine from a module script. Any static host works. You can build scenes entirely in JavaScript.
+
+```js
+import { Scene, PerspectiveCamera, AfterframeRenderer } from "./src/engine/index.js";
+```
+
+For a project with a bundler, install the local checkout with `npm install ../afterframe.js` and import from `"afterframe.js"`. [Draw your first mesh](GETTING_STARTED.md) or [build an interactive scene](SCENE_GRAPH.md).
+
+The optional [scene language](FORMAT.md) works in the browser, in a JavaScript build step, or through the [Ruby and Rails integration](GETTING_STARTED.md#rails-integration). Any backend can serve the resulting JSON.
 
 ## Explore Calibre 01
 
@@ -100,9 +112,9 @@ The [city](examples/instance-cells/city.js) has 1,892 buildings. Switch from **F
 
 [![A banded planet and its illuminated rings against a star field](docs/images/penumbra.png)](examples/penumbra/)
 
-With Node.js and Ruby installed, run `node examples/penumbra/serve.mjs`. Open [Penumbra](http://127.0.0.1:4174/) and play the 32-second orbit, or seek to 15.5 seconds for [the eclipse](docs/images/eclipse.png).
+Open [Penumbra](http://127.0.0.1:8000/examples/penumbra/) on the same static server. Play the 32-second orbit or seek to 15.5 seconds for [the eclipse](docs/images/eclipse.png).
 
-The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JSON. The [player](examples/penumbra/demo.mjs) binds them to a [fullscreen shader](examples/penumbra/planet.frag) that draws the atmosphere, rings, shadows and moon.
+The [player](examples/penumbra/demo.mjs) compiles [four animation tracks](examples/penumbra/orbit.scene) in the browser and binds them to a [fullscreen shader](examples/penumbra/planet.frag) that draws the atmosphere, rings, shadows and moon.
 
 ## Rendering APIs
 
@@ -116,7 +128,7 @@ The server compiles [four animation tracks](examples/penumbra/orbit.scene) to JS
 | Submit geometry and measure GPU time | [Draw streams and timers](DRAW_STREAMS.md) | Indexed and instanced draws, optional multi-draw batching and nonblocking samples |
 | Build custom passes | [`createWebGL2Renderer`](ARCHITECTURE.md#build-custom-gpu-passes) | Shader compilation, scoped GPU objects, cleanup and context restoration |
 
-Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mesh instances efficiently](docs/mesh-updates.md) when only part of the scene changes. Ruby is needed to compile `.scene` source. Meshes, custom passes and precompiled timelines run directly in the browser.
+Start with [a working mesh and an animated scene](GETTING_STARTED.md). [Move mesh instances efficiently](docs/mesh-updates.md) when only part of the scene changes.
 
 ## Guides
 

@@ -1,5 +1,6 @@
-import { loadTimeline } from '/src/animation.mjs';
-import { createFrameBudget } from '/src/frame-budget.mjs';
+import { loadTimeline } from '../../src/animation.mjs';
+import { compileTimeline } from '../../src/compiler.mjs';
+import { createFrameBudget } from '../../src/frame-budget.mjs';
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('canvas');
@@ -130,10 +131,11 @@ function start(timeline) {
 }
 
 try {
-  const response = await fetch('/signal.json');
+  const response = await fetch('./signal.scene');
   if (!response.ok) throw new Error('Timeline request failed: ' + response.status);
-  start(loadTimeline(await response.json()));
+  const program = compileTimeline(await response.text(), { filename: 'signal.scene' });
+  start(loadTimeline(program));
 } catch (error) {
-  $('#hint').textContent = 'Unable to load the preview. Restart the example server and reload.';
+  $('#hint').textContent = 'Unable to load the preview. Check signal.scene and reload.';
   console.error(error);
 }

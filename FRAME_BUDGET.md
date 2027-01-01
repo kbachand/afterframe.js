@@ -4,7 +4,7 @@ A scene can describe how much spatial detail a renderer may trade for smoother m
 
 ## Author a budget
 
-Save this as `opening.scene` and run `ruby bin/compile-timeline opening.scene > opening.json`.
+Save this as `opening.scene` and run `node bin/afterframe.mjs timeline opening.scene > opening.json`. See [other compilation options](FORMAT.md#compile-a-scene) for browsers and Ruby projects.
 
 ```text
 scene opening version 2
@@ -20,7 +20,7 @@ Use a whole number from 8 to 100 for the interval and a fraction from 0.5 to 1 f
 
 ## Connect a renderer
 
-Keep [animation.mjs](src/animation.mjs) and [frame-budget.mjs](src/frame-budget.mjs) in the same directory. Create one controller for each separately sized scene. The host in this example supplies the normal drawing-buffer dimensions and a function to resize the scene target.
+Keep [animation.mjs](src/animation.mjs), [timeline-format.mjs](src/timeline-format.mjs) and [frame-budget.mjs](src/frame-budget.mjs) in the same directory. Create one controller for each separately sized scene. The host in this example supplies the normal drawing-buffer dimensions and a function to resize the scene target.
 
 ```js
 import { loadTimeline } from "./src/animation.mjs";
@@ -67,6 +67,6 @@ Intervals that are nonnumeric, nonfinite, nonpositive or at least 250 ms are ign
 
 ## Verify the tradeoff
 
-Run `node --test test/frame-budget.test.mjs test/animation.test.mjs` and `ruby test/animation_test.rb`. The tests use controlled interval sequences to verify the thresholds, reset, minimum scale, recovery and unchanged timeline samples.
+Run `node --test test/frame-budget.test.mjs test/animation.test.mjs test/compiler.test.mjs`. The tests use controlled interval sequences to verify the thresholds, reset, minimum scale, recovery and unchanged timeline samples.
 
 For a browser comparison, use the same scene, camera path, animation progress, device and viewport with and without adaptation. Record actual buffer sizes, scale transitions, frame-interval percentiles and a final full-resolution capture. A fixed refresh limit or a CPU bottleneck can produce long intervals even when a smaller buffer saves little time. Pick a target with enough headroom for the display cadence and check sustained motion and recovery on physical devices before claiming a speedup.

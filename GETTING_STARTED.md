@@ -1,6 +1,21 @@
 # Get started with Afterframe.js
 
-[Draw an indexed mesh](#draw-an-indexed-mesh) with the browser modules alone, or [animate a fullscreen shader](#animate-a-fullscreen-shader) with a compiled timeline. For multiple render targets or custom GLSL stages, start with [custom GPU passes](ARCHITECTURE.md#build-custom-gpu-passes).
+[Draw an indexed mesh](#draw-an-indexed-mesh) or [animate a fullscreen shader](#animate-a-fullscreen-shader) using just a browser and a static server. For multiple render targets or custom GLSL stages, start with [custom GPU passes](ARCHITECTURE.md#build-custom-gpu-passes).
+
+## Choose how to import the library
+
+**Browser modules.** Copy `src/` into your site, preserving its directory structure. Serve `.mjs` and `.js` files as JavaScript. If you copy individual files, keep `timeline-format.mjs` alongside `animation.mjs` and `compiler.mjs`. The examples below use relative imports and require no package manager or build step.
+
+**Package imports.** If your project uses a bundler, run `npm install ../afterframe.js` from a project beside the checkout. Adjust the path to match your folders. Import the scene graph from the package root and other modules by name.
+
+```js
+import { Scene, Mesh, AfterframeRenderer } from "afterframe.js";
+import { createMeshRenderer } from "afterframe.js/mesh-renderer";
+import { compileTimeline } from "afterframe.js/compiler";
+import { loadTimeline } from "afterframe.js/animation";
+```
+
+The compiler is optional. For example, the mesh below uses only the mesh renderer. A project that already has [timeline JSON](FORMAT.md#version-2-timelines) can pass it directly to `loadTimeline` or `createSceneRenderer`.
 
 ## Draw an indexed mesh
 
@@ -47,11 +62,11 @@ Keep the source arrays available for context restoration. In a component, discon
 
 ## Animate a fullscreen shader
 
-From the repository root, run `node examples/penumbra/serve.mjs` with Ruby on your path. Open [Penumbra](http://127.0.0.1:4174/) and scrub to 15.5 seconds.
+Open [Penumbra](http://127.0.0.1:4176/examples/penumbra/) on the same static server and scrub to 15.5 seconds. To serve just this example with Node.js, run `node examples/penumbra/serve.mjs` from the repository root and open [port 4174](http://127.0.0.1:4174/).
 
 ![A closer view of Penumbra with a bright rim and the ring shadow across the planet](docs/images/eclipse.png)
 
-The server compiles [`orbit.scene`](examples/penumbra/orbit.scene) at startup. The following excerpt controls how close the planet appears during the orbit.
+The browser compiles [`orbit.scene`](examples/penumbra/orbit.scene) once at startup. These keys control how close the planet appears during the orbit.
 
 ```text
 key zoom 0 1 smooth
@@ -59,15 +74,29 @@ key zoom 16500 1.48 smooth
 key zoom 32000 1 linear
 ```
 
-Try changing `1.48` to `1.15`, then restart the server and reload. At 16.5 seconds the planet will occupy less of the frame. The [fragment shader](examples/penumbra/planet.frag) receives `zoom` as a float uniform. The [scene renderer](SCENE_RENDERER.md) supplies `uResolution` in pixels and `uTime` in seconds.
+Try changing `1.48` to `1.15` and reload. If you use the dedicated Node.js server, restart it first. At 16.5 seconds the planet will occupy less of the frame. The [fragment shader](examples/penumbra/planet.frag) receives `zoom` as a float uniform. The [scene renderer](SCENE_RENDERER.md) supplies `uResolution` in pixels and `uTime` in seconds.
 
-To publish the original example as static files, compile its timeline from the repository root.
+To sample the same animation on your own page beside `src/`, load the source as text.
 
-```sh
-ruby bin/compile-timeline examples/penumbra/orbit.scene > orbit.json
+```js
+import { compileTimeline } from "./src/compiler.mjs";
+import { loadTimeline } from "./src/animation.mjs";
+
+const filename = "./examples/penumbra/orbit.scene";
+const response = await fetch(filename);
+if (!response.ok) throw new Error("Could not load orbit.scene");
+const program = compileTimeline(await response.text(), { filename });
+const timeline = loadTimeline(program);
+console.log(timeline.sample(16500).zoom); // 1.48
 ```
 
-Serve `orbit.json` and `src/` at the site root. From [the demo directory](examples/penumbra/), publish `index.html`, `demo.mjs`, `planet.frag` and `orbit.scene` alongside them.
+To serve the demo unchanged, copy `src/` and `examples/penumbra/` to your static host. To ship precompiled JSON, use either [compiler](FORMAT.md) during your build. This command creates `orbit.json` in the checkout.
+
+```sh
+node bin/afterframe.mjs timeline examples/penumbra/orbit.scene > orbit.json
+```
+
+Fetch `./orbit.json` in your app and use `const program = await response.json()`. You can omit the compiler import.
 
 ## Pace an interactive timeline
 
@@ -89,7 +118,7 @@ The first timestamp anchors the clock at zero. Call `clock.pause()` and `clock.r
 
 ## Rails integration
 
-For server-side compilation, copy `lib/afterframe.rb` into your application’s `lib/` and place `orbit.scene` in `config/afterframe/`. In `config/initializers/afterframe.rb`, compile once at boot.
+Ruby applications can compile timelines and policies without Node.js. Copy [`lib/afterframe.rb`](lib/afterframe.rb) into your application’s `lib/` and place `orbit.scene` in `config/afterframe/`. In `config/initializers/afterframe.rb`, compile once at boot.
 
 ```ruby
 require "json"
@@ -121,7 +150,7 @@ scene preview version 1
 skip glow when glow_strength is zero
 ```
 
-Run `ruby bin/compile contracts.json preview.scene > preview.json`. Load the serialized program and test the current signal before drawing.
+Run `node bin/afterframe.mjs policy contracts.json preview.scene > preview.json` or use the [Ruby policy compiler](FORMAT.md). Load the serialized program and test the current signal before drawing.
 
 ```js
 import { loadProgram } from "./src/runtime.mjs";
